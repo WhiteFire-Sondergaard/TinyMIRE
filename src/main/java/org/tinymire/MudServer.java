@@ -1,0 +1,286 @@
+package org.tinymire;
+
+import java.io.Closeable;
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import javax.net.ssl.SSLSocket;
+
+final class MudServer implements Closeable {
+    private static final Logger LOG = Logger.getLogger(MudServer.class.getName());
+    private final List<ServerSocket> listeners = new ArrayList<>();
+    private final ExecutorService workers = Executors.newCachedThreadPool();
+    private final Semaphore slots;
+    private final CopyOnWriteArrayList<Player> players = new CopyOnWriteArrayList<>();
+    private final Set<Socket> connections = new HashSet<>();
+    private final AtomicInteger nextPlayer = new AtomicInteger(1);
+    private final AtomicBoolean closed = new AtomicBoolean();
+    private final AtomicBoolean serving = new AtomicBoolean();
+    private final AtomicReference<IOException> failure = new AtomicReference<>();
+    private final CountDownLatch stopped = new CountDownLatch(1);
+
+    MudServer(ServerConfig config) throws IOException {
+        slots = new Semaphore(config.maxClients);
+        try {
+            for (ServerConfig.ListenerConfig listener : config.listeners) {
+                listeners.add(ListenerFactory.open(listener));
+            }
+        } catch (IOException | RuntimeException e) {
+            for (ServerSocket listener : listeners) {
+                try {
+                    listener.close();
+                } catch (IOException closeError) {
+                    e.addSuppressed(closeError);
+                }
+            }
+            throw e;
+        }
+    }
+
+    int getPort() {
+        return getPort(0);
+    }
+
+    int getPort(int index) {
+        return listeners.get(index).getLocalPort();
+    }
+
+    void serve() throws IOException {
+        if (!serving.compareAndSet(false, true)) {
+            throw new IllegalStateException("Server is already serving");
+        }
+        try {
+            synchronized (players) {
+                if (!closed.get()) {
+                    for (int i = 0; i < listeners.size(); i++) {
+                        final ServerSocket listener = listeners.get(i);
+                        Thread acceptor = new Thread(() -> accept(listener), "listener-" + i);
+                        acceptor.start();
+                    }
+                }
+            }
+            try {
+                stopped.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Server interrupted", e);
+            }
+            if (failure.get() != null) {
+                throw failure.get();
+            }
+        } finally {
+            close();
+        }
+    }
+
+    private void accept(ServerSocket listener) {
+        try {
+            while (!closed.get()) {
+                Socket socket = listener.accept();
+                if (!slots.tryAcquire()) {
+                    try (Socket rejected = socket) {
+                        if (!(rejected instanceof SSLSocket)) {
+                            new TelnetConnection(rejected.getInputStream(), rejected.getOutputStream())
+                                    .sendLine("Server is full. Please try again later.");
+                        }
+                    } catch (IOException e) {
+                        LOG.log(Level.FINE, "Unable to reject client", e);
+                    }
+                    continue;
+                }
+                try {
+                    synchronized (players) {
+                        if (closed.get()) {
+                            socket.close();
+                            slots.release();
+                            continue;
+                        }
+                        connections.add(socket);
+                        try {
+                            workers.execute(() -> handle(socket));
+                        } catch (RejectedExecutionException e) {
+                            connections.remove(socket);
+                            throw e;
+                        }
+                    }
+                } catch (IOException | RuntimeException e) {
+                    slots.release();
+                    try {
+                        socket.close();
+                    } catch (IOException closeError) {
+                        e.addSuppressed(closeError);
+                    }
+                    if (!closed.get()) {
+                        LOG.log(Level.WARNING, "Unable to accept client", e);
+                    }
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            if (!closed.get()) {
+                failure.compareAndSet(null, e instanceof IOException
+                        ? (IOException) e : new IOException("Listener failed", e));
+                close();
+            }
+        }
+    }
+
+    private void handle(Socket socket) {
+        Player player = null;
+        try (Socket client = socket) {
+            if (client instanceof SSLSocket) {
+                client.setSoTimeout(10000);
+                ((SSLSocket) client).startHandshake();
+                client.setSoTimeout(0);
+            }
+            player = new Player(client, "Player" + nextPlayer.getAndIncrement());
+            synchronized (players) {
+                if (closed.get()) {
+                    return;
+                }
+                players.add(player);
+            }
+            player.connection.sendLine("Welcome to TinyMIRE! You are " + player.name + ".");
+            player.connection.sendLine("Type help for commands.");
+            player.connection.sendLine("You are in the starting room.");
+            broadcast(player, player.name + " has joined.");
+            player.connection.send("> ");
+            while (true) {
+                String line;
+                try {
+                    line = player.connection.readLine();
+                } catch (TelnetConnection.LineTooLongException e) {
+                    player.connection.sendLine("Input line is too long; disconnecting.");
+                    break;
+                }
+                if (line == null) {
+                    break;
+                }
+                if (!command(player, line)) {
+                    break;
+                }
+                player.connection.send("> ");
+            }
+        } catch (IOException e) {
+            if (!closed.get()) {
+                LOG.log(Level.FINE, "Client disconnected or TLS handshake failed", e);
+            }
+        } finally {
+            if (player != null) {
+                players.remove(player);
+                broadcast(player, player.name + " has left.");
+            }
+            synchronized (players) {
+                connections.remove(socket);
+            }
+            slots.release();
+        }
+    }
+
+    private boolean command(Player player, String input) throws IOException {
+        String line = input.replaceAll("[\\p{Cntrl}]", "").trim();
+        int space = line.indexOf(' ');
+        String verb = (space < 0 ? line : line.substring(0, space)).toLowerCase(Locale.ROOT);
+        String argument = space < 0 ? "" : line.substring(space + 1).trim();
+        switch (verb) {
+            case "":
+                break;
+            case "help":
+                player.connection.sendLine("Commands: help, look, who, say <message>, quit");
+                break;
+            case "look":
+                player.connection.sendLine("You are in the starting room.");
+                break;
+            case "who":
+                StringBuilder names = new StringBuilder("Players online:");
+                for (Player online : players) {
+                    names.append(' ').append(online.name);
+                }
+                player.connection.sendLine(names.toString());
+                break;
+            case "say":
+                if (argument.isEmpty()) {
+                    player.connection.sendLine("Say what?");
+                } else {
+                    player.connection.sendLine("You say: " + argument);
+                    broadcast(player, player.name + " says: " + argument);
+                }
+                break;
+            case "quit":
+                player.connection.sendLine("Goodbye!");
+                return false;
+            default:
+                player.connection.sendLine("Unknown command. Type help for commands.");
+        }
+        return true;
+    }
+
+    private void broadcast(Player except, String message) {
+        for (Player player : players) {
+            if (player != except) {
+                try {
+                    player.connection.sendLine(message);
+                } catch (IOException e) {
+                    LOG.log(Level.FINE, "Unable to send to " + player.name, e);
+                    try {
+                        player.socket.close();
+                    } catch (IOException closeError) {
+                        LOG.log(Level.FINE, "Unable to close client socket", closeError);
+                    }
+                }
+            }
+        }
+    }
+
+    @Override
+    public void close() {
+        synchronized (players) {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
+            for (ServerSocket listener : listeners) {
+                try {
+                    listener.close();
+                } catch (IOException e) {
+                    LOG.log(Level.WARNING, "Unable to close listener", e);
+                }
+            }
+            for (Socket socket : connections) {
+                try {
+                    socket.close();
+                } catch (IOException e) {
+                    LOG.log(Level.FINE, "Unable to close client socket", e);
+                }
+            }
+            workers.shutdownNow();
+            stopped.countDown();
+        }
+    }
+
+    private static final class Player {
+        final Socket socket;
+        final String name;
+        final TelnetConnection connection;
+
+        Player(Socket socket, String name) throws IOException {
+            this.socket = socket;
+            this.name = name;
+            this.connection = new TelnetConnection(socket.getInputStream(), socket.getOutputStream());
+        }
+    }
+}

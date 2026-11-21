@@ -1,0 +1,29 @@
+package org.tinymire;
+
+import java.io.IOException;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+public final class Main {
+    private static final Logger LOG = Logger.getLogger(Main.class.getName());
+
+    private Main() {
+    }
+
+    public static void main(String[] args) {
+        try {
+            ServerConfig config = ServerConfig.load(args);
+            final MudServer server = new MudServer(config);
+            Runtime.getRuntime().addShutdownHook(new Thread(server::close, "shutdown"));
+            for (int i = 0; i < config.listeners.size(); i++) {
+                ServerConfig.ListenerConfig listener = config.listeners.get(i);
+                LOG.info("Listening on " + listener.host + ":" + server.getPort(i)
+                        + " (" + listener.name + (listener.tls == null ? ", plain" : ", TLS") + ")");
+            }
+            server.serve();
+        } catch (IOException | IllegalArgumentException e) {
+            LOG.log(Level.SEVERE, "Unable to start or run the server", e);
+            System.exit(1);
+        }
+    }
+}
