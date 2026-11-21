@@ -193,7 +193,7 @@ final class MudServer implements Closeable {
     }
 
     private boolean command(Player player, String input) throws IOException {
-        String line = input.replaceAll("[\\p{Cntrl}]", "").trim();
+        String line = input.trim();
         int space = line.indexOf(' ');
         String verb = (space < 0 ? line : line.substring(0, space)).toLowerCase(Locale.ROOT);
         String argument = space < 0 ? "" : line.substring(space + 1).trim();

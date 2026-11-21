@@ -5,6 +5,14 @@ Telnet, receive a temporary player name, and can look around or chat. TLS
 can be enabled on individual ports. There are no accounts, persistence, or
 game world yet.
 
+## Project goals
+
+TinyMIRE is intended to remain maintainable for decades. Prefer established,
+stable technologies and actively maintained dependencies with a strong
+prospect of continued support over cutting-edge frameworks and libraries.
+Keep dependencies and complexity modest, and consider long-term maintenance
+and migration costs when making design choices.
+
 ## Build and run
 
 Install JDK 25 (or newer) and Maven 3.6.3 (or newer). Set `JAVA_HOME` to
@@ -77,9 +85,13 @@ listeners are closed.
 
 The server uses the Telnet Network Virtual Terminal conventions for line
 endings and handles IAC escaping, option negotiations, and subnegotiation.
-It declines all optional Telnet features, relying on client-side echo. Text
-is exchanged as UTF-8; configure your client accordingly. Commands are
-limited to 4096 bytes per line; longer lines are rejected and disconnected.
+It declines all optional Telnet features, relying on client-side echo. Command
+input follows C/POSIX `isprint()` behavior: printable ASCII bytes (0x20–0x7E)
+are accepted, Tab becomes one space, and Backspace (0x08) and Delete (0x7F)
+remove the last accepted character, if any. Other bytes, including non-ASCII
+UTF-8 input, are ignored. CR LF or LF ends a command; CR NUL is ignored.
+Output is UTF-8. Commands are limited to 4096 accepted characters after
+editing; an additional printable character disconnects the client.
 This is a starter implementation, not a
 complete implementation of every Telnet option.
 

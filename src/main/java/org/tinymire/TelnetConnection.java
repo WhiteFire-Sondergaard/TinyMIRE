@@ -1,6 +1,5 @@
 package org.tinymire;
 
-import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -26,7 +25,8 @@ final class TelnetConnection {
     }
 
     String readLine() throws IOException {
-        ByteArrayOutputStream line = new ByteArrayOutputStream();
+        byte[] line = new byte[MAX_LINE_BYTES];
+        int length = 0;
         boolean pendingCr = false;
         while (true) {
             int value = readDataByte();
@@ -36,28 +36,24 @@ final class TelnetConnection {
             if (pendingCr) {
                 pendingCr = false;
                 if (value == '\n') {
-                    return new String(line.toByteArray(), StandardCharsets.UTF_8);
-                }
-                append(line, '\r');
-                if (value == 0) {
-                    continue;
+                    return new String(line, 0, length, StandardCharsets.US_ASCII);
                 }
             }
             if (value == '\r') {
                 pendingCr = true;
             } else if (value == '\n') {
-                return new String(line.toByteArray(), StandardCharsets.UTF_8);
-            } else {
-                append(line, value);
+                return new String(line, 0, length, StandardCharsets.US_ASCII);
+            } else if (value == '\b' || value == 127) {
+                if (length > 0) {
+                    length--;
+                }
+            } else if (value == '\t' || (value >= 32 && value <= 126)) {
+                if (length == MAX_LINE_BYTES) {
+                    throw new LineTooLongException();
+                }
+                line[length++] = (byte) (value == '\t' ? ' ' : value);
             }
         }
-    }
-
-    private static void append(ByteArrayOutputStream line, int value) throws IOException {
-        if (line.size() >= MAX_LINE_BYTES) {
-            throw new LineTooLongException();
-        }
-        line.write(value);
     }
 
     static final class LineTooLongException extends IOException {

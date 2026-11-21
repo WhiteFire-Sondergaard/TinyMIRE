@@ -32,13 +32,43 @@ public class TelnetConnectionTest {
     }
 
     @Test
-    public void handlesLineEndingsEscapedIacAndUtf8() throws IOException {
+    public void handlesLineEndingsEscapedIacAndNonAscii() throws IOException {
         byte[] input = {'a', '\r', 0, 'b', '\n', (byte) 0xc3, (byte) 0xa9,
                 (byte) 255, (byte) 255, '\r', '\n'};
         TelnetConnection connection = new TelnetConnection(
                 new ByteArrayInputStream(input), new ByteArrayOutputStream());
-        assertEquals("a\rb", connection.readLine());
-        assertEquals("é\uFFFD", connection.readLine());
+        assertEquals("ab", connection.readLine());
+        assertEquals("", connection.readLine());
+        assertNull(connection.readLine());
+    }
+
+    @Test
+    public void acceptsOnlyPrintableAsciiAndHandlesEditing() throws IOException {
+        ByteArrayOutputStream input = new ByteArrayOutputStream();
+        input.write('\b');
+        input.write(127);
+        for (int value = 0; value <= 255; value++) {
+            if (value == '\b' || value == '\t' || value == '\n' || value == '\r' || value == 127) {
+                continue;
+            }
+            input.write(value);
+            if (value == 255) {
+                input.write(value);
+            }
+        }
+        input.write('\r');
+        input.write('\n');
+        input.write("ab\tc\bD".getBytes(StandardCharsets.US_ASCII));
+        input.write(127);
+        input.write("e\n".getBytes(StandardCharsets.US_ASCII));
+        TelnetConnection connection = new TelnetConnection(
+                new ByteArrayInputStream(input.toByteArray()), new ByteArrayOutputStream());
+        StringBuilder printable = new StringBuilder();
+        for (int value = 32; value <= 126; value++) {
+            printable.append((char) value);
+        }
+        assertEquals(printable.toString(), connection.readLine());
+        assertEquals("ab e", connection.readLine());
         assertNull(connection.readLine());
     }
 
@@ -82,5 +112,22 @@ public class TelnetConnectionTest {
         TelnetConnection connection = new TelnetConnection(
                 new ByteArrayInputStream(line), new ByteArrayOutputStream());
         assertEquals(4096, connection.readLine().length());
+    }
+
+    @Test
+    public void editsAtLimitBeforeAcceptingMoreCharacters() throws IOException {
+        ByteArrayOutputStream input = new ByteArrayOutputStream();
+        for (int i = 0; i < 4096; i++) {
+            input.write('a');
+        }
+        input.write(1);
+        input.write('\b');
+        input.write('b');
+        input.write('\n');
+        TelnetConnection connection = new TelnetConnection(
+                new ByteArrayInputStream(input.toByteArray()), new ByteArrayOutputStream());
+        String line = connection.readLine();
+        assertEquals(4096, line.length());
+        assertEquals('b', line.charAt(4095));
     }
 }

@@ -55,6 +55,11 @@ public class MudServerTest {
             String firstReply = readUntil(first, "> ");
             assertTrue(firstReply.contains("You say: hello"));
             assertTrue(readUntil(second, "says: hello\r\n").contains("says: hello"));
+            firstOutput.write(new byte[] {'s', 'a', 'y', '\t', 't', 'e', 'x', '\b',
+                    's', 'u', 127, 't', 1, (byte) 0xc3, (byte) 0xa9, '\r', '\n'});
+            firstOutput.flush();
+            assertTrue(readUntil(first, "> ").contains("You say: test"));
+            assertTrue(readUntil(second, "says: test\r\n").contains("says: test"));
             second.getOutputStream().write("who\r\n".getBytes(StandardCharsets.UTF_8));
             String online = readUntil(second, "> ");
             assertTrue(online.contains("Players online:"));
