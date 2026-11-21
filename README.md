@@ -3,7 +3,9 @@
 A Java 25+ starter for a shared-room MUD/MUCK server. Clients connect over
 Telnet, receive a temporary player name, and can look around or chat. TLS
 can be enabled on individual ports. There are no accounts, persistence, or
-game world yet.
+game world yet. PostgreSQL is the planned backend for persistent game data;
+the current starter verifies its database connection but does not yet store
+game data.
 
 ## Project goals
 
@@ -21,20 +23,68 @@ The build targets Java 25, so running the resulting application requires
 Java 25 or newer. Then:
 
 ```sh
+# If database.properties does not exist:
+cp database.properties.example database.properties
+chmod 600 database.properties
+# Edit database.properties with your PostgreSQL database and credentials.
 mvn test
 mvn package
 java -jar target/tinymire-0.1.0-SNAPSHOT.jar
 ```
+
+The packaged JAR requires the runtime dependencies in `target/lib/`; keep
+that directory alongside the JAR when deploying it.
 
 In another terminal, connect with `telnet 127.0.0.1 4000`. Type `help` for
 commands. Multiple clients can connect and use `say <message>` to chat.
 Stop the server with Ctrl+C.
 
 The server reads `server.properties` from the working directory if present,
-or uses the defaults shown in that file. Pass a path as the sole argument to
-load another properties file; an explicitly supplied file must exist.
+or uses the defaults shown in that file. Pass a path as the first argument to
+load another server properties file; an explicitly supplied file must exist.
 The existing `host` and `port` settings configure one plaintext listener.
 The default bind address accepts local connections only.
+
+## PostgreSQL
+
+The server requires PostgreSQL to be reachable at startup. Configure
+`database.properties` in the working directory; this local file is ignored by
+Git. Copy `database.properties.example` if needed and replace the placeholders.
+The file supplies
+`host`, `port`, `database`, `user`, `password`, and `sslmode`. The example
+uses `127.0.0.1:5432` for a local PostgreSQL 18 instance. Create the database
+and a suitably restricted PostgreSQL user separately; the server does not
+create roles, databases, or tables. Keep the properties file private, including
+in backups, and do not commit credentials.
+
+For remote connections use `sslmode=verify-full` and configure PostgreSQL and
+the driver's trusted CA as described in the
+[pgJDBC SSL documentation](https://jdbc.postgresql.org/documentation/ssl/).
+The local example uses `sslmode=disable`; it does not encrypt database traffic.
+If `sslmode` is omitted, it defaults to `verify-full`. The `password` property
+must be present, but may be empty when the database's authentication permits it.
+Java properties syntax applies, including escaping backslashes.
+
+To select both configuration paths explicitly:
+
+```sh
+java -jar target/tinymire-0.1.0-SNAPSHOT.jar server.properties database.properties
+```
+
+Startup fails if database configuration is missing or invalid, or the database
+cannot be reached and queried. The initial check uses a short-lived connection;
+it does not monitor availability after startup or create a connection pool.
+
+For an optional read-only integration test, copy
+`database.test.properties.example` to the ignored `database.test.properties`,
+fill it in for a separate test database and user, and run:
+
+```sh
+chmod 600 database.test.properties
+TINYMIRE_TEST_DATABASE_CONFIG="$PWD/database.test.properties" mvn test
+```
+
+Without that environment variable, the PostgreSQL integration test is skipped.
 
 ## Multiple listeners and TLS
 

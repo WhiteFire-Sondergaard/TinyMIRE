@@ -1,0 +1,9 @@
+# Copy this file outside version control and replace the placeholders.
+# Use a separate test database and a dedicated, minimally privileged test user.
+host=127.0.0.1
+port=5432
+database=tinymire_test
+user=REPLACE_ME
+password=REPLACE_ME
+# For a local PostgreSQL connection only. Use verify-full for remote servers.
+sslmode=disable

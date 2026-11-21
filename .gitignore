@@ -2,3 +2,5 @@
 /.idea/
 *.iml
 /.vscode/
+/database.properties
+/database.test.properties

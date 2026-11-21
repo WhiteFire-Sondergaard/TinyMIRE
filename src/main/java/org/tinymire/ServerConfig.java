@@ -27,8 +27,9 @@ final class ServerConfig {
     }
 
     static ServerConfig load(String[] args) throws IOException {
-        if (args.length > 1) {
-            throw new IllegalArgumentException("Usage: java -jar tinymire.jar [config.properties]");
+        if (args.length > 2) {
+            throw new IllegalArgumentException(
+                    "Usage: java -jar tinymire.jar [server.properties [database.properties]]");
         }
         Properties properties = new Properties();
         Path path = Paths.get(args.length == 0 ? "server.properties" : args[0]).toAbsolutePath();

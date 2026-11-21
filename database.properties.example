@@ -1,0 +1,8 @@
+# Copy to database.properties and replace the placeholders.
+host=127.0.0.1
+port=5432
+database=tinymire
+user=REPLACE_ME
+password=REPLACE_ME
+# For a local PostgreSQL connection only. Use verify-full for remote servers.
+sslmode=disable
