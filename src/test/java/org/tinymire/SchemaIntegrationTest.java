@@ -1,0 +1,386 @@
+package org.tinymire;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+import static org.junit.Assume.assumeTrue;
+
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Paths;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+public class SchemaIntegrationTest {
+    private Database database;
+    private Connection connection;
+    private String schema;
+
+    @Before
+    public void createSchema() throws Exception {
+        String path = System.getenv("TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG");
+        assumeTrue("Set TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG for disposable schema tests",
+                path != null && !path.isEmpty());
+        database = new Database(DatabaseConfig.load(Paths.get(path)));
+        connection = database.connect();
+        schema = "tinymire_test_" + UUID.randomUUID().toString().replace("-", "");
+        execute("CREATE SCHEMA " + schema);
+        execute("SET search_path TO " + schema + ", public");
+        execute(resource("/db/schema.sql"));
+    }
+
+    @After
+    public void dropSchema() throws Exception {
+        if (connection != null) {
+            try {
+                if (!connection.getAutoCommit()) {
+                    connection.rollback();
+                    connection.setAutoCommit(true);
+                }
+                if (schema != null) {
+                    execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+                }
+            } finally {
+                connection.close();
+            }
+        }
+    }
+
+    @Test
+    public void newWorldSeedIsOptionalAndCannotOverwriteImports() throws Exception {
+        assertEquals(0, scalar("SELECT count(*) FROM objects"));
+        execute(resource("/db/seed-new-world.sql"));
+        assertEquals(5, scalar("SELECT count(*) FROM objects"));
+        assertEquals(1, scalar("SELECT count(*) FROM objects WHERE dbref=1 AND object_type='ROOM'"));
+        assertEquals(1, scalar("SELECT count(*) FROM objects WHERE dbref=3 AND object_type='USER'"));
+        try {
+            execute(resource("/db/seed-new-world.sql"));
+            fail("Seed must reject a nonempty world");
+        } catch (SQLException expected) {
+            execute("ROLLBACK");
+        }
+        assertEquals(5, scalar("SELECT count(*) FROM objects"));
+    }
+
+    @Test
+    public void explicitAndRecycledDbrefsDoNotCollide() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute("BEGIN; INSERT INTO objects (dbref, object_type, name, owner_id) "
+                + "SELECT 100, 'GROUP', 'import', id FROM objects WHERE dbref=2; "
+                + "INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=100; COMMIT");
+        execute("BEGIN; INSERT INTO objects (object_type, name, owner_id) "
+                + "SELECT 'GROUP', 'auto', id FROM objects WHERE dbref=2; "
+                + "INSERT INTO groups (object_id) SELECT id FROM objects WHERE name='auto'; COMMIT");
+        assertEquals(101, scalar("SELECT dbref FROM objects WHERE name='auto'"));
+        execute("DELETE FROM objects WHERE dbref=100");
+        assertEquals(1, scalar("SELECT count(*) FROM recycled_dbrefs WHERE dbref=100"));
+        execute("BEGIN; INSERT INTO objects (dbref, object_type, name, owner_id) "
+                + "SELECT 100, 'GROUP', 'reimport', id FROM objects WHERE dbref=2; "
+                + "INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=100; COMMIT");
+        assertEquals(0, scalar("SELECT count(*) FROM recycled_dbrefs WHERE dbref=100"));
+        execute("BEGIN; INSERT INTO objects (object_type, name, owner_id) "
+                + "SELECT 'GROUP', 'next', id FROM objects WHERE dbref=2; "
+                + "INSERT INTO groups (object_id) SELECT id FROM objects WHERE name='next'; COMMIT");
+        assertEquals(102, scalar("SELECT dbref FROM objects WHERE name='next'"));
+        execute("DELETE FROM objects WHERE dbref=100");
+        execute("BEGIN; INSERT INTO objects (object_type, name, owner_id) "
+                + "SELECT 'GROUP', 'reused', id FROM objects WHERE dbref=2; "
+                + "INSERT INTO groups (object_id) SELECT id FROM objects WHERE name='reused'; COMMIT");
+        assertEquals(100, scalar("SELECT dbref FROM objects WHERE name='reused'"));
+    }
+
+    @Test(timeout = 15000)
+    public void concurrentImportAndAutomaticAllocationAreSerialized() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        CountDownLatch attemptingInsert = new CountDownLatch(1);
+        connection.setAutoCommit(false);
+        try {
+            execute("INSERT INTO objects (dbref, object_type, name, owner_id) "
+                    + "SELECT 100, 'GROUP', 'concurrent import', id FROM objects WHERE dbref=2");
+            execute("INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=100");
+            Future<Long> allocation = executor.submit(() -> {
+                try (Connection other = database.connect(); Statement statement = other.createStatement()) {
+                    statement.execute("SET search_path TO " + schema + ", public");
+                    other.setAutoCommit(false);
+                    attemptingInsert.countDown();
+                    statement.execute("INSERT INTO objects (object_type, name, owner_id) "
+                            + "SELECT 'GROUP', 'concurrent auto', id FROM objects WHERE dbref=2");
+                    statement.execute("INSERT INTO groups (object_id) "
+                            + "SELECT id FROM objects WHERE name='concurrent auto'");
+                    long result;
+                    try (ResultSet rows = statement.executeQuery(
+                            "SELECT dbref FROM objects WHERE name='concurrent auto'")) {
+                        if (!rows.next()) {
+                            throw new SQLException("Allocated object was not found");
+                        }
+                        result = rows.getLong(1);
+                    }
+                    other.commit();
+                    return result;
+                }
+            });
+            assertTrue(attemptingInsert.await(5, TimeUnit.SECONDS));
+            try {
+                allocation.get(300, TimeUnit.MILLISECONDS);
+                fail("Concurrent allocation should wait for the import transaction");
+            } catch (TimeoutException expected) {
+                // The first transaction holds the allocator lock.
+            }
+            connection.commit();
+            assertEquals(101L, allocation.get(5, TimeUnit.SECONDS).longValue());
+        } finally {
+            connection.rollback();
+            connection.setAutoCommit(true);
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    public void validatesObjectTypesAndRejectsUnsafeDeletion() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        assertTransactionFails("INSERT INTO objects (object_type, name, owner_id) "
+                + "SELECT 'THING', 'missing', id FROM objects WHERE dbref=2");
+        assertTransactionFails("INSERT INTO things (object_id, home_id) "
+                + "SELECT id, id FROM objects WHERE dbref=2");
+        assertTransactionFails("DELETE FROM rooms WHERE object_id=(SELECT id FROM objects WHERE dbref=1)");
+        assertTransactionFails("UPDATE objects SET object_type='THING' WHERE dbref=1");
+        assertTransactionFails("UPDATE objects SET dbref=50 WHERE dbref=1");
+        assertTransactionFails("DELETE FROM objects WHERE dbref=1");
+        assertEquals(5, scalar("SELECT count(*) FROM objects"));
+    }
+
+    @Test
+    public void supportsHomeLinksAndUpdatesArrivalOrder() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute("BEGIN; INSERT INTO objects (dbref, object_type, name, owner_id, location_id) "
+                + "SELECT 5, 'EXIT', 'door', id, (SELECT id FROM objects WHERE dbref=1) "
+                + "FROM objects WHERE dbref=2; "
+                + "INSERT INTO exits (object_id) SELECT id FROM objects WHERE dbref=5; COMMIT");
+        execute("INSERT INTO exit_links (exit_id, destination_kind, link_order) "
+                + "SELECT id, 'HOME', 0 FROM objects WHERE dbref=5");
+        assertEquals(1, scalar("SELECT count(*) FROM exit_links WHERE destination_kind='HOME' AND destination_id IS NULL"));
+        assertTransactionFails("INSERT INTO exit_links (exit_id, destination_kind, destination_id, link_order) "
+                + "SELECT id, 'HOME', id, 1 FROM objects WHERE dbref=5");
+        assertTransactionFails("INSERT INTO exit_links (exit_id, destination_kind, link_order) "
+                + "SELECT id, 'OBJECT', 1 FROM objects WHERE dbref=5");
+        assertTransactionFails("INSERT INTO exit_links (exit_id, destination_kind, link_order) "
+                + "SELECT id, 'HOME', 0 FROM objects WHERE dbref=5");
+        long before = scalar("SELECT location_order FROM objects WHERE dbref=5");
+        execute("UPDATE objects SET location_id=(SELECT id FROM objects WHERE dbref=0) WHERE dbref=5");
+        long moved = scalar("SELECT location_order FROM objects WHERE dbref=5");
+        assertTrue(moved > before);
+        execute("UPDATE objects SET name='renamed' WHERE dbref=5");
+        assertEquals(moved, scalar("SELECT location_order FROM objects WHERE dbref=5"));
+        execute("UPDATE objects SET location_id=NULL WHERE dbref=5");
+        assertTrue(scalar("SELECT location_order FROM objects WHERE dbref=5") > moved);
+    }
+
+    @Test
+    public void enforcesOwnerHierarchy() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        assertEquals(1, scalar("SELECT count(*) FROM objects WHERE dbref=3 AND owner_id IS NULL"));
+        assertEquals(1, scalar("SELECT count(*) FROM objects p JOIN objects u ON p.owner_id=u.id "
+                + "WHERE p.dbref=2 AND u.object_type='USER'"));
+        assertTransactionFails("UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=2) WHERE dbref=3");
+        assertTransactionFails("UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=2) WHERE dbref=2");
+        assertTransactionFails("UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=3) WHERE dbref=0");
+        assertTransactionFails("UPDATE objects SET owner_id=NULL WHERE dbref=0");
+        assertTransactionFails("DELETE FROM objects WHERE dbref=2");
+        assertTransactionFails("DELETE FROM objects WHERE dbref=3");
+    }
+
+    @Test
+    public void recyclesRoomsAndRemovesPersonasAndUsersWithExplicitPolicies() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute("""
+            BEGIN;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+            VALUES
+              (10, 'USER', 'other user', NULL, NULL),
+              (11, 'PERSONA', 'removed', (SELECT id FROM objects WHERE dbref=3), NULL),
+              (12, 'PERSONA', 'replacement', (SELECT id FROM objects WHERE dbref=3), NULL);
+            UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=10) WHERE dbref=11;
+            INSERT INTO users (object_id, login_name, password_hash)
+              SELECT id, 'other', 'locked' FROM objects WHERE dbref=10;
+            INSERT INTO personas (object_id, home_id)
+              SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects WHERE dbref IN (11,12);
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+            VALUES
+              (13, 'GROUP', 'team', (SELECT id FROM objects WHERE dbref=11), NULL),
+              (14, 'ROOM', 'old room', (SELECT id FROM objects WHERE dbref=11), (SELECT id FROM objects WHERE dbref=0)),
+              (19, 'ROOM', 'other room', (SELECT id FROM objects WHERE dbref=12), (SELECT id FROM objects WHERE dbref=0));
+            INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=13;
+            INSERT INTO rooms (object_id, drop_to_id)
+              SELECT id, CASE WHEN dbref=19 THEN (SELECT id FROM objects WHERE dbref=14) ELSE NULL END
+              FROM objects WHERE dbref IN (14,19);
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+            VALUES
+              (15, 'THING', 'owned thing', (SELECT id FROM objects WHERE dbref=11), (SELECT id FROM objects WHERE dbref=14)),
+              (16, 'EXIT', 'old exit', (SELECT id FROM objects WHERE dbref=11), (SELECT id FROM objects WHERE dbref=14)),
+              (17, 'THING', 'guest thing', (SELECT id FROM objects WHERE dbref=12), (SELECT id FROM objects WHERE dbref=14)),
+              (18, 'PERSONA', 'guest', (SELECT id FROM objects WHERE dbref=10), (SELECT id FROM objects WHERE dbref=14)),
+              (20, 'EXIT', 'incoming', (SELECT id FROM objects WHERE dbref=12), (SELECT id FROM objects WHERE dbref=19));
+            INSERT INTO things (object_id, home_id)
+              SELECT id, (SELECT id FROM objects WHERE dbref=14) FROM objects WHERE dbref IN (15,17);
+            INSERT INTO personas (object_id, home_id)
+              SELECT id, (SELECT id FROM objects WHERE dbref=14) FROM objects WHERE dbref=18;
+            INSERT INTO exits (object_id) SELECT id FROM objects WHERE dbref IN (16,20);
+            INSERT INTO exit_links (exit_id, destination_id, link_order)
+              VALUES ((SELECT id FROM objects WHERE dbref=20), (SELECT id FROM objects WHERE dbref=14), 0);
+            COMMIT
+            """);
+        assertTransactionFails("SELECT remove_persona((SELECT id FROM objects WHERE dbref=11), 'TRANSFER', "
+                + "(SELECT id FROM objects WHERE dbref=12))");
+        execute("SELECT deactivate_account_object((SELECT id FROM objects WHERE dbref=11))");
+        assertTransactionFails("SELECT remove_persona((SELECT id FROM objects WHERE dbref=11), 'TRANSFER', "
+                + "(SELECT id FROM objects WHERE dbref=12))");
+        execute("UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=12) WHERE dbref=13");
+        assertTransactionFails("SELECT remove_persona((SELECT id FROM objects WHERE dbref=11), 'TRANSFER', "
+                + "(SELECT id FROM objects WHERE dbref=10))");
+        execute("SELECT recycle_world_object((SELECT id FROM objects WHERE dbref=14))");
+        assertEquals(0, scalar("SELECT count(*) FROM objects WHERE dbref IN (14,16)"));
+        assertEquals(2, scalar("SELECT count(*) FROM objects WHERE dbref IN (15,17) "
+                + "AND location_id=(SELECT id FROM objects WHERE dbref=1)"));
+        assertEquals(2, scalar("SELECT count(*) FROM things WHERE object_id IN "
+                + "(SELECT id FROM objects WHERE dbref IN (15,17)) AND home_id=(SELECT id FROM objects WHERE dbref=1)"));
+        assertEquals(1, scalar("SELECT count(*) FROM personas WHERE object_id=(SELECT id FROM objects WHERE dbref=18) "
+                + "AND home_id=(SELECT id FROM objects WHERE dbref=1)"));
+        assertEquals(0, scalar("SELECT count(*) FROM exit_links"));
+        assertEquals(1, scalar("SELECT count(*) FROM rooms WHERE object_id=(SELECT id FROM objects WHERE dbref=19) "
+                + "AND drop_to_id IS NULL"));
+        assertTransactionFails("SELECT recycle_world_object((SELECT id FROM objects WHERE dbref=1))");
+        execute("SELECT remove_persona((SELECT id FROM objects WHERE dbref=11), 'TRANSFER', "
+                + "(SELECT id FROM objects WHERE dbref=12))");
+        assertEquals(1, scalar("SELECT count(*) FROM objects WHERE dbref=15 "
+                + "AND owner_id=(SELECT id FROM objects WHERE dbref=12)"));
+        execute("SELECT deactivate_account_object((SELECT id FROM objects WHERE dbref=10))");
+        assertTransactionFails("SELECT remove_user((SELECT id FROM objects WHERE dbref=10))");
+        assertTransactionFails("SELECT remove_persona((SELECT id FROM objects WHERE dbref=18), 'RECYCLE')");
+        execute("SELECT deactivate_account_object((SELECT id FROM objects WHERE dbref=18))");
+        execute("SELECT remove_persona((SELECT id FROM objects WHERE dbref=18), 'RECYCLE')");
+        execute("SELECT remove_user((SELECT id FROM objects WHERE dbref=10))");
+        assertEquals(0, scalar("SELECT count(*) FROM objects WHERE dbref IN (10,11,18)"));
+    }
+
+    @Test
+    public void recyclingOwnedObjectsIsAtomicWhenProtectedRoomsAreOwned() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute("SELECT deactivate_account_object((SELECT id FROM objects WHERE dbref=2))");
+        assertTransactionFails("SELECT remove_persona((SELECT id FROM objects WHERE dbref=2), 'RECYCLE')");
+        assertEquals(5, scalar("SELECT count(*) FROM objects"));
+        assertEquals(0, scalar("SELECT count(*) FROM recycled_dbrefs"));
+    }
+
+    @Test
+    public void personaRemovalCanRecycleOwnedWorldObjectsAndMoveOtherContents() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute("""
+            BEGIN;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              VALUES (10, 'PERSONA', 'owner', (SELECT id FROM objects WHERE dbref=3), NULL);
+            INSERT INTO personas (object_id, home_id)
+              SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects WHERE dbref=10;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              VALUES (11, 'ROOM', 'owned room', (SELECT id FROM objects WHERE dbref=10),
+                      (SELECT id FROM objects WHERE dbref=0));
+            INSERT INTO rooms (object_id) SELECT id FROM objects WHERE dbref=11;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id) VALUES
+              (12, 'THING', 'owned', (SELECT id FROM objects WHERE dbref=10),
+               (SELECT id FROM objects WHERE dbref=11)),
+              (13, 'THING', 'guest', (SELECT id FROM objects WHERE dbref=2),
+               (SELECT id FROM objects WHERE dbref=11));
+            INSERT INTO things (object_id, home_id)
+              SELECT id, (SELECT id FROM objects WHERE dbref=11) FROM objects WHERE dbref IN (12,13);
+            COMMIT
+            """);
+        execute("SELECT deactivate_account_object((SELECT id FROM objects WHERE dbref=10))");
+        execute("SELECT remove_persona((SELECT id FROM objects WHERE dbref=10), 'RECYCLE')");
+        assertEquals(0, scalar("SELECT count(*) FROM objects WHERE dbref IN (10,11,12)"));
+        assertEquals(3, scalar("SELECT count(*) FROM recycled_dbrefs WHERE dbref IN (10,11,12)"));
+        assertEquals(1, scalar("SELECT count(*) FROM objects WHERE dbref=13 "
+                + "AND location_id=(SELECT id FROM objects WHERE dbref=1)"));
+        assertEquals(1, scalar("SELECT count(*) FROM things WHERE object_id=(SELECT id FROM objects WHERE dbref=13) "
+                + "AND home_id=(SELECT id FROM objects WHERE dbref=1)"));
+    }
+
+    @Test
+    public void groupOwnedThingUsesOwningPersonasHomeWhenRoomIsRecycled() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute("""
+            BEGIN;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id) VALUES
+              (10, 'GROUP', 'group', (SELECT id FROM objects WHERE dbref=2), NULL),
+              (11, 'ROOM', 'old', (SELECT id FROM objects WHERE dbref=2), (SELECT id FROM objects WHERE dbref=0));
+            INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=10;
+            INSERT INTO rooms (object_id) SELECT id FROM objects WHERE dbref=11;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              VALUES (12, 'THING', 'group item', (SELECT id FROM objects WHERE dbref=10),
+                      (SELECT id FROM objects WHERE dbref=11));
+            INSERT INTO things (object_id, home_id)
+              SELECT id, (SELECT id FROM objects WHERE dbref=11) FROM objects WHERE dbref=12;
+            COMMIT
+            """);
+        assertTransactionFails("SELECT remove_empty_group((SELECT id FROM objects WHERE dbref=10))");
+        execute("SELECT recycle_world_object((SELECT id FROM objects WHERE dbref=11))");
+        assertEquals(1, scalar("SELECT count(*) FROM things WHERE object_id=(SELECT id FROM objects WHERE dbref=12) "
+                + "AND home_id=(SELECT id FROM objects WHERE dbref=1)"));
+        assertEquals(1, scalar("SELECT count(*) FROM objects WHERE dbref=12 "
+                + "AND location_id=(SELECT id FROM objects WHERE dbref=1)"));
+    }
+
+    private void assertTransactionFails(String sql) throws SQLException {
+        connection.setAutoCommit(false);
+        boolean failed = false;
+        try {
+            execute(sql);
+            execute("SET CONSTRAINTS ALL IMMEDIATE");
+            connection.commit();
+        } catch (SQLException expected) {
+            failed = true;
+            connection.rollback();
+        } finally {
+            connection.setAutoCommit(true);
+        }
+        assertTrue("Expected database constraint failure: " + sql, failed);
+    }
+
+    private void execute(String sql) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
+    }
+
+    private long scalar(String sql) throws SQLException {
+        try (Statement statement = connection.createStatement();
+                ResultSet result = statement.executeQuery(sql)) {
+            assertTrue(result.next());
+            long value = result.getLong(1);
+            assertFalse(result.wasNull());
+            return value;
+        }
+    }
+
+    private String resource(String name) throws Exception {
+        try (InputStream input = getClass().getResourceAsStream(name)) {
+            if (input == null) {
+                throw new IllegalStateException("Missing resource " + name);
+            }
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+}

@@ -1,0 +1,676 @@
+-- ============================================================================
+-- TinyMIRE Core Database Schema (PostgreSQL 18)
+-- ============================================================================
+-- Architecture Overview:
+--   1. Internal vs. Display Identity:
+--      - Every entity in `objects` has an immutable `id` (UUIDv7) used for ALL
+--        internal foreign keys, Java domain models, web APIs, and JavaScript
+--        script references.
+--      - Every entity also has a reusable human-facing `dbref` (#0, #1, #42...)
+--        for classic MUCK commands and display formatting.
+--      - Because all foreign keys reference `objects(id)` (UUID) rather than
+--        `dbref`, recycling and reusing a `#dbref` can NEVER cause stale/ghost
+--        references to point to a newly created object.
+--   2. Class Table Inheritance:
+--      - `objects` stores universal fields (name, type, owner, location, flags,
+--        ordering, and usage timestamps).
+--      - Type-specific tables (`users`, `personas`, `groups`, `rooms`, `exits`,
+--        `things`, `scripts`) share a 1-to-1 `object_id` PK/FK with `objects`.
+--   3. Zero Garbage Objects:
+--      - An explicitly authorized recycle operation must resolve references
+--        before deleting an object. Successful deletes release its dbref.
+--      - When a new object is inserted with `dbref IS NULL`, a `BEFORE INSERT`
+--        trigger atomically pops the lowest available `#dbref` from
+--        `recycled_dbrefs` (or advances `object_dbref_seq` if empty).
+-- Apply once to an empty database or dedicated schema. This is not a migration.
+-- ============================================================================
+
+BEGIN;
+
+CREATE EXTENSION IF NOT EXISTS citext;
+
+-- ============================================================================
+-- 1. Core Enumerations
+-- ============================================================================
+
+-- Object types map 1-to-1 to legacy single-character MUCK type prefixes:
+--   R = ROOM, P = PERSONA (formerly Player), E = EXIT, T = THING,
+--   S = SCRIPT (formerly Program/MUF), G = GROUP, U = USER
+DO $$ BEGIN
+    CREATE TYPE object_type_enum AS ENUM (
+        'ROOM',     -- R: Locations and global environments (#0, #2, etc.)
+        'PERSONA',  -- P: In-world characters controlled by a User (formerly Player)
+        'EXIT',     -- E: Exits and actions attached to a Room, Thing, or Persona
+        'THING',    -- T: Physical items, props, containers
+        'SCRIPT',   -- S: Executable programs (JavaScript primary; legacy MUF/MPI supported)
+        'GROUP',    -- G: Shared ownership & build permission groups
+        'USER'      -- U: Out-of-character authentication accounts owning Personas
+    );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Active object flags (stored separately from object_type to avoid legacy bitmask
+-- collisions such as 'M' for MUCKER vs. 'M' for MUF, or 'S' for STICKY vs. SCRIPT).
+-- Obsolete flags from legacy MUCKs (KILL_OK, VEHICLE, INTERNAL, READMODE, ZOMBIE)
+-- are intentionally omitted.
+DO $$ BEGIN
+    CREATE TYPE object_flag_enum AS ENUM (
+        'WIZARD',   -- W: Full administrative/staff privileges
+        'LINK_OK',  -- L: Allows other builders to @link exits to this object
+        'DARK',     -- D: Hides object/persona from look/who lists (or suppresses script debug)
+        'STICKY',   -- S: Sends Thing home when dropped; triggers Room drop-to behavior
+        'BUILDER',  -- B: Grants building command privileges (@dig, @create, @open)
+        'CHOWN_OK', -- C: Marks object available for @chown ownership transfer
+        'JUMP_OK',  -- J: Allows teleportation (@tel) into or out of this room
+        'HAVEN',    -- H: Marks room as quiet/safe or blocks pages/whispers on a Persona
+        'ABODE',    -- A: Allows other Personas to set their home (@link me = here) here
+        'MUCKER',   -- M: Grants scripting privileges (@script / JS execution)
+        'QUELL',    -- Q: Temporarily suppresses WIZARD privileges on a Persona
+        'ZONE'      -- Z: Marks a Room or Exit as a Zone controller for shared environment inheritance
+    );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Supported scripting engines for SCRIPT objects
+DO $$ BEGIN
+    CREATE TYPE script_language_enum AS ENUM (
+        'JS',       -- Primary modern TinyMIRE JavaScript engine
+        'MUF',      -- Legacy Multi-User Forth (compatibility/migration support)
+        'MPI'       -- Legacy Message Parsing Interpreter (compatibility/migration support)
+    );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+-- ============================================================================
+-- 2. Sequences & #dbref Recycling Pool
+-- ============================================================================
+
+-- Monotonic sequence incremented every time an object moves into a container.
+-- Replaces legacy C intrusive `next` linked-list pointers: sorting by
+-- `location_order DESC` returns contents/exits in exact MUCK LIFO arrival order.
+CREATE SEQUENCE IF NOT EXISTS object_move_seq START WITH 1 INCREMENT BY 1;
+
+-- Explicit imports advance this sequence; automatic allocation starts at #0.
+CREATE SEQUENCE IF NOT EXISTS object_dbref_seq MINVALUE 0 START WITH 0 INCREMENT BY 1;
+
+-- Free-list pool of recycled #dbrefs so deleted objects leave zero TYPE_GARBAGE rows.
+CREATE TABLE IF NOT EXISTS recycled_dbrefs (
+    dbref BIGINT PRIMARY KEY CHECK (dbref >= 0),
+    recycled_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+
+COMMENT ON TABLE recycled_dbrefs IS
+    'Free-list pool of #dbrefs returned by deleted objects; popped lowest-first on new object creation.';
+
+-- ============================================================================
+-- 3. Base Objects Table (Universal Registry)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS objects (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    dbref BIGINT NOT NULL UNIQUE CHECK (dbref >= 0),
+    object_type object_type_enum NOT NULL,
+    name TEXT NOT NULL,
+
+    -- USERs have no owner; PERSONAs are owned by USERs; GROUPs by PERSONAs;
+    -- all other object types by PERSONAs or GROUPs.
+    owner_id UUID NULL REFERENCES objects(id) DEFERRABLE INITIALLY DEFERRED,
+
+    -- Container/parent location:
+    --   * For PERSONA / THING: the ROOM or container holding them.
+    --   * For EXIT: the source ROOM, THING, or PERSONA the exit is attached to.
+    --   * For ROOM: the parent environment room (e.g., #0 Global Environment).
+    --   * For USER / GROUP: NULL (non-spatial entities).
+    location_id UUID NULL REFERENCES objects(id) DEFERRABLE INITIALLY DEFERRED,
+
+    -- Monotonic arrival order within `location_id` (updated via nextval('object_move_seq') on move).
+    -- Governs `look` display order and exit/action matching priority.
+    location_order BIGINT NOT NULL DEFAULT nextval('object_move_seq'),
+
+    flags object_flag_enum[] NOT NULL DEFAULT '{}',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    last_used_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    use_count BIGINT NOT NULL DEFAULT 0
+);
+
+COMMENT ON TABLE objects IS
+    'Base registry for all TinyMIRE world entities. Uses UUIDv7 for internal FKs and reusable BIGINT dbref for display.';
+COMMENT ON COLUMN objects.id IS
+    'Immutable UUIDv7 primary key used for all foreign keys, APIs, and JS script handles.';
+COMMENT ON COLUMN objects.dbref IS
+    'Human-facing #dbref number (#0, #1, etc.). Automatically allocated and recycled via triggers.';
+COMMENT ON COLUMN objects.location_order IS
+    'Monotonic move sequence; ORDER BY location_order DESC yields most-recently-moved contents/exits first.';
+
+-- Core indexes for spatial traversal, ownership queries, and flag filtering
+CREATE INDEX IF NOT EXISTS idx_objects_location_order
+    ON objects(location_id, location_order DESC);
+CREATE INDEX IF NOT EXISTS idx_objects_owner
+    ON objects(owner_id);
+CREATE INDEX IF NOT EXISTS idx_objects_type
+    ON objects(object_type);
+CREATE INDEX IF NOT EXISTS idx_objects_flags
+    ON objects USING GIN (flags);
+
+-- ============================================================================
+-- 4. Automatic #dbref Allocation & Recycling Triggers
+-- ============================================================================
+
+-- Allocation, explicit imports, and recycling share one transaction-level lock.
+-- Sequence advances are intentionally not rolled back; failed imports may leave gaps.
+CREATE OR REPLACE FUNCTION trg_lock_dbref_allocator()
+RETURNS TRIGGER AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(1414348114, 1);
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER lock_dbref_allocator
+    BEFORE INSERT OR DELETE ON objects
+    FOR EACH STATEMENT EXECUTE FUNCTION trg_lock_dbref_allocator();
+
+CREATE OR REPLACE FUNCTION trg_allocate_object_dbref()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_dbref BIGINT;
+    v_last BIGINT;
+BEGIN
+    IF NEW.dbref IS NULL THEN
+        DELETE FROM recycled_dbrefs
+        WHERE dbref = (
+            SELECT dbref
+            FROM recycled_dbrefs
+            ORDER BY dbref ASC
+            LIMIT 1
+        )
+        RETURNING dbref INTO v_dbref;
+
+        IF v_dbref IS NULL THEN
+            v_dbref := nextval('object_dbref_seq');
+        END IF;
+
+        NEW.dbref := v_dbref;
+    ELSE
+        DELETE FROM recycled_dbrefs WHERE dbref = NEW.dbref;
+        SELECT last_value INTO v_last FROM object_dbref_seq;
+        IF NEW.dbref >= v_last THEN
+            PERFORM setval('object_dbref_seq', NEW.dbref, true);
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION trg_object_update()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.id IS DISTINCT FROM OLD.id OR NEW.dbref IS DISTINCT FROM OLD.dbref THEN
+        RAISE EXCEPTION 'Object UUID and dbref cannot be changed';
+    END IF;
+    IF NEW.object_type IS DISTINCT FROM OLD.object_type THEN
+        RAISE EXCEPTION 'Object type cannot be changed';
+    END IF;
+    IF NEW.location_id IS DISTINCT FROM OLD.location_id THEN
+        NEW.location_order := nextval('object_move_seq');
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER before_update_object
+    BEFORE UPDATE ON objects
+    FOR EACH ROW EXECUTE FUNCTION trg_object_update();
+
+DROP TRIGGER IF EXISTS before_insert_allocate_dbref ON objects;
+CREATE TRIGGER before_insert_allocate_dbref
+    BEFORE INSERT ON objects
+    FOR EACH ROW
+    EXECUTE FUNCTION trg_allocate_object_dbref();
+
+-- Returns OLD.dbref to `recycled_dbrefs` whenever an object is deleted (@recycle).
+CREATE OR REPLACE FUNCTION trg_recycle_object_dbref()
+RETURNS TRIGGER AS $$
+BEGIN
+    INSERT INTO recycled_dbrefs (dbref)
+    VALUES (OLD.dbref)
+    ON CONFLICT (dbref) DO NOTHING;
+    RETURN OLD;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS after_delete_recycle_dbref ON objects;
+CREATE TRIGGER after_delete_recycle_dbref
+    AFTER DELETE ON objects
+    FOR EACH ROW
+    EXECUTE FUNCTION trg_recycle_object_dbref();
+
+-- ============================================================================
+-- 5. Type-Specific Detail Tables (1-to-1 with `objects`)
+-- ============================================================================
+
+-- Out-of-character player accounts (Object Type: USER / U)
+-- Separated from in-world Personas so one person can manage multiple characters
+-- under a single login without exposing alt relationships in-world.
+CREATE TABLE IF NOT EXISTS users (
+    object_id UUID PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+    login_name CITEXT NOT NULL UNIQUE,
+    email CITEXT UNIQUE,
+    password_hash TEXT NOT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    last_login_at TIMESTAMPTZ
+);
+
+COMMENT ON TABLE users IS
+    'Out-of-character authentication accounts (type USER). Never exposed directly in in-world output.';
+
+-- In-world characters (Object Type: PERSONA / P, formerly Player)
+-- owner_id on the base object identifies the associated USER.
+CREATE TABLE IF NOT EXISTS personas (
+    object_id UUID PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+    legacy_password_hash TEXT NULL,
+    home_id UUID NOT NULL REFERENCES objects(id),
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    last_active_at TIMESTAMPTZ
+);
+
+COMMENT ON TABLE personas IS
+    'In-world characters (type PERSONA). Linked to an out-of-character User account.';
+COMMENT ON COLUMN personas.legacy_password_hash IS
+    'Transition crypt() password hash; account ownership still requires a USER.';
+
+-- Shared ownership & collaborative build groups (Object Type: GROUP / G)
+-- Membership is strictly Persona-based (never User-based) to preserve alt privacy.
+CREATE TABLE IF NOT EXISTS groups (
+    object_id UUID PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+    description TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS group_members (
+    group_id UUID NOT NULL REFERENCES groups(object_id) ON DELETE CASCADE,
+    persona_id UUID NOT NULL REFERENCES personas(object_id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'MEMBER', -- e.g., OWNER, BUILDER, MEMBER
+    added_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (group_id, persona_id)
+);
+
+COMMENT ON TABLE group_members IS
+    'Maps Personas (not Users) to shared build/ownership Groups to preserve character privacy.';
+
+CREATE INDEX IF NOT EXISTS idx_group_members_persona
+    ON group_members(persona_id);
+
+-- Rooms & global environments (Object Type: ROOM / R)
+CREATE TABLE IF NOT EXISTS rooms (
+    object_id UUID PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+    drop_to_id UUID NULL REFERENCES objects(id) ON DELETE SET NULL
+);
+
+COMMENT ON TABLE rooms IS
+    'Spatial locations and environment rooms (type ROOM).';
+
+CREATE TABLE world_settings (
+    singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    global_room_id UUID NOT NULL REFERENCES rooms(object_id),
+    player_start_id UUID NOT NULL REFERENCES rooms(object_id),
+    lost_found_id UUID NOT NULL REFERENCES rooms(object_id)
+);
+
+-- Exits & actions (Object Type: EXIT / E)
+-- Note: The exit source object (Room, Thing, or Persona) is stored in `objects.location_id`
+-- and ordered via `objects.location_order`.
+CREATE TABLE IF NOT EXISTS exits (
+    object_id UUID PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE
+);
+
+-- Multi-destination exit links (supports standard single-target exits, random multi-room
+-- exits, and exits linked to Scripts).
+CREATE TABLE IF NOT EXISTS exit_links (
+    exit_id UUID NOT NULL REFERENCES exits(object_id) ON DELETE CASCADE,
+    destination_kind TEXT NOT NULL DEFAULT 'OBJECT' CHECK (destination_kind IN ('OBJECT', 'HOME')),
+    destination_id UUID NULL REFERENCES objects(id) ON DELETE CASCADE,
+    link_order INTEGER NOT NULL CHECK (link_order >= 0),
+    PRIMARY KEY (exit_id, link_order),
+    CHECK ((destination_kind = 'OBJECT' AND destination_id IS NOT NULL)
+        OR (destination_kind = 'HOME' AND destination_id IS NULL))
+);
+
+COMMENT ON TABLE exit_links IS
+    'Target destinations for an Exit. Indexed on destination_id for instant @entrances reverse lookups.';
+
+CREATE INDEX IF NOT EXISTS idx_exit_links_destination
+    ON exit_links(destination_id);
+
+-- Physical objects & containers (Object Type: THING / T)
+CREATE TABLE IF NOT EXISTS things (
+    object_id UUID PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+    home_id UUID NOT NULL REFERENCES objects(id)
+);
+
+COMMENT ON TABLE things IS
+    'Physical items, props, and portable containers (type THING).';
+
+-- Executable scripts (Object Type: SCRIPT / S)
+CREATE TABLE IF NOT EXISTS scripts (
+    object_id UUID PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
+    language script_language_enum NOT NULL DEFAULT 'JS',
+    source_code TEXT NOT NULL DEFAULT '',
+    is_enabled BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+COMMENT ON TABLE scripts IS
+    'Executable scripts (type SCRIPT), defaulting to JavaScript with optional legacy MUF/MPI tagging.';
+
+-- ============================================================================
+-- 6. Normalized Property Tree (JSONB Values)
+-- ============================================================================
+
+-- Stores hierarchical MUCK properties (e.g., '/_/desc', '/_prefs/color', '/_/lock/basic').
+-- Normalized rows allow atomic single-property updates and fast cross-object property
+-- searches without rewriting large JSON documents, while JSONB values preserve native
+-- types (strings, numbers, booleans, arrays, structured objects).
+CREATE TABLE IF NOT EXISTS object_properties (
+    object_id UUID NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
+    prop_path TEXT NOT NULL,
+    prop_value JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (object_id, prop_path)
+);
+
+COMMENT ON TABLE object_properties IS
+    'Normalized per-object property directory with strongly typed JSONB values.';
+
+CREATE INDEX IF NOT EXISTS idx_object_properties_path
+    ON object_properties(prop_path, object_id);
+CREATE INDEX IF NOT EXISTS idx_object_properties_value
+    ON object_properties USING GIN (prop_value);
+
+-- ============================================================================
+-- 7. Deferred object/detail table consistency
+-- ============================================================================
+
+CREATE OR REPLACE FUNCTION check_object_details(p_id UUID)
+RETURNS VOID AS $$
+DECLARE
+    v_type object_type_enum;
+    v_count INTEGER;
+    v_matches BOOLEAN;
+    v_owner UUID;
+    v_owner_type object_type_enum;
+BEGIN
+    SELECT object_type, owner_id INTO v_type, v_owner FROM objects WHERE id = p_id;
+    IF NOT FOUND THEN
+        RETURN;
+    END IF;
+    SELECT count(*), coalesce(bool_or(kind = v_type), false)
+      INTO v_count, v_matches
+      FROM (
+        SELECT 'ROOM'::object_type_enum AS kind FROM rooms WHERE object_id = p_id
+        UNION ALL SELECT 'PERSONA'::object_type_enum FROM personas WHERE object_id = p_id
+        UNION ALL SELECT 'EXIT'::object_type_enum FROM exits WHERE object_id = p_id
+        UNION ALL SELECT 'THING'::object_type_enum FROM things WHERE object_id = p_id
+        UNION ALL SELECT 'SCRIPT'::object_type_enum FROM scripts WHERE object_id = p_id
+        UNION ALL SELECT 'GROUP'::object_type_enum FROM groups WHERE object_id = p_id
+        UNION ALL SELECT 'USER'::object_type_enum FROM users WHERE object_id = p_id
+      ) AS details;
+    IF v_count <> 1 OR NOT v_matches THEN
+        RAISE EXCEPTION 'Object % of type % must have exactly one matching detail row', p_id, v_type
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF v_type = 'USER' THEN
+        IF v_owner IS NOT NULL THEN
+            RAISE EXCEPTION 'USER % must not have an owner', p_id USING ERRCODE = 'check_violation';
+        END IF;
+    ELSE
+        SELECT object_type INTO v_owner_type FROM objects WHERE id = v_owner;
+        IF v_owner_type IS NULL OR NOT (
+            (v_type = 'PERSONA' AND v_owner_type = 'USER')
+            OR (v_type = 'GROUP' AND v_owner_type = 'PERSONA')
+            OR (v_type IN ('ROOM', 'EXIT', 'THING', 'SCRIPT') AND v_owner_type IN ('PERSONA', 'GROUP'))
+        ) THEN
+            RAISE EXCEPTION 'Invalid owner for % object %', v_type, p_id USING ERRCODE = 'check_violation';
+        END IF;
+    END IF;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION trg_check_object_details()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF TG_TABLE_NAME = 'objects' THEN
+        IF TG_OP <> 'DELETE' THEN
+            PERFORM check_object_details(NEW.id);
+        END IF;
+    ELSE
+        IF TG_OP <> 'INSERT' THEN
+            PERFORM check_object_details(OLD.object_id);
+        END IF;
+        IF TG_OP <> 'DELETE' THEN
+            PERFORM check_object_details(NEW.object_id);
+        END IF;
+    END IF;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+DO $triggers$
+DECLARE
+    table_name TEXT;
+BEGIN
+    FOREACH table_name IN ARRAY ARRAY['objects', 'rooms', 'personas', 'exits',
+                                      'things', 'scripts', 'groups', 'users']
+    LOOP
+        EXECUTE format('CREATE CONSTRAINT TRIGGER check_object_details_deferred
+            AFTER INSERT OR UPDATE OR DELETE ON %I DEFERRABLE INITIALLY DEFERRED
+            FOR EACH ROW EXECUTE FUNCTION trg_check_object_details()', table_name);
+    END LOOP;
+END $triggers$;
+
+CREATE OR REPLACE FUNCTION trg_guard_account_deletion()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF OLD.object_type = 'USER' AND EXISTS (
+        SELECT 1 FROM users WHERE object_id = OLD.id AND is_active
+    ) THEN
+        RAISE EXCEPTION 'User must be inactive before deletion';
+    END IF;
+    IF OLD.object_type = 'PERSONA' AND EXISTS (
+        SELECT 1 FROM personas WHERE object_id = OLD.id AND is_active
+    ) THEN
+        RAISE EXCEPTION 'Persona must be inactive before deletion';
+    END IF;
+    RETURN OLD;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER before_delete_account
+    BEFORE DELETE ON objects FOR EACH ROW EXECUTE FUNCTION trg_guard_account_deletion();
+
+-- Removal operations are storage primitives. Authorization, notifications,
+-- active session handling, and script shutdown belong to the server layer.
+CREATE OR REPLACE FUNCTION recycle_world_object(p_id UUID)
+RETURNS VOID AS $$
+DECLARE
+    v_type object_type_enum;
+    v_global UUID;
+    v_start UUID;
+    v_lost UUID;
+    v_child RECORD;
+    v_destination UUID;
+BEGIN
+    LOCK TABLE objects IN SHARE ROW EXCLUSIVE MODE;
+    SELECT global_room_id, player_start_id, lost_found_id
+        INTO v_global, v_start, v_lost FROM world_settings WHERE singleton;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'World settings must be configured before recycling';
+    END IF;
+    SELECT object_type INTO v_type FROM objects WHERE id = p_id FOR UPDATE;
+    IF NOT FOUND OR v_type NOT IN ('ROOM', 'THING', 'EXIT', 'SCRIPT', 'PERSONA') THEN
+        RAISE EXCEPTION 'Object % is not a recyclable world object', p_id;
+    END IF;
+    IF v_type = 'PERSONA' AND (
+        NOT EXISTS (SELECT 1 FROM personas WHERE object_id = p_id AND NOT is_active)
+        OR EXISTS (SELECT 1 FROM objects WHERE owner_id = p_id)
+    ) THEN
+        RAISE EXCEPTION 'Persona must be inactive and no longer own objects';
+    END IF;
+    IF p_id IN (v_global, v_start, v_lost) THEN
+        RAISE EXCEPTION 'Configured world rooms cannot be recycled';
+    END IF;
+
+    FOR v_child IN SELECT id FROM objects WHERE location_id = p_id AND object_type = 'EXIT'
+    LOOP
+        PERFORM recycle_world_object(v_child.id);
+    END LOOP;
+
+    UPDATE personas SET home_id = v_start WHERE home_id = p_id;
+    UPDATE things AS t
+       SET home_id = COALESCE(
+           (SELECT p.home_id FROM objects item
+               JOIN objects owner ON owner.id = item.owner_id
+               LEFT JOIN objects group_owner ON group_owner.id = owner.owner_id AND owner.object_type = 'GROUP'
+               JOIN personas p ON p.object_id = CASE WHEN owner.object_type = 'GROUP'
+                                                    THEN group_owner.id ELSE owner.id END
+              WHERE item.id = t.object_id AND p.home_id <> p_id AND p.home_id <> t.object_id),
+           v_lost)
+     WHERE t.home_id = p_id AND t.object_id <> p_id;
+
+    FOR v_child IN SELECT id, object_type, owner_id FROM objects
+                   WHERE location_id = p_id AND id <> p_id ORDER BY location_order
+    LOOP
+        CASE v_child.object_type
+            WHEN 'PERSONA' THEN
+                SELECT home_id INTO v_destination FROM personas WHERE object_id = v_child.id;
+            WHEN 'THING' THEN
+                SELECT home_id INTO v_destination FROM things WHERE object_id = v_child.id;
+            WHEN 'ROOM' THEN v_destination := v_global;
+            WHEN 'SCRIPT' THEN v_destination := v_child.owner_id;
+            ELSE
+                RAISE EXCEPTION 'Cannot relocate % object %', v_child.object_type, v_child.id;
+        END CASE;
+        IF v_destination = p_id OR v_destination = v_child.id OR EXISTS (
+            WITH RECURSIVE ancestors(id, location_id, path) AS (
+                SELECT id, location_id, ARRAY[id] FROM objects WHERE id = v_destination
+                UNION ALL
+                SELECT o.id, o.location_id, a.path || o.id
+                FROM ancestors a JOIN objects o ON o.id = a.location_id
+                WHERE NOT o.id = ANY(a.path)
+            )
+            SELECT 1 FROM ancestors WHERE id = v_child.id
+        ) THEN
+            IF v_child.object_type = 'PERSONA' THEN
+                v_destination := v_start;
+            ELSE
+                v_destination := v_lost;
+            END IF;
+        END IF;
+        IF v_destination = v_child.id OR EXISTS (
+            WITH RECURSIVE ancestors(id, location_id, path) AS (
+                SELECT id, location_id, ARRAY[id] FROM objects WHERE id = v_destination
+                UNION ALL
+                SELECT o.id, o.location_id, a.path || o.id
+                FROM ancestors a JOIN objects o ON o.id = a.location_id
+                WHERE NOT o.id = ANY(a.path)
+            )
+            SELECT 1 FROM ancestors WHERE id = v_child.id
+        ) THEN
+            RAISE EXCEPTION 'No safe fallback location for object %', v_child.id;
+        END IF;
+        UPDATE objects SET location_id = v_destination WHERE id = v_child.id;
+    END LOOP;
+    DELETE FROM objects WHERE id = p_id;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION deactivate_account_object(p_id UUID)
+RETURNS VOID AS $$
+DECLARE
+    v_type object_type_enum;
+BEGIN
+    LOCK TABLE objects IN SHARE ROW EXCLUSIVE MODE;
+    SELECT object_type INTO v_type FROM objects WHERE id = p_id FOR UPDATE;
+    CASE v_type
+        WHEN 'USER' THEN UPDATE users SET is_active = FALSE WHERE object_id = p_id;
+        WHEN 'PERSONA' THEN UPDATE personas SET is_active = FALSE WHERE object_id = p_id;
+        ELSE RAISE EXCEPTION 'Object % is not a USER or PERSONA', p_id;
+    END CASE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Object % does not have matching account details', p_id;
+    END IF;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION remove_user(p_id UUID)
+RETURNS VOID AS $$
+BEGIN
+    LOCK TABLE objects IN SHARE ROW EXCLUSIVE MODE;
+    IF NOT EXISTS (SELECT 1 FROM users WHERE object_id = p_id AND NOT is_active) THEN
+        RAISE EXCEPTION 'User must exist and be inactive';
+    END IF;
+    IF EXISTS (SELECT 1 FROM objects WHERE owner_id = p_id) THEN
+        RAISE EXCEPTION 'User still owns personas; remove or reassign them first';
+    END IF;
+    DELETE FROM objects WHERE id = p_id AND object_type = 'USER';
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION remove_empty_group(p_id UUID)
+RETURNS VOID AS $$
+BEGIN
+    LOCK TABLE objects IN SHARE ROW EXCLUSIVE MODE;
+    IF NOT EXISTS (SELECT 1 FROM objects WHERE id = p_id AND object_type = 'GROUP') THEN
+        RAISE EXCEPTION 'Group does not exist';
+    END IF;
+    IF EXISTS (SELECT 1 FROM objects WHERE owner_id = p_id) THEN
+        RAISE EXCEPTION 'Group still owns objects; transfer or recycle them first';
+    END IF;
+    DELETE FROM objects WHERE id = p_id;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION remove_persona(p_id UUID, p_disposition TEXT, p_new_owner UUID DEFAULT NULL)
+RETURNS VOID AS $$
+DECLARE
+    v_owned RECORD;
+BEGIN
+    LOCK TABLE objects IN SHARE ROW EXCLUSIVE MODE;
+    IF NOT EXISTS (SELECT 1 FROM personas WHERE object_id = p_id AND NOT is_active) THEN
+        RAISE EXCEPTION 'Persona must exist and be inactive';
+    END IF;
+    IF EXISTS (SELECT 1 FROM objects WHERE owner_id = p_id AND object_type = 'GROUP') THEN
+        RAISE EXCEPTION 'Persona owns groups; reassign or remove them first';
+    END IF;
+    IF p_disposition = 'TRANSFER' THEN
+        IF p_new_owner IS NULL OR p_new_owner = p_id OR NOT EXISTS (
+            SELECT 1 FROM objects o
+            JOIN personas p ON p.object_id = CASE WHEN o.object_type = 'GROUP' THEN o.owner_id ELSE o.id END
+            JOIN objects persona ON persona.id = p.object_id
+            JOIN users u ON u.object_id = persona.owner_id
+            WHERE o.id = p_new_owner AND o.object_type IN ('PERSONA', 'GROUP')
+                  AND p.is_active AND u.is_active
+        ) THEN
+            RAISE EXCEPTION 'Replacement owner must be an active persona or a group owned by one';
+        END IF;
+        UPDATE objects SET owner_id = p_new_owner WHERE owner_id = p_id;
+    ELSIF p_disposition = 'RECYCLE' THEN
+        IF p_new_owner IS NOT NULL THEN
+            RAISE EXCEPTION 'RECYCLE does not accept a replacement owner';
+        END IF;
+        FOR v_owned IN SELECT id FROM objects WHERE owner_id = p_id ORDER BY dbref
+        LOOP
+            IF EXISTS (SELECT 1 FROM objects WHERE id = v_owned.id) THEN
+                PERFORM recycle_world_object(v_owned.id);
+            END IF;
+        END LOOP;
+    ELSE
+        RAISE EXCEPTION 'Disposition must be TRANSFER or RECYCLE';
+    END IF;
+    PERFORM recycle_world_object(p_id);
+END;
+$$ LANGUAGE plpgsql;
+
+COMMIT;
