@@ -68,6 +68,49 @@ promise a MUF runtime. Legacy pennies, thing values, and MUCKER-level bits
 are intended to be retired in favor of a later security design, rather than
 recreated merely for compatibility.
 
+### Quotas
+
+**Direction:** Replace the existing MUF-managed quota system with a core
+feature. The current MUCK quota is based on object count. Object count remains
+one possible measure; storage size, potentially using PostgreSQL size
+measurements, is another possibility to investigate rather than an agreed
+replacement. It is not yet clear whether quotas should apply to users,
+personas, groups, or a combination, or how ownership transfers affect them.
+
+PostgreSQL can measure stored data, but per-value or per-row size does not
+automatically equal the full physical cost of an object: shared indexes,
+out-of-line values, storage overhead, and obsolete row versions complicate
+accounting. A fair, predictable definition of what counts and when it is
+measured is needed before choosing size-based enforcement. Other questions
+include concurrent creation, object updates, deletion, import, existing
+over-quota worlds, exemptions, and clear reporting. No quota system exists in
+the current server or schema.
+
+### A no-op destination
+
+**Direction for exploration:** Provide a distinct `NOTHING` UUID or
+equivalent explicit destination, separate from SQL `NULL`, so an exit can
+have a deliberately no-op link. On the existing MUCK, exits are sometimes
+linked to a MUF program that does nothing so their MPI
+success/osuccess/fail/ofail/drop/odrop messages can perform actions. Those
+messages are also event-related behavior to consider in the new design.
+
+This is different from `HOME`, which resolves to the mover's home. The current
+schema supports only `OBJECT` and `HOME` link kinds and does not provide a
+`NOTHING` UUID or destination kind. Whether to use a reserved UUID or another
+explicit representation, how it differs from unlinked/null, and how outcome
+events and authorization interact remain open. See [execution and
+events](execution.md).
+
+### Command dispatch
+
+**Possibility:** Explore a shell-like command interface instead of relying
+only on the current TinyMUCK `game.c` static exit/command lookup. This is not
+a decision to expose an operating-system shell. Parsing, command resolution,
+exit precedence, customization, permissions, compatibility, and protection
+against private-message interception would all need design. The current
+starter implements only a small fixed command switch.
+
 ## Import and compatibility
 
 **Direction:** Build an importer that reads the existing MUCK database and

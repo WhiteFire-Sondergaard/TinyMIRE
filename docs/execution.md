@@ -1,0 +1,76 @@
+# Execution, events, and scheduling
+
+**Status:** Exploratory design topics. The starter has no user-code runtime,
+world event system, scheduler, or shell. The execution context and authority
+boundaries discussed here are described in [security](security.md).
+
+## Legacy execution and the open concurrency question
+
+The existing MUCK supports cooperative multithreading for MUF: the server can
+pause programs to give other users time slices, and MUF has critical-code
+primitives for sections that should not be interrupted. MPI has a more
+limited mechanism, `{delay:}`. These are legacy behaviors to understand;
+they are not a commitment to reproduce the same scheduler or primitives.
+
+JavaScript and MPI need a shared server-managed execution context and may
+call each other. Processes, callbacks, delayed work, and events must retain
+the appropriate invoker, effective principal, trigger, and request context
+according to explicit rules. User code must not forge or silently escalate
+those identities.
+
+How JavaScript executes is undecided. Questions include native threads versus
+cooperative scheduling, whether user code can run concurrently, isolation
+between programs, yielding and cancellation, and how JavaScript/MPI calls
+interact. If work runs concurrently, the design must address race conditions,
+lock ordering, blocked I/O, deadlock prevention and recovery, and consistent
+database state. Even without parallel user execution, database and external
+operations may block or conflict; a particular threading model alone does not
+guarantee freedom from deadlocks.
+
+Resource limits and fairness are also open: CPU/time budgets, recursion,
+memory, output, process counts, critical sections, stalled or malicious
+code, and what happens to pending work when an account, persona, or script
+is deactivated or removed. The desired behavior for interrupted work and
+transactions must be explicit.
+
+## Events and handlers
+
+The existing system uses properties such as `_arrive`, `_depart`, `_listen`,
+`_connect`, and `_disconnect`, as well as subproperties such as
+`_arrive/do_something`, to invoke MPI or MUF on server events. Exit outcomes
+can also execute MPI through success/osuccess/fail/ofail/drop/odrop messages.
+These are compatibility and migration inputs, not an already-specified
+TinyMIRE event API.
+
+A future event system needs to define event types and payloads, handler
+discovery and ordering, inheritance and subproperty behavior, origin and
+execution authority, cancellation, errors, reentrancy, and delivery
+semantics. It must coordinate with process scheduling and with world-state
+transactions: it is not yet decided whether handlers run synchronously,
+asynchronously, before or after a state change, or how retries work.
+
+Privacy is part of the design. Room `_listen` behavior is for public room
+speech; receiving an event must not expose whispers or private messages.
+Command-interception authority and access to message content are separate
+decisions. See [messaging](messaging.md) and [security](security.md).
+
+## Scheduled and long-running work
+
+Today some periodic work, such as sweeping idle personas home from rooms, is
+handled by auto-started long-running MUF programs. When one crashes, its
+service can remain offline until someone notices. A core scheduler is needed
+for events and other processes; a cron-like facility is one possible way to
+express recurring jobs.
+
+The scheduling model, persistence and recovery of jobs, clock/time-zone
+behavior, startup, overlap, retries, failure visibility, supervision,
+authorization, and administrative control are all open. A scheduled job must
+not acquire unrestricted authority simply because it is automatic. No
+particular retry, delivery, or restart guarantee has been chosen.
+
+## Command dispatch
+
+The possibility of a shell-like command layer, including its relationship to
+exit lookup and legacy `game.c` behavior, is recorded in [design](design.md).
+Dispatch, event handling, and scheduling need to preserve command privacy and
+the same authorization boundaries across both user commands and scripts.

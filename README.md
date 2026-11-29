@@ -28,6 +28,8 @@ use its experimental database operations on a real world.
 
 - [Usage and testing](docs/usage.md) — current setup, configuration, and tests.
 - [Design](docs/design.md) — goals, object model, migration, and open questions.
+- [Execution and events](docs/execution.md) — processes, scheduling, events,
+  periodic work, and command dispatch.
 - [Security and execution](docs/security.md) — identities, execution context,
   authorization, and privacy.
 - [Messaging and presence](docs/messaging.md) — proposed conversation types

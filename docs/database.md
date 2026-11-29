@@ -86,7 +86,9 @@ recycling requires it.
 `HOME` requires a null destination and represents the legacy special
 destination resolved against the mover. `(exit_id, link_order)` is unique.
 The schema records the link; the application does not yet resolve HOME or
-execute exits. `scripts` stores a language tag, source, and enabled flag;
+execute exits. A separate `NOTHING` destination for no-op links is a design
+direction under consideration, not a supported link kind or reserved UUID.
+See [design](design.md). `scripts` stores a language tag, source, and enabled flag;
 the presence of JS, MPI, and MUF enum values does not implement any runtime.
 
 `object_properties` stores one JSONB value per object and property path,

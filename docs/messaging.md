@@ -65,6 +65,22 @@ The system should distinguish who can create a conversation, send to it,
 receive messages, observe events, and access any history. What a room, a
 script, a group, or an administrator can see requires explicit policy.
 
+## Presence controls and blocking
+
+The existing `wa` and `wft` programs are two presence implementations. Both
+support granting and denying permission for others to know about a persona's
+connection or disconnection. A core presence system needs to account for
+those use cases and the privacy of alternate personas; it is not yet decided
+how their existing rules or data map into the new system.
+
+Blocking may apply to messages sent to personas and their objects, while
+related bans can restrict entry to rooms or zones. Today separate MUF
+implementations maintain separate lists for many functions. The intended
+direction is a coherent policy rather than repeating that fragmentation.
+How blocks interact with presence disclosure, conversation membership,
+notifications, and existing messages remains open. See
+[security](security.md).
+
 ## Open design questions
 
 - What distinguishes a live conversation from a persistent DM in the UI,
