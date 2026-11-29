@@ -1,0 +1,139 @@
+# TinyMIRE design
+
+**Status:** Review draft. "Direction" records goals or decisions discussed so
+far; "proposal" is a possible approach, not a finalized contract.
+
+## Purpose and constraints
+
+TinyMIRE explores replacing [TinyMUCK-Tapestries](https://github.com/WhiteFire-Sondergaard/TinyMUCK-Tapestries/)
+while preserving the recognizable world built over 35+ years. The aim is a
+better, more flexible system that can import the existing database, not
+bit-for-bit reproduction of every legacy behavior. There is no live TinyMIRE
+userbase yet, so experiments, redesigns, and dead ends are acceptable.
+
+The server is intended to be maintainable for decades. Favor established,
+maintained technologies and a small dependency footprint. The current target
+is Java 25 and PostgreSQL 18, using the PostgreSQL JDBC driver without an
+application framework. Avoid making a third-party library's API or data
+format unnecessarily central to the domain.
+
+A useful mental model is a virtualized environment with users, processes,
+I/O, and a datastore, combined with messaging and presence. On the existing
+MUCK, substantial messaging and security behavior lives in MUF programs;
+TinyMIRE aims to move essential capabilities into coherent core services.
+See [security](security.md) and [messaging](messaging.md).
+
+## Current proof of concept
+
+The current application is a Telnet starter with temporary player names, a
+single in-memory shared room, and a small command set. It verifies a
+PostgreSQL connection at startup, but the running server does not read or
+write world objects. The experimental schema is not automatically applied.
+Accounts, authentication, scripting, real room movement, authorization, and
+the proposed messaging services are not implemented. See [usage](usage.md)
+and [database](database.md) for what exists.
+
+## World object model
+
+**Direction:** All world entities share a generic object identity and common
+attributes, with type-specific details. The current schema uses a base
+`objects` table and one detail table per type:
+
+| Type | Display prefix | Intended role |
+|---|---|---|
+| ROOM | R | Rooms and environments, including global and starting rooms. |
+| PERSONA | P | In-world character controlled by a USER; formerly a TinyMUCK player. |
+| EXIT | E | Exit or action attached to an object. |
+| THING | T | Physical object, item, or container. |
+| SCRIPT | S | Executable program, with JavaScript the intended primary language. |
+| GROUP | G | Shared ownership and building group. |
+| USER | U | Out-of-character authentication account, separate from personas. |
+
+UUIDs are intended as stable internal identities; reusable `#dbref` numbers
+are for display and legacy-facing interaction. Reuse must not cause old
+internal references to point at a different object. Locations and explicit
+ordering replace the legacy intrusive linked lists for contents and exits.
+The [database document](database.md) describes the present implementation and
+its limits; the domain object APIs are not implemented.
+
+**Direction:** USERs have no owner; PERSONAs are owned by USERs; GROUPs by
+PERSONAs; and ordinary world objects by PERSONAs or GROUPs. Group membership
+is persona-based to help protect alternate-character privacy. A user may
+have multiple personas. Ownership establishes relationships, not by itself
+the complete authorization policy.
+
+The experimental schema includes flags and language tags inherited from
+earlier ideas. Their presence does not settle the future security model or
+promise a MUF runtime. Legacy pennies, thing values, and MUCKER-level bits
+are intended to be retired in favor of a later security design, rather than
+recreated merely for compatibility.
+
+## Import and compatibility
+
+**Direction:** Build an importer that reads the existing MUCK database and
+generates SQL to load an unseeded TinyMIRE schema. Preserve legacy dbrefs for
+recognizable references while mapping internal object relationships to UUIDs.
+New-world bootstrap is separate from import: a seed must not reserve dbrefs
+already used by the source world. The current seed assigns #0 to the global
+environment and #1 to Start/Limbo; the source world's actual objects and
+configuration must be mapped rather than overwritten.
+
+No importer exists yet. The importer will need to establish USER accounts for
+legacy personas, map source relationships and world settings, and decide how
+to retain or report legacy data not directly represented by the new schema.
+The process for claiming migrated personas and handling legacy password
+hashes is not designed. A safe import should be repeatable against a copy,
+produce a report, and leave the original database untouched.
+
+Existing MUF programs will require rewriting in JavaScript. MPI remains
+relevant for existing descriptions and related content; JavaScript and MPI
+are intended to share server-managed execution contexts and may call each
+other. No JavaScript or MPI engine is implemented. The schema's MUF language
+tag is only a representation, not an undertaking to execute legacy MUF.
+
+## Descriptions and MPI migration
+
+**Direction:** Methods such as description should initially be defined at
+wizard level and invoke user MPI in the way the familiar `look` behavior
+expects. Method execution and the associated requester relationship need
+explicit security semantics; see [security](security.md).
+
+Some descriptions use `{tell:...,me}` to send output in pieces and work around
+the legacy approximately 4 KB return limit. TinyMIRE should support larger
+responses. A possible transition is a globally defined `{print:...}` on the
+existing MUCK that wraps the current tell behavior, while TinyMIRE treats
+print as emitting to a controlled response stream rather than a general
+message to a player. Users could be warned that direct tell in this role is
+deprecated and may break in future systems.
+
+**Proposal:** An importer may convert clearly recognizable cases on a
+best-effort basis, preserve original MPI, and report uncertain cases for
+review. Shared code and conditional calls can make it impossible to infer
+whether a tell contributes to a description. Exact conversion rules, response
+limits, compatibility behavior, and whether descriptions may have side
+effects remain open; `{print}` and conversion are not implemented.
+
+## Design sequence and open questions
+
+A proposed next step is to describe identities, actions, and trust boundaries,
+then develop the security and object APIs together through small vertical
+slices. An example is an authenticated user selecting a persona, looking at
+a room, and moving through an exit. That slice remains a proposal, not
+implemented functionality.
+
+Questions for review include:
+
+- Which legacy world data and behaviors are essential to preserve, and which
+  can be transformed or intentionally retired?
+- How should account creation and claiming work for imported personas?
+- What should zones, environment inheritance, locks, and object methods mean
+  in the new model?
+- How should complex JSON properties be typed and object references recorded
+  so recycling cannot create stale references?
+- Which MPI constructs can be supported or converted safely, and how should
+  descriptions behave when migration is ambiguous?
+- What migration, backup, rollback, and verification processes are needed
+  before using an imported world?
+
+Security-specific questions are in [security](security.md); conversation
+and presence questions are in [messaging](messaging.md).

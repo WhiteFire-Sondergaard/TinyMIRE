@@ -1,0 +1,196 @@
+# Database design and current schema
+
+**Status:** This describes the experimental PostgreSQL 18 schema in
+[`schema.sql`](../src/main/resources/db/schema.sql) and its current behavior.
+The SQL is the executable definition; the running server does not yet use it
+for game data. This document is not a claim that the schema or its
+operations are ready for a real world.
+
+The schema is a starting point for preserving a legacy MUCK world while
+using normalized storage and UUID identities. It may change as the design is
+explored. The intended domain and import goals are in [design](design.md);
+authorization goals are in [security](security.md). Connection and test
+instructions are in [usage](usage.md).
+
+## Initialization and import boundaries
+
+The application only verifies PostgreSQL connectivity at startup; it does not
+apply or migrate the schema. `schema.sql` is a transactional script for a
+new, empty database or dedicated schema, not a migration or a safe reapply
+mechanism. It creates `citext` if needed and requires the appropriate
+privileges. Its `IF NOT EXISTS` clauses do not upgrade existing tables,
+enums, or triggers. Do not run it against an existing world.
+
+For a disposable empty target, apply it using a PostgreSQL client such as
+`psql -v ON_ERROR_STOP=1 -f src/main/resources/db/schema.sql`, with connection
+parameters and credentials supplied securely. `seed-new-world.sql` is a
+separate optional transaction for a **new world only**. Never apply the seed
+before importing a legacy world:
+
+| Seed dbref | Object |
+|---|---|
+| #0 | Global Environment room |
+| #1 | Start/Limbo room |
+| #2 | Wizard persona |
+| #3 | root user, with a locked placeholder password |
+| #4 | Lost and Found room |
+
+The seed requires empty `objects` and `recycled_dbrefs` tables and populates
+`world_settings`. There is no authentication setup for the seeded account.
+The seed dbrefs are not a mapping for an imported world.
+
+The intended importer would generate SQL for an unseeded schema, preserve
+legacy display dbrefs, map relationships to UUIDs, create user accounts for
+personas, and populate world settings. It does not exist yet. Base and detail
+rows need to be created within the same transaction because of the deferred
+checks described below. Legacy credential and account-claiming procedures,
+import verification, migration/versioning, and rollback remain open.
+
+## Base objects and relationships
+
+`objects` contains a UUID primary key defaulting to PostgreSQL `uuidv7()`, a
+unique nonnegative `dbref`, type, name, owner and location UUIDs, location
+order, flags, and timestamps/use count. UUIDs are intended for internal
+references; dbrefs are reusable human-facing numbers. The update trigger
+rejects changes to an object's UUID, dbref, or type.
+
+`object_type_enum` has ROOM, PERSONA, EXIT, THING, SCRIPT, GROUP, and USER.
+Each has a corresponding detail table with a one-to-one `object_id` foreign
+key. Deferred constraint triggers check, at constraint-check time, that an
+existing object has exactly one matching detail row and a valid owner type:
+
+| Object | Required owner |
+|---|---|
+| USER | None |
+| PERSONA | USER |
+| GROUP | PERSONA |
+| ROOM, EXIT, THING, SCRIPT | PERSONA or GROUP |
+
+`personas` stores home, activity status, optional legacy password hash, and
+last-active time; the associated user is the base object's owner.
+`users` stores login, email, password hash, activity status, and last login.
+`citext` provides case-insensitive login and email columns. `groups` stores a
+description; `group_members` associates personas and free-text roles with
+groups. The schema does not define the meaning or authorization powers of
+those roles.
+
+`rooms` has an optional drop-to reference. `things` and `personas` have home
+references. These UUID foreign keys reference `objects`, but the schema does
+not generally constrain a home, location, or drop-to to an appropriate object
+type or prevent all containment cycles. `world_settings` has at most one row
+holding global, player-start, and lost-and-found room UUIDs; each references
+`rooms`. The settings row is not mandatory for all database use, but
+recycling requires it.
+
+`exit_links` stores ordered destinations. `OBJECT` requires an object UUID;
+`HOME` requires a null destination and represents the legacy special
+destination resolved against the mover. `(exit_id, link_order)` is unique.
+The schema records the link; the application does not yet resolve HOME or
+execute exits. `scripts` stores a language tag, source, and enabled flag;
+the presence of JS, MPI, and MUF enum values does not implement any runtime.
+
+`object_properties` stores one JSONB value per object and property path,
+with path and value indexes. Detailed property types, legacy locks, embedded
+object references, and language interoperability are undecided. JSON does not
+have a foreign key to embedded references. In particular, storing reusable
+numeric dbrefs as internal references could cause stale references to point
+to a new object; this remains a design problem, not an enforced guarantee.
+
+## Dbref allocation and movement order
+
+`object_dbref_seq` starts at zero; `recycled_dbrefs` is a free pool of
+deleted numbers. The `lock_dbref_allocator` statement trigger takes a
+transaction-level advisory lock on object insert or delete. For each insert,
+`trg_allocate_object_dbref` takes the lowest number from the pool when dbref
+is null, otherwise obtains the next sequence value. An explicit dbref removes
+that number from the pool and advances the sequence when needed.
+`trg_recycle_object_dbref` returns a successfully deleted number to the pool.
+
+Sequence advancement is not transactional, so rolled-back transactions may
+leave gaps. The unique constraint is a final collision safeguard. Avoid
+modifying the allocator sequence or recycle pool directly; doing so bypasses
+the allocation protocol. The shared lock serializes participating allocations
+and deletions and can limit concurrency. It is an implementation choice, not
+an authorization boundary.
+
+`object_move_seq` supplies initial `location_order`. `trg_object_update`
+assigns a new value when `location_id` changes, including changes to or from
+null. Sorting by descending order is intended to reproduce most-recent-first
+arrival behavior without legacy linked lists. An update that keeps the same
+location does not reorder; an explicit new order is currently required.
+`updated_at`, `last_used_at`, and `use_count` are columns with initial
+defaults; this schema does not automatically maintain them on every change.
+
+## Triggers and consistency checks
+
+In addition to allocation and movement triggers:
+
+- `check_object_details(uuid)` checks the matching detail row and owner
+  type. `trg_check_object_details` invokes it through deferred constraint
+  triggers on the base and detail tables. Incomplete construction can exist
+  within a transaction, but must be resolved by constraint-check time.
+- `trg_guard_account_deletion` blocks deletion of an active USER or PERSONA
+  base row when its matching detail row is present.
+- Foreign keys and cascades enforce particular references and clean up
+  detail rows, group membership, properties, and exit links as defined in
+  the SQL. Other references may block deletion.
+
+These are data-integrity checks, not a complete authorization system. They
+do not establish actor identity, enforce group permissions, make a USER
+active during login, verify all location types, or enforce general world
+invariants. Direct SQL can bypass intended lifecycle procedures where no
+constraint prohibits it.
+
+## Stored operations
+
+These functions execute inside the caller's transaction; a failure aborts
+the statement and normal transaction rollback rules apply. They acquire a
+`SHARE ROW EXCLUSIVE` lock on `objects`, which serializes conflicting world
+writes and may affect concurrency. They do **not** authenticate the caller,
+check in-world permissions, notify clients, stop scripts, run movement
+hooks, or repair references embedded in JSON. Do not use them against a
+real world until those missing lifecycle and security pieces are addressed.
+
+| Function | Current purpose and behavior |
+|---|---|
+| `deactivate_account_object(id)` | Sets `users.is_active` or `personas.is_active` false. It does not disconnect sessions or cascade deactivation to other accounts/personas. |
+| `remove_user(id)` | Deletes an inactive USER only if no objects still reference it as owner; associated personas must be removed or reassigned first. |
+| `remove_empty_group(id)` | Deletes a GROUP only if it owns no objects. Membership rows cascade on deletion. |
+| `remove_persona(id, disposition, new_owner)` | Requires an inactive PERSONA with no owned GROUPs. `TRANSFER` reassigns its owned objects to a different active PERSONA or a GROUP whose owning persona and user are active. `RECYCLE` instead recycles owned world objects and rejects a replacement owner. It then recycles the persona. Owned groups must first be reassigned or removed. |
+| `recycle_world_object(id)` | Requires world settings and accepts ROOM, THING, EXIT, SCRIPT, or an inactive PERSONA that no longer owns objects. Configured global, start, and lost-and-found rooms are protected by this function. |
+
+`recycle_world_object` recursively recycles exits attached to the target,
+regardless of their owner. It resets persona homes pointing at the target to
+player start, and thing homes pointing at it to the owning persona's home
+(including a group's owning persona), or lost-and-found when that lookup
+cannot supply a suitable home. It relocates contents: personas and things to
+their homes, rooms to the global environment, and scripts to their owner.
+It checks for certain containment loops and tries a fallback location, failing
+if it cannot find a safe fallback. The delete cascades incoming exit links
+and clears room drop-to references as defined by foreign keys; properties
+belonging to the deleted object cascade as well.
+
+These operations are the **intended storage paths for their respective
+lifecycle actions**, not a substitute for application-level orchestration.
+For example, persona removal in TRANSFER mode still recycles exits attached
+to the persona, regardless of exit ownership. Privileged direct `DELETE`s can
+skip relocation, group/ownership policies, and function-level protected-room
+checks when foreign keys happen to allow them. Restrict database privileges
+and make future services authorize and coordinate operations before invoking
+them; no such protection is currently wired into the starter.
+
+## Known gaps and review topics
+
+- No application object repository, importer, schema migration runner,
+  authentication, authorization, event system, or script lifecycle exists.
+- Deactivation is only a database marker; it does not yet revoke access,
+  stop work, or notify users. Authorization of transfer and recycling is
+  not implemented.
+- Stored functions do not inspect or repair references inside JSON; typed
+  properties and their lifecycle remain unresolved.
+- Foreign keys do not provide all desired locality, home, type, cycle, or
+  protected-object rules; direct SQL is not a safe replacement for a complete
+  world service.
+- The new-world seed and existing lifecycle rules are experimental and may
+  change. Migration/versioning, backup, recovery, concurrent policy checks,
+  and real-world import verification need a separate design.
