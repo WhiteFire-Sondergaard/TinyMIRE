@@ -4,6 +4,7 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -27,6 +28,7 @@ final class MudServer implements Closeable {
     private final List<ServerSocket> listeners = new ArrayList<>();
     private final ExecutorService workers = Executors.newCachedThreadPool();
     private final Semaphore slots;
+    private final ExperimentalWorld world;
     private final CopyOnWriteArrayList<Player> players = new CopyOnWriteArrayList<>();
     private final Set<Socket> connections = new HashSet<>();
     private final AtomicInteger nextPlayer = new AtomicInteger(1);
@@ -36,10 +38,21 @@ final class MudServer implements Closeable {
     private final CountDownLatch stopped = new CountDownLatch(1);
 
     MudServer(ServerConfig config) throws IOException {
+        this(config, null);
+    }
+
+    MudServer(ServerConfig config, ExperimentalWorld world) throws IOException {
+        if (config.experimentalWorld != (world != null) || (world != null && config.maxClients != 1)) {
+            throw new IllegalArgumentException("Experimental world requires explicit configuration and one client");
+        }
+        this.world = world;
         slots = new Semaphore(config.maxClients);
         try {
             for (ServerConfig.ListenerConfig listener : config.listeners) {
                 listeners.add(ListenerFactory.open(listener));
+                if (world != null && !listeners.getLast().getInetAddress().isLoopbackAddress()) {
+                    throw new IOException("Experimental world listeners must bind to loopback addresses");
+                }
             }
         } catch (IOException | RuntimeException e) {
             for (ServerSocket listener : listeners) {
@@ -155,9 +168,15 @@ final class MudServer implements Closeable {
                 }
                 players.add(player);
             }
-            player.connection.sendLine("Welcome to TinyMIRE! You are " + player.name + ".");
-            player.connection.sendLine("Type help for commands.");
-            player.connection.sendLine("You are in the starting room.");
+            if (world == null) {
+                player.connection.sendLine("Welcome to TinyMIRE! You are " + player.name + ".");
+                player.connection.sendLine("Type help for commands.");
+                player.connection.sendLine("You are in the starting room.");
+            } else {
+                player.connection.sendLine("Experimental world: no authentication or real security. Local testing only.");
+                player.connection.sendLine("Type help for commands.");
+                showRoom(player);
+            }
             broadcast(player, player.name + " has joined.");
             player.connection.send("> ");
             while (true) {
@@ -201,12 +220,31 @@ final class MudServer implements Closeable {
             case "":
                 break;
             case "help":
-                player.connection.sendLine("Commands: help, look, who, say <message>, quit");
+                player.connection.sendLine(world == null
+                        ? "Commands: help, look, who, say <message>, quit"
+                        : "Commands: help, look, go <exit>, quit");
                 break;
             case "look":
-                player.connection.sendLine("You are in the starting room.");
+                if (world == null) {
+                    player.connection.sendLine("You are in the starting room.");
+                } else {
+                    showRoom(player);
+                }
+                break;
+            case "go":
+                if (world == null) {
+                    player.connection.sendLine("Unknown command. Type help for commands.");
+                } else if (argument.isEmpty()) {
+                    player.connection.sendLine("Go where?");
+                } else {
+                    move(player, argument);
+                }
                 break;
             case "who":
+                if (world != null) {
+                    player.connection.sendLine("Not available in the experimental world.");
+                    break;
+                }
                 StringBuilder names = new StringBuilder("Players online:");
                 for (Player online : players) {
                     names.append(' ').append(online.name);
@@ -214,6 +252,10 @@ final class MudServer implements Closeable {
                 player.connection.sendLine(names.toString());
                 break;
             case "say":
+                if (world != null) {
+                    player.connection.sendLine("Chat is not available in the experimental world.");
+                    break;
+                }
                 if (argument.isEmpty()) {
                     player.connection.sendLine("Say what?");
                 } else {
@@ -228,6 +270,44 @@ final class MudServer implements Closeable {
                 player.connection.sendLine("Unknown command. Type help for commands.");
         }
         return true;
+    }
+
+    private void showRoom(Player player) throws IOException {
+        try {
+            ExperimentalWorld.Room room = world.look();
+            player.connection.sendLine("Persona: " + safeText(room.persona()));
+            player.connection.sendLine("Room: " + safeText(room.name()));
+            if (room.description() != null) {
+                player.connection.sendLine(safeText(room.description()));
+            }
+            List<String> exits = new ArrayList<>();
+            for (String exit : room.exits()) {
+                exits.add(safeText(exit));
+            }
+            player.connection.sendLine("Exits: " + (exits.isEmpty() ? "(none)" : String.join(", ", exits)));
+        } catch (SQLException e) {
+            LOG.log(Level.WARNING, "Unable to look in experimental world", e);
+            player.connection.sendLine("Unable to load the room; see server log.");
+        }
+    }
+
+    private void move(Player player, String exit) throws IOException {
+        try {
+            switch (world.move(exit)) {
+                case MOVED -> showRoom(player);
+                case NOT_FOUND -> player.connection.sendLine("No such exit here.");
+                case AMBIGUOUS -> player.connection.sendLine("More than one exit has that name.");
+                case UNAVAILABLE -> player.connection.sendLine("That exit has no supported destination.");
+                case DENIED -> player.connection.sendLine("The experimental policy denied that move.");
+            }
+        } catch (SQLException e) {
+            LOG.log(Level.WARNING, "Unable to move in experimental world", e);
+            player.connection.sendLine("Unable to move; see server log.");
+        }
+    }
+
+    private static String safeText(String text) {
+        return text.replaceAll("[\\p{Cntrl}]", "");
     }
 
     private void broadcast(Player except, String message) {

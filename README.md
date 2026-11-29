@@ -17,12 +17,12 @@ implementation.
 ## Current status
 
 The Java 25+ starter accepts Telnet connections, optionally wrapped in TLS,
-and offers a temporary shared room with basic chat. PostgreSQL connectivity is
-required at startup; an experimental schema exists but is not used by the
-running server. There are no persistent game objects, accounts,
-authentication, authorization, scripting, importer, or production-ready
-messaging services yet. Do not expose this starter to untrusted networks or
-use its experimental database operations on a real world.
+and offers a temporary shared room with basic chat. An opt-in, local-only
+prototype can also look at and move through rooms in a synthetic PostgreSQL
+world. It has no authentication and uses an explicitly permissive jCasbin
+policy; it is **not security**. Scripting, an importer, and production-ready
+messaging services are not implemented. Do not expose this starter to
+untrusted networks or use its experimental database operations on a real world.
 
 ## Documentation
 

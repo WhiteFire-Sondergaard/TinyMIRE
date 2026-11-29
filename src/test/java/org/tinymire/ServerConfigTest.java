@@ -94,4 +94,20 @@ public class ServerConfigTest {
             // Explicit configuration must exist.
         }
     }
+
+    @Test
+    public void experimentalWorldRequiresAnExplicitSingleClientConfiguration() throws IOException {
+        Path config = temp.newFile().toPath();
+        Files.writeString(config, "experimentalWorld=true\nmaxClients=1\n");
+        assertEquals(true, ServerConfig.load(new String[] {config.toString()}).experimentalWorld);
+        for (String value : new String[] {"experimentalWorld=true\n", "experimentalWorld=maybe\nmaxClients=1\n"}) {
+            Files.writeString(config, value);
+            try {
+                ServerConfig.load(new String[] {config.toString()});
+                fail("Expected invalid experimental configuration");
+            } catch (IllegalArgumentException expected) {
+                // Experimental mode must not silently start with unsafe settings.
+            }
+        }
+    }
 }

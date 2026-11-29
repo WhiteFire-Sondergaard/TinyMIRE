@@ -111,6 +111,12 @@ exit precedence, customization, permissions, compatibility, and protection
 against private-message interception would all need design. The current
 starter implements only a small fixed command switch.
 
+TinyMUCK normally leaves a bare line rather than displaying a prompt, and
+recognizes exit names without requiring a `go` prefix. Preserve these behaviors
+as considerations for future command dispatch. A customizable JavaScript shell
+could optionally provide a prompt, but its design remains open. The current
+prototype still displays a prompt and requires `go <exit>`.
+
 ## Import and compatibility
 
 **Direction:** Build an importer that reads the existing MUCK database and

@@ -1,15 +1,16 @@
 # Usage and testing
 
 This document describes the **current proof of concept**, not the planned
-MUCK. The starter has no real authentication, persistent game world,
-scripting, or authorization. Do not expose it to untrusted networks.
+MUCK. The starter has no real authentication, scripting, or security policy.
+Its optional persistent world is a local-only prototype. Do not expose it to
+untrusted networks.
 
 ## Requirements
 
 - JDK 25 or newer. The build targets Java 25.
 - Maven 3.6.3 or newer.
 - An existing PostgreSQL database and account. The experimental schema
-  targets PostgreSQL 18; the server currently only checks the connection.
+  targets PostgreSQL 18; the default server only checks the connection.
 - A Telnet client for plaintext testing, or an implicit-TLS-capable client
   for a TLS listener.
 
@@ -42,7 +43,7 @@ matching server hostname, and consult the
 The application requires a successful PostgreSQL connection and `SELECT 1`
 before opening listeners. It uses a short-lived connection for that check; it
 does not monitor the database thereafter, pool connections, or persist the
-starter room. Invalid or missing configuration and connection failures cause
+starter room in default mode. Invalid or missing configuration and connection failures cause
 startup to fail.
 
 ## Build, run, and connect
@@ -78,6 +79,59 @@ java -jar target/tinymire-0.1.0-SNAPSHOT.jar server.properties database.properti
 An explicitly supplied server configuration and the selected database
 configuration must exist. Without a second argument, the database path is
 `database.properties` in the working directory.
+
+## Experimental persistent world
+
+This is a small, deliberately unsafe prototype, not a way to host a real
+world. **Use a separate disposable PostgreSQL database and synthetic data
+only. Never apply the following scripts to an imported or existing world.**
+Anyone who can reach the local listener can act as the fixture persona.
+The single-client and loopback restrictions reduce accidental exposure but
+do not protect against other users on the same machine. There is no login.
+
+Create an empty disposable PostgreSQL 18 database and a separate account with
+the required privileges. Configure a separate database properties file for
+it as described above; do not overwrite the configuration for a real world.
+With `psql` connected to that disposable database, run from the project root:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/schema.sql YOUR_DISPOSABLE_DATABASE
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/seed-new-world.sql YOUR_DISPOSABLE_DATABASE
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/experimental-world.sql YOUR_DISPOSABLE_DATABASE
+```
+
+Use the appropriate connection options for your test database; `psql` does
+not read Java properties files. The final script checks for five objects and
+the expected seed room and Wizard, then creates a synthetic Explorer, two
+connected rooms, and an explicit marker selecting that persona. These checks
+do not prove a database is disposable. The locked test account is not
+authenticated or unlocked.
+
+Create a separate server properties file containing:
+
+```properties
+host=127.0.0.1
+port=4000
+maxClients=1
+experimentalWorld=true
+```
+
+Run the packaged application with that file and the disposable database
+properties file as arguments, then connect as usual. On connecting, the server
+shows Explorer's current room, plain-text description, and exits. Try `look`,
+`go north`, `look`, and `go south`; disconnecting and reconnecting keeps the
+persona's location. `help` lists the available commands. Chat and `who` are
+disabled in this mode rather than pretending the existing global chat is
+room-scoped. The normal starter remains unchanged when the option is absent.
+
+Only exact, case-insensitive exit names in the current room are matched.
+Single links to rooms and `HOME` links to the persona's home room work.
+Unlinked, multiple-destination, non-room, and ambiguous exits are rejected.
+Descriptions are read as plain JSON strings from `/_/desc`; MPI and scripts
+are not evaluated. jCasbin is called through a small server interface, but
+the prototype policy permits every `look` and `move`: it does **not** enforce
+locks, flags, zone restrictions, blocking, events, arrival/departure messages,
+or the acceptance scenarios. Do not rely on it to protect data or users.
 
 ## Listener configuration
 
@@ -170,4 +224,14 @@ TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG="$PWD/database.test.properties" mvn test
 ```
 
 The test account must have the necessary schema and extension privileges.
+The movement integration tests use synthetic data in their own temporary
+schemas. They check the real Telnet interaction and reconnect persistence,
+as well as rejected moves, the prototype authorization boundary, and the
+loopback restriction. For just the movement and existing server tests:
+
+```sh
+TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG="$PWD/database.test.properties" \
+  mvn -Dtest=ExperimentalWorldIntegrationTest,ServerConfigTest,MudServerTest test
+```
+
 See [database](database.md) before applying the experimental schema or seed.

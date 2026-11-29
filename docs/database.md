@@ -2,9 +2,9 @@
 
 **Status:** This describes the experimental PostgreSQL 18 schema in
 [`schema.sql`](../src/main/resources/db/schema.sql) and its current behavior.
-The SQL is the executable definition; the running server does not yet use it
-for game data. This document is not a claim that the schema or its
-operations are ready for a real world.
+The SQL is the executable definition; an opt-in local prototype uses it for
+synthetic room look and movement. This document is not a claim that the schema
+or its operations are ready for a real world.
 
 The schema is a starting point for preserving a legacy MUCK world while
 using normalized storage and UUID identities. It may change as the design is
@@ -14,8 +14,9 @@ instructions are in [usage](usage.md).
 
 ## Initialization and import boundaries
 
-The application only verifies PostgreSQL connectivity at startup; it does not
-apply or migrate the schema. `schema.sql` is a transactional script for a
+The application verifies PostgreSQL connectivity at startup; the optional
+prototype additionally requires its synthetic-world marker. It does not apply
+or migrate the schema. `schema.sql` is a transactional script for a
 new, empty database or dedicated schema, not a migration or a safe reapply
 mechanism. It creates `citext` if needed and requires the appropriate
 privileges. Its `IF NOT EXISTS` clauses do not upgrade existing tables,
@@ -38,6 +39,11 @@ before importing a legacy world:
 The seed requires empty `objects` and `recycled_dbrefs` tables and populates
 `world_settings`. There is no authentication setup for the seeded account.
 The seed dbrefs are not a mapping for an imported world.
+
+The separate `experimental-world.sql` fixture adds a synthetic account,
+persona, rooms, and exits to an untouched seed and creates the marker used by
+the local prototype. It is only for a disposable database; see
+[usage](usage.md) for its restrictions and setup.
 
 The intended importer would generate SQL for an unseeded schema, preserve
 legacy display dbrefs, map relationships to UUIDs, create user accounts for
