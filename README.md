@@ -34,6 +34,8 @@ use its experimental database operations on a real world.
   authorization, and privacy.
 - [Messaging and presence](docs/messaging.md) — proposed conversation types
   and their security boundaries.
+- [Acceptance scenarios](docs/scenarios.md) — example behaviors and open
+  questions for future tests.
 - [Database](docs/database.md) — current schema, triggers, stored functions,
   and their limitations.
 
