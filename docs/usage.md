@@ -68,7 +68,8 @@ standard error. The server's existing `java.util.logging` remains separately
 configured; this is not yet a unified logging strategy. Logs may contain
 sensitive information, so protect access to them.
 
-The default listener is `127.0.0.1:4000`. In another terminal:
+The server does not display a command prompt. The default listener is
+`127.0.0.1:4000`. In another terminal:
 
 ```sh
 telnet 127.0.0.1 4000
@@ -87,7 +88,8 @@ go north
 The selected persona's owner must also be active, and the persona must be
 in a room. Case-insensitive duplicate eligible persona names cannot be selected.
 Multiple connections may select the same persona and share its persistent
-location. Chat and `who` are not currently implemented. Stop the server with
+location. `say` and `pose` provide live room speech; `who` is not currently
+implemented. Stop the server with
 Ctrl+C. See the [built-in command reference](builtin-commands.md) for syntax.
 
 Built-in command names are case-insensitive and can be shortened to an
@@ -216,6 +218,17 @@ every property on the object. Building commands also operate without ownership
 or flag checks. Do not rely on them to protect data or users.
 See the [command reference](builtin-commands.md) for property and building
 syntax, stored-but-not-executable links, and differences from legacy behavior.
+
+Room speech is delivered only to personas in the room selected at send time,
+and to every connected session of each recipient. Delivery is best-effort,
+not stored or replayed; a concurrent move or disconnect can race it.
+Incoming messages can interrupt partially typed input. Custom speech formats,
+spoof, whispers, pages, message history, and presence are not implemented.
+The internal direct-notification boundary is for later server features; it
+does not yet expose a user command or a scripting interface. The prototype
+policy permits messages and does not enforce blocking or privacy. A slow
+client whose bounded output queue fills is disconnected; an oversized command
+response is rejected with a warning instead.
 
 ## Listener configuration
 

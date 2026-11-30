@@ -23,6 +23,8 @@ commands may do so.
 | `connect <persona> <password>` | Before connecting |
 | `look` | After connecting |
 | `go <exit>` | After connecting |
+| `say <text>` | After connecting |
+| `pose <text>` | After connecting |
 | `examine [<object>][=<properties>]` | After connecting |
 | `@set <object>=<property>:<value>` | After connecting |
 | `@propset <object>=<type>:<property>:<value>` | After connecting |
@@ -87,6 +89,32 @@ alone. Movement persists across reconnects.
 Only a single link to a room, or a `HOME` link to the persona's home room,
 is supported. Unlinked, multiple-destination, non-room, and ambiguous exits
 are rejected. Locks and other legacy movement rules are not enforced.
+
+## `say` and `pose`
+
+```text
+say Hello, everyone.
+pose waves.
+"Hello, everyone.
+:waves.
+```
+
+The leading `"` and `:` shortcuts expand to `say` and `pose` respectively,
+with or without a space after the punctuation. Other punctuation shortcuts
+are not implemented yet.
+
+Send a single-line message to connected personas in the current room. Other
+recipients see `Explorer says, "Hello, everyone."` or `Explorer waves.`;
+all connections using the sender's persona see `You say, "Hello, everyone."`
+or `You waves.`. Pose text is appended as supplied; its grammar is not
+adjusted. Custom formats, spoof, whispers, pages, and other conversations
+are not implemented.
+
+Delivery is live and best-effort: recipients are selected when the message
+is sent, and a concurrent move or disconnect can race delivery. Offline
+messages and history are not stored. Incoming messages may interrupt a
+partially typed input. The prototype authorization policy permits
+room speech and notifications and does not provide privacy or blocking.
 
 ## `examine`
 

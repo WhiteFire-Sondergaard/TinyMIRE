@@ -150,10 +150,10 @@ public class ExperimentalWorldIntegrationTest {
         try {
             try (Socket client = connect(server); Socket other = connect(server);
                     Socket wizard = connect(server)) {
-                String initial = readUntil(client, "\r\n> ");
+                String initial = readUntil(client, "Connect with: connect <persona> <password>\r\n");
                 assertTrue(initial.contains("passwords are ignored"));
-                readUntil(other, "\r\n> ");
-                readUntil(wizard, "\r\n> ");
+                readUntil(other, "Connect with: connect <persona> <password>\r\n");
+                readUntil(wizard, "Connect with: connect <persona> <password>\r\n");
                 assertTrue(command(client, "look").contains("Connect first"));
                 assertTrue(command(client, "connect").contains("Usage:"));
                 assertTrue(command(client, "connect Explorer").contains("Usage:"));
@@ -182,7 +182,7 @@ public class ExperimentalWorldIntegrationTest {
                 assertTrue(command(wizard, "look").contains("Room: Start/Limbo"));
                 assertTrue(command(client, "look").contains("Exits: south"));
                 assertTrue(command(client, "go nowhere").contains("No such exit"));
-                assertTrue(command(client, "say hello").contains("Unknown command"));
+                assertTrue(command(client, "frobnicate hello").contains("Unknown command"));
                 client.getOutputStream().write("quit\r\n".getBytes(StandardCharsets.UTF_8));
                 assertTrue(readUntil(client, "Goodbye!\r\n").contains("Goodbye!"));
                 assertEquals(-1, client.getInputStream().read());
@@ -193,7 +193,7 @@ public class ExperimentalWorldIntegrationTest {
                 }
             }
             try (Socket client = connect(server)) {
-                readUntil(client, "\r\n> ");
+                readUntil(client, "Connect with: connect <persona> <password>\r\n");
                 assertTrue(command(client, "connect Explorer Test ignored").contains("Room: Garden"));
                 assertTrue(command(client, "go south").contains("Room: Start/Limbo"));
             }
@@ -219,7 +219,7 @@ public class ExperimentalWorldIntegrationTest {
         });
         serverThread.start();
         try (Socket client = connect(server)) {
-            readUntil(client, "\r\n> ");
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
             assertTrue(command(client, "@set here=x:y").contains("Connect first"));
             command(client, "connect Explorer ignored");
             assertTrue(command(client, "@s here=Sample//Name/:  text:=  ").contains("Property set."));
@@ -283,6 +283,117 @@ public class ExperimentalWorldIntegrationTest {
         }
         assertFalse(serverThread.isAlive());
         assertEquals(null, failure.get());
+    }
+
+    @Test(timeout = 15000)
+    public void socketRoomMessagesReachAllPersonaConnectionsAndStayInRoom() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 4), world);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (Throwable e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket sender = connect(server); Socket samePersona = connect(server);
+                Socket other = connect(server); Socket unconnected = connect(server)) {
+            for (Socket client : List.of(sender, samePersona, other, unconnected)) {
+                readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            }
+            command(sender, "connect Explorer ignored");
+            command(samePersona, "connect Explorer ignored");
+            command(other, "connect Wizard ignored");
+            assertTrue(command(unconnected, "say hello").contains("Connect first"));
+            String text = "a".repeat(3000);
+            assertTrue(command(sender, "say " + text).contains("You say, \"" + text + "\""));
+            assertTrue(readUntil(samePersona, "You say, \"" + text + "\"\r\n").contains("You say, \"" + text + "\""));
+            assertTrue(readUntil(other, "Explorer says, \"" + text + "\"\r\n").contains("Explorer says, \"" + text + "\""));
+            assertTrue(command(other, "pose waves.").contains("You waves."));
+            assertTrue(readUntil(sender, "Wizard waves.\r\n").contains("Wizard waves."));
+            assertTrue(readUntil(samePersona, "Wizard waves.\r\n").contains("Wizard waves."));
+            assertTrue(command(other, "go north").contains("Room: Garden"));
+            assertTrue(command(sender, "say private-to-room").contains("You say, \"private-to-room\""));
+            assertTrue(readUntil(samePersona, "You say, \"private-to-room\"\r\n").contains("You say, \"private-to-room\""));
+            assertFalse(command(other, "look").contains("private-to-room"));
+            assertFalse(command(unconnected, "help").contains("private-to-room"));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
+    @Test
+    public void messagingValidatesFormattingAndAppliesAuthorization() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        UUID actor = actor();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        List<OutboundMessage> sender = new java.util.ArrayList<>();
+        List<OutboundMessage> other = new java.util.ArrayList<>();
+        MessagingService service = new MessagingService(world);
+        MessagingService.Recipient senderSession = sender::add;
+        MessagingService.Recipient otherSession = other::add;
+        service.register(actor, senderSession);
+        service.register(wizard, otherSession);
+        service.room(actor, new MessagingService.Text("You wave.", "Explorer waves."));
+        assertEquals(new OutboundMessage(OutboundMessage.Kind.ROOM, actor, "You wave."), sender.getFirst());
+        assertEquals(new OutboundMessage(OutboundMessage.Kind.ROOM, actor, "Explorer waves."), other.getFirst());
+        for (MessagingService.Text invalid : List.of(
+                new MessagingService.Text("You wave.", "Someone waves."),
+                new MessagingService.Text("You wave.", "ExplorerFake waves."),
+                new MessagingService.Text("You\nwave.", "Explorer waves."),
+                new MessagingService.Text("You wave.", "Explorer waves.\u2028Someone speaks."),
+                new MessagingService.Text("You wave.", "Explorer waves.\u001b[0m"))) {
+            try {
+                service.room(actor, invalid);
+                fail("Invalid message must not be delivered");
+            } catch (IllegalArgumentException expected) {
+                assertFalse(expected.getMessage().isEmpty());
+            }
+        }
+        assertEquals(1, sender.size());
+        assertEquals(1, other.size());
+        service.notify(actor, wizard, "Direct notification");
+        assertEquals(new OutboundMessage(OutboundMessage.Kind.DIRECT, null, "Direct notification"), other.getLast());
+        service.unregister(wizard, otherSession);
+        service.notify(actor, wizard, "Offline notification");
+        assertEquals(2, other.size());
+
+        ExperimentalWorld restricted = new ExperimentalWorld(database, (subject, target, action) ->
+                !action.equals("notify") && (!action.equals("receive_room_message") || !target.equals(wizard)));
+        MessagingService filtered = new MessagingService(restricted);
+        filtered.register(actor, senderSession);
+        filtered.register(wizard, otherSession);
+        filtered.room(actor, new MessagingService.Text("You nod.", "Explorer nods."));
+        assertEquals(2, sender.size());
+        assertEquals(2, other.size());
+        try {
+            filtered.notify(actor, wizard, "Denied");
+            fail("Denied notifications must not be delivered");
+        } catch (IllegalArgumentException expected) {
+            assertEquals("Permission denied.", expected.getMessage());
+        }
+        assertEquals(2, other.size());
+        ExperimentalWorld receiveDenied = new ExperimentalWorld(database,
+                (subject, target, action) -> !action.equals("receive_notification"));
+        try {
+            new MessagingService(receiveDenied).notify(actor, wizard, "Denied");
+            fail("Denied receipt must not be delivered");
+        } catch (IllegalArgumentException expected) {
+            assertEquals("Permission denied.", expected.getMessage());
+        }
+        ExperimentalWorld denied = new ExperimentalWorld(database,
+                (subject, target, action) -> !action.equals("send_room_message"));
+        try {
+            new MessagingService(denied).room(actor, new MessagingService.Text("You wave.", "Explorer waves."));
+            fail("Denied room messages must not be delivered");
+        } catch (IllegalArgumentException expected) {
+            assertEquals("Permission denied.", expected.getMessage());
+        }
     }
 
     @Test
@@ -444,7 +555,7 @@ public class ExperimentalWorldIntegrationTest {
         });
         serverThread.start();
         try (Socket client = connect(server)) {
-            readUntil(client, "\r\n> ");
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
             assertTrue(command(client, "@dig Test").contains("Connect first"));
             command(client, "connect Explorer ignored");
             assertTrue(command(client, "help").contains("@teleport"));
@@ -719,9 +830,10 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     private static String command(Socket socket, String text) throws IOException {
-        socket.getOutputStream().write((text + "\r\n").getBytes(StandardCharsets.UTF_8));
+        String input = text.equals("help") ? "help\r\n" : text + "\r\nhelp\r\n";
+        socket.getOutputStream().write(input.getBytes(StandardCharsets.UTF_8));
         socket.getOutputStream().flush();
-        return readUntil(socket, "\r\n> ");
+        return readUntil(socket, ", quit\r\n");
     }
 
     private static String readUntil(Socket socket, String suffix) throws IOException {

@@ -133,6 +133,58 @@ final class ExperimentalWorld implements World {
     }
 
     @Override
+    public RoomAudience roomAudience(UUID actor) throws SQLException {
+        try (Connection connection = database.connect();
+                PreparedStatement query = connection.prepareStatement("""
+                        SELECT speaker.name, room.object_id, recipient.id
+                        FROM objects speaker
+                        JOIN personas sp ON sp.object_id=speaker.id AND sp.is_active
+                        JOIN users su ON su.object_id=speaker.owner_id AND su.is_active
+                        JOIN rooms room ON room.object_id=speaker.location_id
+                        JOIN objects recipient ON recipient.location_id=room.object_id
+                        JOIN personas rp ON rp.object_id=recipient.id AND rp.is_active
+                        JOIN users ru ON ru.object_id=recipient.owner_id AND ru.is_active
+                        WHERE speaker.id=?
+                        ORDER BY recipient.id
+                        """)) {
+            query.setObject(1, actor);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) {
+                    throw new SQLException("Persona is inactive, missing, or not in a room");
+                }
+                String name = rows.getString(1);
+                UUID room = rows.getObject(2, UUID.class);
+                if (!authorization.allows(actor, room, "send_room_message")) {
+                    throw new IllegalArgumentException("Permission denied.");
+                }
+                List<UUID> recipients = new ArrayList<>();
+                do {
+                    UUID recipient = rows.getObject(3, UUID.class);
+                    if (authorization.allows(actor, recipient, "receive_room_message")) {
+                        recipients.add(recipient);
+                    }
+                } while (rows.next());
+                if (!recipients.contains(actor)) {
+                    throw new IllegalArgumentException("Permission denied.");
+                }
+                return new RoomAudience(room, name, List.copyOf(recipients));
+            }
+        }
+    }
+
+    @Override
+    public void authorizeNotification(UUID actor, UUID target) throws SQLException {
+        try (Connection connection = database.connect()) {
+            requirePersona(connection, actor, false);
+            requirePersona(connection, target, false);
+            if (!authorization.allows(actor, target, "notify")
+                    || !authorization.allows(actor, target, "receive_notification")) {
+                throw new IllegalArgumentException("Permission denied.");
+            }
+        }
+    }
+
+    @Override
     public Room look(UUID actor) throws SQLException {
         try (Connection connection = database.connect()) {
             requirePersona(connection, actor, false);

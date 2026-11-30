@@ -1,7 +1,14 @@
 # Messaging and presence
 
-**Status:** Design discussion for review. None of the conversation types,
-presence controls, history, or scripting hooks below is implemented.
+**Status:** Live room speech and an internal direct-notification boundary are
+implemented for local testing. Other conversation types, presence controls,
+history, and scripting hooks below remain design discussions.
+
+`say` and `pose` deliver single-line messages to connected personas in the
+speaker's room. All of the sender's connections receive the sender-facing
+version. Delivery is best-effort and not persisted; the permissive prototype
+policy does not provide privacy or blocking. See the
+[command reference](builtin-commands.md) for current behavior.
 
 ## Background and goals
 

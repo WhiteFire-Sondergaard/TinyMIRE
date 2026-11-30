@@ -27,10 +27,11 @@ See [security](security.md) and [messaging](messaging.md).
 
 The current application is a local-only Telnet prototype backed by PostgreSQL
 world objects. It supports selecting a persona, looking, limited room
-movement, and examining objects; the schema is not automatically applied.
+movement, examining and building objects, and live room speech; the schema is
+not automatically applied.
 Persona selection ignores passwords, and the authorization policy is
 permissive. Authentication, scripting, a real security policy, and the
-proposed messaging services are not implemented. See [usage](usage.md) and
+other proposed messaging services are not implemented. See [usage](usage.md) and
 [database](database.md) for what exists.
 
 ## World object model
@@ -115,7 +116,7 @@ TinyMUCK normally leaves a bare line rather than displaying a prompt, and
 recognizes exit names without requiring a `go` prefix. Preserve these behaviors
 as considerations for future command dispatch. A customizable JavaScript shell
 could optionally provide a prompt, but its design remains open. The current
-prototype still displays a prompt and requires `go <exit>`.
+prototype displays no prompt and requires `go <exit>`.
 
 ## Import and compatibility
 

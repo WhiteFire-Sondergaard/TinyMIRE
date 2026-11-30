@@ -33,6 +33,10 @@ final class ExperimentalAuthorization implements WorldAuthorization {
         enforcer.addPolicy("unlink");
         enforcer.addPolicy("teleport");
         enforcer.addPolicy("attach");
+        enforcer.addPolicy("send_room_message");
+        enforcer.addPolicy("receive_room_message");
+        enforcer.addPolicy("notify");
+        enforcer.addPolicy("receive_notification");
     }
 
     @Override

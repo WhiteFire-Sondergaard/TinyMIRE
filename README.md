@@ -27,7 +27,7 @@ listeners do not protect against other users on the same machine.
 
 The Java 25+ server accepts Telnet connections, optionally wrapped in TLS,
 and supports looking at and moving through rooms, examining objects, and
-editing properties and building objects in a PostgreSQL world. Multiple
+editing properties, building objects, and live room speech in a PostgreSQL world. Multiple
 connections can select the same persona. Scripting,
 an importer, and production-ready messaging services are not implemented.
 

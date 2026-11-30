@@ -30,6 +30,8 @@ final class MudServer implements Closeable {
             new CommandMatcher.Command("connect", false, List.of()),
             new CommandMatcher.Command("look", false, List.of()),
             new CommandMatcher.Command("go", false, List.of()),
+            new CommandMatcher.Command("say", false, List.of()),
+            new CommandMatcher.Command("pose", false, List.of()),
             new CommandMatcher.Command("examine", false, List.of("@examine", "@ex")),
             new CommandMatcher.Command("@set", false, List.of()),
             new CommandMatcher.Command("@propset", false, List.of()),
@@ -46,6 +48,7 @@ final class MudServer implements Closeable {
     private final ExecutorService workers = Executors.newCachedThreadPool();
     private final Semaphore slots;
     private final World world;
+    private final MessagingService messaging;
     private final Set<Socket> connections = new HashSet<>();
     private final AtomicBoolean closed = new AtomicBoolean();
     private final AtomicBoolean serving = new AtomicBoolean();
@@ -54,6 +57,7 @@ final class MudServer implements Closeable {
 
     MudServer(ServerConfig config, World world) throws IOException {
         this.world = Objects.requireNonNull(world, "world");
+        this.messaging = new MessagingService(world);
         slots = new Semaphore(config.maxClients);
         try {
             for (ServerConfig.ListenerConfig listener : config.listeners) {
@@ -162,39 +166,66 @@ final class MudServer implements Closeable {
     }
 
     private void handle(Socket socket) {
+        Player player = null;
         try (Socket client = socket) {
             if (client instanceof SSLSocket) {
                 client.setSoTimeout(10000);
                 ((SSLSocket) client).startHandshake();
                 client.setSoTimeout(0);
             }
-            Player player = new Player(client);
+            player = new Player(client);
             synchronized (connections) {
                 if (closed.get()) {
                     return;
                 }
             }
-            player.connection.sendLine("Testing only: passwords are ignored. No authentication or real security.");
-            player.connection.sendLine("Connect with: connect <persona> <password>");
-            player.connection.send("> ");
+            player.sendLine("Testing only: passwords are ignored. No authentication or real security.");
+            player.sendLine("Connect with: connect <persona> <password>");
+            player.flush(false);
             while (true) {
                 TelnetConnection.InputLine line = player.connection.readLine();
                 if (line == null) {
                     break;
                 }
                 if (line.truncated()) {
-                    player.connection.sendLine("Warning: input line was truncated; part of your command was discarded.");
+                    player.sendLine("Warning: input line was truncated; part of your command was discarded.");
                 }
-                if (!command(player, line.text())) {
+                boolean keepOpen;
+                try {
+                    keepOpen = command(player, line.text());
+                } catch (ResponseBuffer.LimitExceededException e) {
+                    LOG.log(Level.WARNING, "Client response exceeded its output limit", e);
+                    player.response.take();
+                    if (line.truncated()) {
+                        player.sendLine("Warning: input line was truncated; part of your command was discarded.");
+                    }
+                    player.sendLine("Response exceeded the output limit.");
+                    keepOpen = true;
+                }
+                player.flush(!keepOpen);
+                if (!keepOpen) {
+                    if (player.actor != null) {
+                        messaging.unregister(player.actor, player.output);
+                    }
+                    try {
+                        player.output.finish();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
                     break;
                 }
-                player.connection.send("> ");
             }
         } catch (IOException e) {
             if (!closed.get()) {
                 LOG.log(Level.FINE, "Client disconnected or TLS handshake failed", e);
             }
         } finally {
+            if (player != null) {
+                if (player.actor != null) {
+                    messaging.unregister(player.actor, player.output);
+                }
+                player.output.close();
+            }
             synchronized (connections) {
                 connections.remove(socket);
             }
@@ -204,6 +235,11 @@ final class MudServer implements Closeable {
 
     private boolean command(Player player, String input) throws IOException {
         String line = input.stripLeading();
+        if (line.startsWith(":")) {
+            line = "pose " + line.substring(1);
+        } else if (line.startsWith("\"")) {
+            line = "say " + line.substring(1);
+        }
         int space = line.indexOf(' ');
         String verb = space < 0 ? line : line.substring(0, space);
         String rawArgument = space < 0 ? "" : line.substring(space + 1).stripLeading();
@@ -214,29 +250,29 @@ final class MudServer implements Closeable {
         CommandMatcher.Result match = COMMANDS.match(verb);
         switch (match.status()) {
             case UNKNOWN -> {
-                player.connection.sendLine("Unknown command. Type help for commands.");
+                player.sendLine("Unknown command. Type help for commands.");
                 return true;
             }
             case AMBIGUOUS -> {
-                player.connection.sendLine("Ambiguous command. Type more letters.");
+                player.sendLine("Ambiguous command. Type more letters.");
                 return true;
             }
             case FULL_NAME_REQUIRED -> {
-                player.connection.sendLine("Type the full command name: " + match.command());
+                player.sendLine("Type the full command name: " + match.command());
                 return true;
             }
             case MATCH -> { }
         }
         if (player.actor == null && !match.command().equals("connect")
                 && !match.command().equals("help") && !match.command().equals("quit")) {
-            player.connection.sendLine("Connect first with: connect <persona> <password>");
+            player.sendLine("Connect first with: connect <persona> <password>");
             return true;
         }
         switch (match.command()) {
             case "help":
-                player.connection.sendLine(player.actor == null
+                player.sendLine(player.actor == null
                         ? "Commands: help, connect <persona> <password>, quit"
-                        : "Commands: help, look, go, examine, @set, @propset, @action, @create, @dig, "
+                        : "Commands: help, look, go, say, pose, examine, @set, @propset, @action, @create, @dig, "
                                 + "@open, @link, @unlink, @teleport, @attach, quit");
                 break;
             case "connect":
@@ -247,10 +283,14 @@ final class MudServer implements Closeable {
                 break;
             case "go":
                 if (argument.isEmpty()) {
-                    player.connection.sendLine("Go where?");
+                    player.sendLine("Go where?");
                 } else {
                     move(player, argument);
                 }
+                break;
+            case "say":
+            case "pose":
+                speak(player, match.command(), argument);
                 break;
             case "examine":
                 examine(player, argument);
@@ -270,78 +310,96 @@ final class MudServer implements Closeable {
                 build(player, match.command(), argument);
                 break;
             case "quit":
-                player.connection.sendLine("Goodbye!");
+                player.sendLine("Goodbye!");
                 return false;
             default:
-                player.connection.sendLine("Unknown command. Type help for commands.");
+                player.sendLine("Unknown command. Type help for commands.");
         }
         return true;
     }
 
+    private void speak(Player player, String command, String text) throws IOException {
+        if (text.isEmpty()) {
+            player.sendLine(command.equals("say") ? "Say what?" : "Pose what?");
+            return;
+        }
+        try {
+            messaging.room(player.actor, name -> command.equals("say")
+                    ? new MessagingService.Text("You say, \"" + text + "\"", name + " says, \"" + text + "\"")
+                    : new MessagingService.Text("You " + text, name + " " + text));
+        } catch (IllegalArgumentException e) {
+            player.sendLine("Unable to send message: " + safeText(e.getMessage()));
+        } catch (SQLException e) {
+            LOG.log(Level.WARNING, "Unable to send room message", e);
+            player.sendLine("Unable to send message; see server log.");
+        }
+    }
+
     private void build(Player player, String command, String argument) throws IOException {
         try {
-            player.connection.sendLine(safeText(world.build(player.actor, command, argument)));
+            player.sendLine(safeText(world.build(player.actor, command, argument)));
         } catch (IllegalArgumentException e) {
-            player.connection.sendLine("Unable to build: " + safeText(e.getMessage()));
+            player.sendLine("Unable to build: " + safeText(e.getMessage()));
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to execute building command", e);
-            player.connection.sendLine("Unable to execute building command; see server log.");
+            player.sendLine("Unable to execute building command; see server log.");
         }
     }
 
     private void changeProperty(Player player, String argument, boolean typed) throws IOException {
         try {
             PropertyCommand command = PropertyCommand.parse(argument, typed);
-            player.connection.sendLine(safeText(world.changeProperty(player.actor, command)));
+            player.sendLine(safeText(world.changeProperty(player.actor, command)));
         } catch (IllegalArgumentException e) {
-            player.connection.sendLine("Invalid property: " + safeText(e.getMessage()));
+            player.sendLine("Invalid property: " + safeText(e.getMessage()));
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to change property", e);
-            player.connection.sendLine("Unable to change property; see server log.");
+            player.sendLine("Unable to change property; see server log.");
         }
     }
 
     private void connect(Player player, String argument) throws IOException {
         if (player.actor != null) {
-            player.connection.sendLine("Already connected; quit before selecting another persona.");
+            player.sendLine("Already connected; quit before selecting another persona.");
             return;
         }
         int separator = argument.lastIndexOf(' ');
         if (separator <= 0 || argument.substring(0, separator).trim().isEmpty()) {
-            player.connection.sendLine("Usage: connect <persona> <password>");
+            player.sendLine("Usage: connect <persona> <password>");
             return;
         }
         String name = argument.substring(0, separator).trim();
         try {
             Optional<UUID> actor = world.findPersona(name);
             if (actor.isEmpty()) {
-                player.connection.sendLine("Persona not found, inactive, or ambiguous.");
+                player.sendLine("Persona not found, inactive, or ambiguous.");
                 return;
             }
             player.actor = actor.get();
+            messaging.register(player.actor, player.output);
             showRoom(player);
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to select persona", e);
-            player.connection.sendLine("Unable to select persona; see server log.");
+            player.sendLine("Unable to select persona; see server log.");
         }
     }
 
     private void showRoom(Player player) throws IOException {
         try {
             World.Room room = world.look(player.actor);
-            player.connection.sendLine("Persona: " + safeText(room.persona()));
-            player.connection.sendLine("Room: " + safeText(room.name()));
+            player.sendLine("Persona: " + safeText(room.persona()));
+            player.sendLine("Room: " + safeText(room.name()));
             if (room.description() != null) {
-                player.connection.sendLine(safeText(room.description()));
+                player.sendLine(safeText(room.description()));
             }
             List<String> exits = new ArrayList<>();
             for (String exit : room.exits()) {
                 exits.add(safeText(exit));
             }
-            player.connection.sendLine("Exits: " + (exits.isEmpty() ? "(none)" : String.join(", ", exits)));
+            player.sendLine("Exits: " + (exits.isEmpty() ? "(none)" : String.join(", ", exits)));
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to look in experimental world", e);
-            player.connection.sendLine("Unable to load the room; see server log.");
+            player.sendLine("Unable to load the room; see server log.");
         }
     }
 
@@ -351,13 +409,13 @@ final class MudServer implements Closeable {
         String pattern = separator < 0 ? "" : argument.substring(separator + 1).trim();
         try {
             for (String line : world.examine(player.actor, target, pattern)) {
-                player.connection.sendLine(safeText(line));
+                player.sendLine(safeText(line));
             }
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to examine experimental world object", e);
-            player.connection.sendLine("Unable to examine object; see server log.");
+            player.sendLine("Unable to examine object; see server log.");
         } catch (IllegalArgumentException e) {
-            player.connection.sendLine("Invalid property pattern: " + e.getMessage());
+            player.sendLine("Invalid property pattern: " + e.getMessage());
         }
     }
 
@@ -365,14 +423,14 @@ final class MudServer implements Closeable {
         try {
             switch (world.move(player.actor, exit)) {
                 case MOVED -> showRoom(player);
-                case NOT_FOUND -> player.connection.sendLine("No such exit here.");
-                case AMBIGUOUS -> player.connection.sendLine("More than one exit has that name.");
-                case UNAVAILABLE -> player.connection.sendLine("That exit has no supported destination.");
-                case DENIED -> player.connection.sendLine("The experimental policy denied that move.");
+                case NOT_FOUND -> player.sendLine("No such exit here.");
+                case AMBIGUOUS -> player.sendLine("More than one exit has that name.");
+                case UNAVAILABLE -> player.sendLine("That exit has no supported destination.");
+                case DENIED -> player.sendLine("The experimental policy denied that move.");
             }
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to move in experimental world", e);
-            player.connection.sendLine("Unable to move; see server log.");
+            player.sendLine("Unable to move; see server log.");
         }
     }
 
@@ -407,10 +465,21 @@ final class MudServer implements Closeable {
 
     private static final class Player {
         final TelnetConnection connection;
+        final ClientOutput output;
+        final ResponseBuffer response = new ResponseBuffer(ClientOutput.MAX_QUEUED_CHARS);
         UUID actor;
 
         Player(Socket socket) throws IOException {
             this.connection = new TelnetConnection(socket.getInputStream(), socket.getOutputStream());
+            this.output = new ClientOutput(connection, socket);
+        }
+
+        void sendLine(String text) throws IOException {
+            response.append(text + "\r\n");
+        }
+
+        void flush(boolean finish) throws IOException {
+            output.response(response.take(), finish);
         }
     }
 }

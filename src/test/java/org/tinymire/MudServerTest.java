@@ -46,8 +46,8 @@ public class MudServerTest {
         });
         serverThread.start();
         try (Socket first = connect(server); Socket second = connect(server)) {
-            assertTrue(readUntil(first, "\r\n> ").contains("passwords are ignored"));
-            assertTrue(readUntil(second, "\r\n> ").contains("passwords are ignored"));
+            assertTrue(readUntil(first, "Connect with: connect <persona> <password>\r\n").contains("passwords are ignored"));
+            assertTrue(readUntil(second, "Connect with: connect <persona> <password>\r\n").contains("passwords are ignored"));
             try (Socket rejected = connect(server)) {
                 assertTrue(readUntil(rejected, "\r\n").contains("Server is full"));
             }
@@ -55,15 +55,15 @@ public class MudServerTest {
             firstOutput.write(new byte[] {(byte) 255, (byte) 253, 1});
             firstOutput.write("look\r\n".getBytes(StandardCharsets.UTF_8));
             firstOutput.flush();
-            assertTrue(readUntil(first, "\r\n> ").contains("Connect first"));
+            assertTrue(readUntil(first, "Connect first with: connect <persona> <password>\r\n").contains("Connect first"));
             firstOutput.write("con Test ignored\r\n".getBytes(StandardCharsets.UTF_8));
             firstOutput.flush();
-            assertTrue(readUntil(first, "\r\n> ").contains("Room: Test room"));
+            assertTrue(readUntil(first, "Exits: (none)\r\n").contains("Room: Test room"));
             firstOutput.write(new byte[] {'l', 'o', 'o', 'x', '\b', 'k', '\r', '\n'});
             firstOutput.flush();
-            assertTrue(readUntil(first, "\r\n> ").contains("Room: Test room"));
+            assertTrue(readUntil(first, "Exits: (none)\r\n").contains("Room: Test room"));
             second.getOutputStream().write("connect Test different\r\n".getBytes(StandardCharsets.UTF_8));
-            assertTrue(readUntil(second, "\r\n> ").contains("Room: Test room"));
+            assertTrue(readUntil(second, "Exits: (none)\r\n").contains("Room: Test room"));
             second.getOutputStream().write("quit\r\n".getBytes(StandardCharsets.UTF_8));
             assertTrue(readUntil(second, "Goodbye!\r\n").contains("Goodbye!"));
             assertEquals(-1, second.getInputStream().read());
@@ -72,6 +72,70 @@ public class MudServerTest {
             serverThread.join(3000);
         }
         assertFalse("Server thread did not stop", serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
+    @Test(timeout = 10000)
+    public void punctuationShortcutsUseTheNormalSpeechCommands() throws Exception {
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), new TestWorld());
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket first = connect(server); Socket second = connect(server)) {
+            readUntil(first, "Connect with: connect <persona> <password>\r\n");
+            readUntil(second, "Connect with: connect <persona> <password>\r\n");
+            assertTrue(command(first, ":waves").contains("Connect first"));
+            command(first, "connect Test ignored");
+            command(second, "connect Test ignored");
+            assertTrue(command(first, "  :waves: hello").contains("You waves: hello"));
+            assertTrue(readUntil(second, "You waves: hello\r\n").contains("You waves: hello"));
+            assertTrue(command(first, "\"hello \"there\"").contains("You say, \"hello \"there\"\""));
+            assertTrue(readUntil(second, "You say, \"hello \"there\"\"\r\n").contains("You say, \"hello \"there\"\""));
+            assertTrue(command(first, ":").contains("Pose what?"));
+            assertTrue(command(first, "\"").contains("Say what?"));
+            assertTrue(command(first, ".hello").contains("Unknown command"));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
+    @Test(timeout = 10000)
+    public void emitsNoPromptAfterWelcomeCommandsOrMessages() throws Exception {
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), new TestWorld());
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket first = connect(server); Socket second = connect(server)) {
+            readUntil(first, "Connect with: connect <persona> <password>\r\n");
+            readUntil(second, "Connect with: connect <persona> <password>\r\n");
+            assertNoPendingOutput(first);
+            command(first, "connect Test ignored");
+            command(second, "connect Test ignored");
+            assertNoPendingOutput(first);
+            assertTrue(command(first, "say hello").contains("You say, \"hello\""));
+            assertEquals("You say, \"hello\"\r\n", readUntil(second, "You say, \"hello\"\r\n"));
+            assertNoPendingOutput(first);
+            assertNoPendingOutput(second);
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
         assertEquals(null, failure.get());
     }
 
@@ -114,8 +178,8 @@ public class MudServerTest {
         try (Socket plain = connect(server.getPort(0));
              Socket other = connect(server.getPort(1));
              Socket stalledHandshake = connect(server.getPort(2))) {
-            assertTrue(readUntil(plain, "\r\n> ").contains("passwords are ignored"));
-            assertTrue(readUntil(other, "\r\n> ").contains("passwords are ignored"));
+            assertTrue(readUntil(plain, "Connect with: connect <persona> <password>\r\n").contains("passwords are ignored"));
+            assertTrue(readUntil(other, "Connect with: connect <persona> <password>\r\n").contains("passwords are ignored"));
             stalledHandshake.setSoTimeout(300);
             try {
                 stalledHandshake.getInputStream().read();
@@ -139,7 +203,7 @@ public class MudServerTest {
                 secure.setSSLParameters(parameters);
                 secure.startHandshake();
                 assertTrue(secure.getSession().getProtocol().startsWith("TLSv1."));
-                assertTrue(readUntil(secure, "\r\n> ").contains("passwords are ignored"));
+                assertTrue(readUntil(secure, "Connect with: connect <persona> <password>\r\n").contains("passwords are ignored"));
                 try (Socket rejected = connect(server.getPort(1))) {
                     assertTrue(readUntil(rejected, "\r\n").contains("Server is full"));
                 }
@@ -148,7 +212,7 @@ public class MudServerTest {
                 }
                 secure.getOutputStream().write("connect Test ignored\r\n".getBytes(StandardCharsets.UTF_8));
                 secure.getOutputStream().flush();
-                assertTrue(readUntil(secure, "\r\n> ").contains("Room: Test room"));
+                assertTrue(readUntil(secure, "Exits: (none)\r\n").contains("Room: Test room"));
             }
             server.close();
         } finally {
@@ -214,17 +278,17 @@ public class MudServerTest {
         });
         serverThread.start();
         try (Socket oversized = connect(server); Socket idle = connect(server)) {
-            readUntil(oversized, "\r\n> ");
-            readUntil(idle, "\r\n> ");
+            readUntil(oversized, "Connect with: connect <persona> <password>\r\n");
+            readUntil(idle, "Connect with: connect <persona> <password>\r\n");
             String prefix = "connect Test ignored";
             String line = prefix + " ".repeat(4096 - prefix.length()) + "discarded\r\nlook\r\n";
             oversized.getOutputStream().write(line.getBytes(StandardCharsets.US_ASCII));
             oversized.getOutputStream().flush();
-            String response = readUntil(oversized, "\r\n> ");
+            String response = readUntil(oversized, "Exits: (none)\r\n");
             assertTrue(response.contains("Warning: input line was truncated"));
             assertTrue(response.contains("Room: Test room"));
             assertTrue(response.indexOf("Warning:") < response.indexOf("Room: Test room"));
-            response = readUntil(oversized, "\r\n> ");
+            response = readUntil(oversized, "Exits: (none)\r\n");
             assertTrue(response.contains("Room: Test room"));
             assertFalse(response.contains("truncated"));
             server.close();
@@ -237,6 +301,32 @@ public class MudServerTest {
         }
         assertFalse("Server thread did not stop", serverThread.isAlive());
         assertEquals(null, failure.get());
+    }
+
+    @Test(timeout = 10000)
+    public void oversizedResponseReportsErrorAndKeepsConnection() throws Exception {
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), new TestWorld());
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            client.getOutputStream().write("connect Test ignored\r\n".getBytes(StandardCharsets.US_ASCII));
+            readUntil(client, "Exits: (none)\r\n");
+            client.getOutputStream().write("examine large\r\n".getBytes(StandardCharsets.US_ASCII));
+            assertTrue(readUntil(client, "Response exceeded the output limit.\r\n").contains("Response exceeded the output limit."));
+            client.getOutputStream().write("look\r\n".getBytes(StandardCharsets.US_ASCII));
+            assertTrue(readUntil(client, "Exits: (none)\r\n").contains("Room: Test room"));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
     }
 
     private static final class TestWorld implements World {
@@ -259,7 +349,7 @@ public class MudServerTest {
 
         @Override
         public List<String> examine(UUID actor, String target, String pattern) {
-            return List.of();
+            return target.equals("large") ? List.of("x".repeat(ClientOutput.MAX_QUEUED_CHARS)) : List.of();
         }
 
         @Override
@@ -271,6 +361,14 @@ public class MudServerTest {
         public String build(UUID actor, String command, String argument) {
             return "Done.";
         }
+
+        @Override
+        public RoomAudience roomAudience(UUID actor) {
+            return new RoomAudience(persona, "Test", List.of(persona));
+        }
+
+        @Override
+        public void authorizeNotification(UUID actor, UUID target) { }
     }
 
     private static Socket connect(MudServer server) throws IOException {
@@ -281,6 +379,26 @@ public class MudServerTest {
         Socket socket = new Socket("127.0.0.1", port);
         socket.setSoTimeout(3000);
         return socket;
+    }
+
+    private static String command(Socket socket, String text) throws IOException {
+        String input = text.equals("help") ? "help\r\n" : text + "\r\nhelp\r\n";
+        socket.getOutputStream().write(input.getBytes(StandardCharsets.US_ASCII));
+        socket.getOutputStream().flush();
+        return readUntil(socket, ", quit\r\n");
+    }
+
+    private static void assertNoPendingOutput(Socket socket) throws IOException {
+        int timeout = socket.getSoTimeout();
+        socket.setSoTimeout(200);
+        try {
+            int value = socket.getInputStream().read();
+            org.junit.Assert.fail("Unexpected output byte: " + value);
+        } catch (SocketTimeoutException expected) {
+            // No prompt or other output was sent.
+        } finally {
+            socket.setSoTimeout(timeout);
+        }
     }
 
     private static String readUntil(Socket socket, String marker) throws IOException {
