@@ -7,8 +7,8 @@ setup and connection instructions.
 The server is a local-only prototype with no authentication. Passwords are
 ignored; anyone who can reach a listener can select any eligible persona.
 It is unsafe for real or private data: its authorization policy is
-permissive, `examine` has no property-level privacy checks, and property
-commands can change or delete properties without ownership or protected-path
+permissive, `examine` has no property-level privacy checks, and property and
+building commands can modify objects without ownership or protected-path
 checks.
 
 Command names are case-insensitive. An unambiguous prefix can be used
@@ -26,6 +26,14 @@ commands may do so.
 | `examine [<object>][=<properties>]` | After connecting |
 | `@set <object>=<property>:<value>` | After connecting |
 | `@propset <object>=<type>:<property>:<value>` | After connecting |
+| `@action <name>[;<alias>...]=<source>` | After connecting |
+| `@create <name>` | After connecting |
+| `@dig <name>[=<parent>]` | After connecting |
+| `@open <name>[;<alias>...][=<destinations>]` | After connecting |
+| `@link <object>=<destinations>` | After connecting |
+| `@unlink <object>` | After connecting |
+| `@teleport [<object>=]<destination>` | After connecting |
+| `@attach <action>=<source>` | After connecting |
 | `quit` | Before and after connecting |
 
 ## `help`
@@ -72,7 +80,7 @@ go north
 ```
 
 Moves through an exit in the current room and displays the destination room.
-Exit names must match exactly, ignoring case;
+Exit names or any semicolon-separated aliases must match exactly, ignoring case;
 the `go` command is currently required rather than entering the exit name
 alone. Movement persists across reconnects.
 
@@ -103,7 +111,7 @@ An object can be selected by:
 
 - `here`, for the current room, or `me`, for the selected persona.
 - An exact, case-insensitive local name for an object in the room or carried
-  by the persona. Ambiguous names are rejected.
+  by the persona, including an exit alias. Ambiguous names are rejected.
 - `#` followed by a numeric dbref or a full, canonical UUID. Numeric dbrefs
   may include ignored trailing ASCII letters and digits, such as `#1RAL`.
   A bare UUID-shaped string is treated as a local name, not a reference.
@@ -190,6 +198,100 @@ Values retain their spaces and any further `:` or `=` characters. These
 commands currently use the permissive prototype policy: they do not enforce
 ownership, protected paths, or legacy wizard restrictions. Use disposable
 synthetic data only.
+
+## Building commands
+
+These commands use the same object selectors as `examine`; room names are not
+matched locally, so refer to rooms with `here` or `#dbref`. An action attached
+to a thing is not matched by name through that thing; use its `#dbref`.
+New objects are owned by the selected persona. Creation and optional linking
+are atomic. The prototype policy permits all building operations without
+ownership, flag, lock, or legacy wizard checks. Do not rely on it for security.
+
+Exit and action names may contain semicolon-separated aliases; each alias must
+be nonempty. Names and aliases cannot start with `#`, `$`, `*`, or `!`, be
+`me`, `here`, or `home`, or contain `&` or `|`. Registration arguments,
+object costs, and registered-name lookup are not implemented.
+
+### `@dig`
+
+```text
+@dig Workshop
+@dig Workshop=#1
+```
+
+Creates a room. An explicit parent must be a room. Without one, the parent
+is the nearest `ABODE` ancestor of the current room's parent, or the global
+environment if none exists.
+
+### `@create`
+
+```text
+@create Box
+```
+
+Creates a thing carried by the persona, with its initial home set to the
+current room. Cost and registration arguments are not supported.
+
+### `@open` and `@action`
+
+```text
+@open north;n=#42
+@open door
+@action press;p=Box
+@link #43=#42
+```
+
+`@open` creates an exit in the current room, optionally linking it in the
+same operation. `@action` creates an unlinked exit attached to a room, thing,
+or persona; link it separately. The creation response includes its dbref.
+Only room exits can currently be used with `go`; attached actions are stored
+but are not executed.
+
+### `@link` and `@unlink`
+
+```text
+@link north=#42
+@link north=#42;HOME
+@link me=here
+@link Box=here
+@link #42=here
+@unlink north
+```
+
+An unlinked exit can be linked to semicolon-separated rooms, things, personas,
+scripts, exits, or `HOME`. Exit-link cycles are rejected. Only a **single**
+room or `HOME` destination can currently be traversed; multiple destinations,
+non-room destinations, and exit chains are stored for inspection but cannot
+be executed. Unlink an exit before replacing its links.
+
+Linking a room sets its drop-to to another room; `HOME` drop-tos are not yet
+supported. Linking a persona sets its home to a room. A thing's home can be
+a room, thing, or persona. Drop-to behavior itself is not implemented.
+`@unlink` removes exit links or a room's drop-to; it resets a persona's home
+to the player start room and a thing's home to its owning persona (or the
+owning group's owner). Unlike legacy MUCK, unlinking an exit does not clear
+its `ZONE` flag.
+
+### `@teleport` and `@attach`
+
+```text
+@teleport #42
+@teleport HOME
+@teleport Box=#42
+@teleport #42=#1
+@attach #43=here
+```
+
+`@teleport` without an object moves the selected persona. A persona can only
+be moved to a room; a thing or script can be moved to a room, thing, or
+persona; and a room can be reparented to another room. The global environment
+cannot be moved. `HOME` selects the object's home (the global environment for
+a room, or the owner for a script). Containment cycles are rejected.
+
+`@attach` moves an exit or action to a room, thing, or persona. Use it rather
+than `@teleport` for exits. Inherited exits and actions attached to non-room
+objects do not execute yet.
 
 ## `quit`
 

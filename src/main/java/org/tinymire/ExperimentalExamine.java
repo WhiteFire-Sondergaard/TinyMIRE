@@ -125,11 +125,14 @@ final class ExperimentalExamine {
                 SELECT o.id FROM objects o JOIN objects actor ON actor.id=?
                 WHERE o.object_type NOT IN ('ROOM', 'USER')
                     AND o.location_id IN (actor.id, actor.location_id)
-                    AND lower(o.name)=lower(?)
+                    AND (lower(o.name)=lower(?) OR (o.object_type='EXIT' AND EXISTS (
+                        SELECT 1 FROM unnest(string_to_array(o.name, ';')) alias
+                        WHERE lower(trim(alias))=lower(?))))
                 ORDER BY o.location_order DESC, o.id
                 """)) {
             query.setObject(1, actor);
             query.setString(2, name);
+            query.setString(3, name);
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) {
                     return new Target(null, "I don't see that here.");
@@ -283,7 +286,7 @@ final class ExperimentalExamine {
         return unparse(name, rows.getLong(column + 1), rows.getString(column + 2), rows.getString(flagsColumn));
     }
 
-    private static String unparse(String name, long dbref, String type, String flags) {
+    static String unparse(String name, long dbref, String type, String flags) {
         StringBuilder result = new StringBuilder(name).append("(#").append(dbref).append(type.charAt(0));
         String[] parts = flags.split(" ");
         Arrays.sort(parts);

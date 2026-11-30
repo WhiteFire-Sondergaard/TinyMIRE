@@ -60,6 +60,27 @@ final class ExperimentalWorld implements World {
     }
 
     @Override
+    public String build(UUID actor, String command, String argument) throws SQLException {
+        try (Connection connection = database.connect()) {
+            connection.setAutoCommit(false);
+            try {
+                ExperimentalBuilding.lockStructure(connection);
+                requirePersona(connection, actor, false);
+                String result = ExperimentalBuilding.apply(connection, actor, command, argument, authorization);
+                connection.commit();
+                return result;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
+    @Override
     public Optional<UUID> findPersona(String name) throws SQLException {
         try (Connection connection = database.connect();
                 PreparedStatement statement = connection.prepareStatement("""
@@ -161,12 +182,15 @@ final class ExperimentalWorld implements World {
         try (Connection connection = database.connect()) {
             connection.setAutoCommit(false);
             try {
+                ExperimentalBuilding.lockStructure(connection);
                 requirePersona(connection, actor, true);
                 UUID exitId = null;
                 try (PreparedStatement statement = connection.prepareStatement("""
                         SELECT e.id FROM objects player
                         JOIN objects e ON e.location_id = player.location_id AND e.object_type = 'EXIT'
-                        WHERE player.id = ? AND lower(e.name) = lower(?)
+                        WHERE player.id = ? AND EXISTS (
+                            SELECT 1 FROM unnest(string_to_array(e.name, ';')) alias
+                            WHERE lower(trim(alias)) = lower(?))
                         ORDER BY e.location_order DESC, e.id
                         """)) {
                     statement.setObject(1, actor);

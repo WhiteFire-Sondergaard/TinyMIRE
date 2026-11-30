@@ -202,7 +202,8 @@ account ownership are hidden, but there are **no property-level privacy
 checks**. All properties on an examinable object can be displayed, including
 data embedded in JSON. Use synthetic data only.
 
-Only exact, case-insensitive exit names in the current room are matched.
+Only exact, case-insensitive exit names or semicolon-separated aliases in the
+current room are matched.
 Single links to rooms and `HOME` links to the persona's home room work.
 Unlinked, multiple-destination, non-room, and ambiguous exits are rejected.
 Descriptions are read as `STRING` properties from `/_/desc`; MPI and scripts
@@ -211,9 +212,10 @@ the prototype policy permits every `look`, `move`, and `examine`: it does **not*
 locks, flags, zone restrictions, blocking, events, arrival/departure messages,
 or the acceptance scenarios. It also permits property writes and deletion
 without ownership or protected-path checks; `@set <object>=:clear` deletes
-every property on the object. Do not rely on it to protect data or users.
-See the [command reference](builtin-commands.md) for the property syntax and
-differences from legacy behavior.
+every property on the object. Building commands also operate without ownership
+or flag checks. Do not rely on them to protect data or users.
+See the [command reference](builtin-commands.md) for property and building
+syntax, stored-but-not-executable links, and differences from legacy behavior.
 
 ## Listener configuration
 
@@ -306,10 +308,10 @@ TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG="$PWD/database.test.properties" mvn test
 ```
 
 The test account must have the necessary schema and extension privileges.
-The movement integration tests use synthetic data in their own temporary
-schemas. They check the real Telnet interaction and reconnect persistence,
-as well as rejected moves, the prototype authorization boundary, and the
-loopback restriction. For just the movement and existing server tests:
+The world integration tests use synthetic data in their own temporary
+schemas. They check Telnet interaction, movement and building persistence,
+rejected operations, the prototype authorization boundary, and the loopback
+restriction. For just the world and existing server tests:
 
 ```sh
 TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG="$PWD/database.test.properties" \

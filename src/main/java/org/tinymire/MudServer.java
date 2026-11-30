@@ -33,6 +33,14 @@ final class MudServer implements Closeable {
             new CommandMatcher.Command("examine", false, List.of("@examine", "@ex")),
             new CommandMatcher.Command("@set", false, List.of()),
             new CommandMatcher.Command("@propset", false, List.of()),
+            new CommandMatcher.Command("@action", false, List.of()),
+            new CommandMatcher.Command("@create", false, List.of()),
+            new CommandMatcher.Command("@dig", false, List.of()),
+            new CommandMatcher.Command("@open", false, List.of()),
+            new CommandMatcher.Command("@link", false, List.of()),
+            new CommandMatcher.Command("@unlink", false, List.of()),
+            new CommandMatcher.Command("@teleport", false, List.of()),
+            new CommandMatcher.Command("@attach", false, List.of()),
             new CommandMatcher.Command("quit", false, List.of())));
     private final List<ServerSocket> listeners = new ArrayList<>();
     private final ExecutorService workers = Executors.newCachedThreadPool();
@@ -231,7 +239,8 @@ final class MudServer implements Closeable {
             case "help":
                 player.connection.sendLine(player.actor == null
                         ? "Commands: help, connect <persona> <password>, quit"
-                        : "Commands: help, look, go <exit>, examine, @set, @propset, quit");
+                        : "Commands: help, look, go, examine, @set, @propset, @action, @create, @dig, "
+                                + "@open, @link, @unlink, @teleport, @attach, quit");
                 break;
             case "connect":
                 connect(player, argument);
@@ -253,6 +262,16 @@ final class MudServer implements Closeable {
             case "@propset":
                 changeProperty(player, rawArgument, match.command().equals("@propset"));
                 break;
+            case "@action":
+            case "@create":
+            case "@dig":
+            case "@open":
+            case "@link":
+            case "@unlink":
+            case "@teleport":
+            case "@attach":
+                build(player, match.command(), argument);
+                break;
             case "quit":
                 player.connection.sendLine("Goodbye!");
                 return false;
@@ -260,6 +279,17 @@ final class MudServer implements Closeable {
                 player.connection.sendLine("Unknown command. Type help for commands.");
         }
         return true;
+    }
+
+    private void build(Player player, String command, String argument) throws IOException {
+        try {
+            player.connection.sendLine(safeText(world.build(player.actor, command, argument)));
+        } catch (IllegalArgumentException e) {
+            player.connection.sendLine("Unable to build: " + safeText(e.getMessage()));
+        } catch (SQLException e) {
+            LOG.log(Level.WARNING, "Unable to execute building command", e);
+            player.connection.sendLine("Unable to execute building command; see server log.");
+        }
     }
 
     private void changeProperty(Player player, String argument, boolean typed) throws IOException {

@@ -261,6 +261,11 @@ public class MudServerTest {
         public String changeProperty(UUID actor, PropertyCommand command) {
             return "Property set.";
         }
+
+        @Override
+        public String build(UUID actor, String command, String argument) {
+            return "Done.";
+        }
     }
 
     private static Socket connect(MudServer server) throws IOException {

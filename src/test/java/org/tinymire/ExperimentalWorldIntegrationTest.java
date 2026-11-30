@@ -13,6 +13,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -310,6 +311,193 @@ public class ExperimentalWorldIntegrationTest {
         assertEquals(List.of("/foo:set_property", "/foo:delete_property_tree",
                 ":clear_properties", "/foo:delete_property_value"), requests);
         assertEquals(List.of("0 properties listed."), world.examine(actor, "here", "/foo/**"));
+    }
+
+    @Test
+    public void buildingCreatesLinksMovesAndAttachesObjects() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        UUID actor = actor();
+        assertTrue(world.build(actor, "@dig", "Workshop").contains("Room created: Workshop("));
+        String room = reference("Workshop");
+        assertTrue(world.examine(actor, room, "").get(0).contains("Parent: Global Environment(#0R)"));
+        assertTrue(world.build(actor, "@create", "Box").contains("Thing created: Box("));
+        String box = reference("Box");
+        assertTrue(world.examine(actor, box, "").contains("Home: Start/Limbo(#1RAL)"));
+        assertTrue(world.build(actor, "@action", "press;p=Box").contains("Action created:"));
+        String action = reference("press;p");
+        assertTrue(world.examine(actor, action, "").stream().anyMatch(line -> line.startsWith("Source: Box(")));
+        assertEquals("Action attached.", world.build(actor, "@attach", action + "=here"));
+        assertEquals(world.examine(actor, action, ""), world.examine(actor, "p", ""));
+
+        assertTrue(world.build(actor, "@open", "workshop;ws=" + room).contains("Exit created:"));
+        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(actor, "ws"));
+        assertEquals("Workshop", world.look(actor).name());
+        assertEquals("Teleported.", world.build(actor, "@teleport", "HOME"));
+        assertEquals("Start/Limbo", world.look(actor).name());
+        assertEquals("Dropto set.", world.build(actor, "@link", room + "=here"));
+        assertTrue(world.examine(actor, room, "").contains("Dropped objects go to: Start/Limbo(#1RAL)"));
+        assertEquals("Dropto removed.", world.build(actor, "@unlink", room));
+        assertEquals("Home set.", world.build(actor, "@link", "me=" + room));
+        assertEquals("Teleported.", world.build(actor, "@teleport", "HOME"));
+        assertEquals("Workshop", world.look(actor).name());
+        assertEquals("Home reset to the player start room.", world.build(actor, "@unlink", "me"));
+        assertEquals("Teleported.", world.build(actor, "@teleport", "HOME"));
+        assertEquals("Home set.", world.build(actor, "@link", box + "=" + room));
+        assertEquals("Teleported.", world.build(actor, "@teleport", box + "=HOME"));
+        assertTrue(world.examine(actor, box, "").stream().anyMatch(line -> line.startsWith("Location: Workshop(")));
+        assertEquals("Home reset to the owning persona.", world.build(actor, "@unlink", box));
+        assertEquals("Teleported.", world.build(actor, "@teleport", box + "=HOME"));
+        assertTrue(world.examine(actor, box, "").stream().anyMatch(line -> line.startsWith("Location: Explorer(")));
+    }
+
+    @Test
+    public void buildingStoresUnsupportedLinksAndRejectsLoopsAtomically() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        UUID actor = actor();
+        world.build(actor, "@create", "Container");
+        String box = reference("Container");
+        world.build(actor, "@open", "multi=here;" + box + ";HOME");
+        String multi = reference("multi");
+        List<String> details = world.examine(actor, multi, "");
+        assertTrue(details.stream().anyMatch(line -> line.contains("Start/Limbo(#1RAL)")));
+        assertTrue(details.stream().anyMatch(line -> line.contains("Container(")));
+        assertTrue(details.stream().anyMatch(line -> line.contains("HOME")));
+        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor, "multi"));
+        assertEquals("Exit unlinked.", world.build(actor, "@unlink", multi));
+        assertEquals("Exit linked.", world.build(actor, "@link", multi + "=" + box));
+        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor, "multi"));
+        world.build(actor, "@open", "first");
+        world.build(actor, "@open", "second");
+        String first = reference("first");
+        String second = reference("second");
+        world.build(actor, "@link", first + "=" + second);
+        assertBuildRejected(actor, "@link", second + "=" + first, "exit loop");
+        assertBuildRejected(actor, "@open", "broken=here;#999999", "don't see");
+        assertEquals(List.of("I don't see that here."), world.examine(actor, "broken", ""));
+        assertBuildRejected(actor, "@teleport", box + "=" + box, "containment loop");
+        assertBuildRejected(actor, "@link", box + "=" + box, "containment loop");
+        assertBuildRejected(actor, "@open", "invalid;;alias", "Invalid");
+        assertBuildRejected(actor, "@create", "Costly=10", "costs");
+        assertBuildRejected(actor, "@dig", "Registered=here=name", "Registration");
+    }
+
+    @Test
+    public void buildingUsesAbodeAncestorAndTraversesHomeLinks() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        execute(admin, "UPDATE objects SET flags=ARRAY['ABODE']::object_flag_enum[] WHERE dbref=5");
+        UUID actor = actor();
+        world.build(actor, "@dig", "Inside=#5");
+        String inside = reference("Inside");
+        world.build(actor, "@teleport", inside);
+        world.build(actor, "@dig", "Sibling");
+        assertTrue(world.examine(actor, reference("Sibling"), "").get(0).contains("Parent: Garden(#5RA)"));
+        world.build(actor, "@open", "return;r=HOME");
+        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(actor, "r"));
+        assertEquals("Start/Limbo", world.look(actor).name());
+        world.build(actor, "@teleport", inside + "=HOME");
+        assertTrue(world.examine(actor, inside, "").get(0).contains("Parent: Global Environment(#0R)"));
+    }
+
+    @Test
+    public void buildingChecksAuthorizationAndRollsBackNewExit() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        UUID actor = actor();
+        ExperimentalWorld denied = new ExperimentalWorld(database,
+                (subject, target, action) -> !action.equals("link"));
+        try {
+            denied.build(actor, "@open", "denied=here");
+            fail("Link authorization must be checked");
+        } catch (IllegalArgumentException expected) {
+            assertEquals("Permission denied.", expected.getMessage());
+        }
+        assertEquals(List.of("I don't see that here."), world.examine(actor, "denied", ""));
+    }
+
+    @Test(timeout = 15000)
+    public void concurrentRoomReparentingCannotCreateCycle() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        UUID actor = actor();
+        world.build(actor, "@dig", "First");
+        world.build(actor, "@dig", "Second");
+        String first = reference("First");
+        String second = reference("Second");
+        CountDownLatch start = new CountDownLatch(1);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            Future<Boolean> one = workers.submit(() -> tryReparent(actor, first, second, start));
+            Future<Boolean> two = workers.submit(() -> tryReparent(actor, second, first, start));
+            start.countDown();
+            assertTrue(one.get() ^ two.get());
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void socketBuildingCommandsDispatchAndReportErrors() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), world);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (Throwable e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "\r\n> ");
+            assertTrue(command(client, "@dig Test").contains("Connect first"));
+            command(client, "connect Explorer ignored");
+            assertTrue(command(client, "help").contains("@teleport"));
+            assertTrue(command(client, "@d Den").contains("Room created:"));
+            String room = reference("Den");
+            assertTrue(command(client, "@c Token").contains("Thing created:"));
+            assertTrue(command(client, "@act tap=Token").contains("Action created:"));
+            assertTrue(command(client, "@att " + reference("tap") + "=here").contains("Action attached."));
+            assertTrue(command(client, "@o door;d=" + room).contains("Exit created:"));
+            assertTrue(command(client, "go d").contains("Room: Den"));
+            assertTrue(command(client, "@tel HOME").contains("Teleported."));
+            assertTrue(command(client, "@un door").contains("Exit unlinked."));
+            assertTrue(command(client, "@l door=here").contains("Exit linked."));
+            assertTrue(command(client, "@dig invalid=here=registration").contains("Unable to build:"));
+            assertTrue(command(client, "@a something").contains("Ambiguous command"));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
+    private boolean tryReparent(UUID actor, String object, String destination, CountDownLatch start)
+            throws Exception {
+        start.await();
+        try {
+            world.build(actor, "@teleport", object + "=" + destination);
+            return true;
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("containment loop"));
+            return false;
+        }
+    }
+
+    private void assertBuildRejected(UUID actor, String command, String argument, String message)
+            throws SQLException {
+        try {
+            world.build(actor, command, argument);
+            fail("Expected building command to be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains(message));
+        }
+    }
+
+    private String reference(String name) throws SQLException {
+        try (PreparedStatement query = admin.prepareStatement("SELECT dbref FROM objects WHERE name=?")) {
+            query.setString(1, name);
+            try (ResultSet rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                return "#" + rows.getLong(1);
+            }
+        }
     }
 
     @Test
