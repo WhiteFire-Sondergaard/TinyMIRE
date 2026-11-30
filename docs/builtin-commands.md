@@ -5,10 +5,8 @@ not a list of planned MUCK commands. See [usage and testing](usage.md) for
 setup and connection instructions.
 
 The server is a local-only prototype with password authentication.
-It is unsafe for real or private data: its authorization policy is
-permissive, `examine` has no property-level privacy checks, and property and
-building commands can modify objects without ownership or protected-path
-checks.
+It is unsafe for real or private data: several authorization policies remain
+permissive, and locks and the complete security model are not implemented.
 
 Command names are case-insensitive. An unambiguous prefix can be used
 instead of the full name, for example `l` for `look` or `ex` for `examine`.
@@ -164,9 +162,10 @@ alternatives such as `{red|blue}`, and backslash escaping. Properties may
 have both a value and children, or be directories without values. Listings
 use type prefixes; newer property types use prototype-specific prefixes.
 
-There are **no property-level privacy checks**: all properties on an
-examinable object can be displayed, including data embedded in JSON.
-Use synthetic data only.
+Property listings omit paths the caller cannot read; their counts include
+only visible entries. See [property access](security.md#property-access).
+Room `look` separately displays the room description even though its
+`/_/desc` property is private.
 
 ## `@set`
 
@@ -176,6 +175,8 @@ Use synthetic data only.
 @set me=score:^0
 @set me=notes:
 @set me=:clear
+@set me=STICKY
+@set me=!STICKY
 ```
 
 Sets a string property, or an integer when the value is `^` followed by a
@@ -183,9 +184,15 @@ signed or unsigned decimal integer. `^0` stores integer zero. To store text
 such as `^42` literally, use `@propset ...=string:...:^42`.
 
 An empty value deletes the named property **and all its descendants**.
-`:clear` deletes **all** properties on the object, including protected-looking
-paths. Neither operation checks ownership or protected properties in the
-current prototype. Flag setting with `@set` is not implemented.
+`:clear` deletes all properties on the object. Either operation is denied
+without changing anything if any affected path is not writable.
+
+Without a colon, `@set <object>=<flag>` sets a flag, and `!<flag>` clears it.
+Names are case-insensitive and accept unambiguous prefixes. Controllers can
+change ordinary flags. WIZARD, BUILDER, MUCKER, and ZONE require an
+unquelled WIZARD. A wizard can set or clear QUELL on themselves; QUELL
+suppresses wizard-derived permissions. WIZARD, BUILDER and QUELL apply only to
+personas. A wizard cannot clear their own WIZARD flag.
 
 ## `@propset`
 
@@ -229,9 +236,8 @@ Both property commands use the same object selectors as `examine`, but
 require an explicit object. Paths are case-insensitive; leading, trailing,
 and repeated slashes are normalized. Property names cannot contain `:`.
 Values retain their spaces and any further `:` or `=` characters. These
-commands currently use the permissive prototype policy: they do not enforce
-ownership, protected paths, or legacy wizard restrictions. Use disposable
-synthetic data only.
+commands require control of the target and obey protected-path rules. Use
+disposable synthetic data only.
 
 ## Building commands
 
@@ -239,8 +245,11 @@ These commands use the same object selectors as `examine`; room names are not
 matched locally, so refer to rooms with `here` or `#dbref`. An action attached
 to a thing is not matched by name through that thing; use its `#dbref`.
 New objects are owned by the selected persona. Creation and optional linking
-are atomic. The prototype policy permits all building operations without
-ownership, flag, lock, or legacy wizard checks. Do not rely on it for security.
+are atomic. Creating rooms, things, exits, actions, and scripts requires
+BUILDER, WIZARD, or the global `build.create` capability. A creation grant
+does not grant control over other people's objects. Group-owned objects are
+controlled by the group and its owning persona, not automatically by all
+members. Locks and zones are not enforced.
 
 Exit and action names may contain semicolon-separated aliases; each alias must
 be nonempty. Names and aliases cannot start with `#`, `$`, `*`, or `!`, be
@@ -256,7 +265,8 @@ object costs, and registered-name lookup are not implemented.
 
 Creates a room. An explicit parent must be a room. Without one, the parent
 is the nearest `ABODE` ancestor of the current room's parent, or the global
-environment if none exists.
+environment if none exists. Explicit parents require control, LINK_OK, or
+ABODE; the automatically chosen parent is permitted.
 
 ### `@create`
 
@@ -278,7 +288,8 @@ current room. Cost and registration arguments are not supported.
 
 `@open` creates an exit in the current room, optionally linking it in the
 same operation. `@action` creates an unlinked exit attached to a room, thing,
-or persona; link it separately. The creation response includes its dbref.
+or persona; link it separately. The source must be controlled by the caller.
+The creation response includes its dbref.
 Only room exits can currently be used with `go`; attached actions are stored
 but are not executed.
 
@@ -298,6 +309,10 @@ scripts, exits, or `HOME`. Exit-link cycles are rejected. Only a **single**
 room or `HOME` destination can currently be traversed; multiple destinations,
 non-room destinations, and exit chains are stored for inspection but cannot
 be executed. Unlink an exit before replacing its links.
+The caller must control the linked object; unlike legacy behavior, an
+uncontrolled unlinked exit cannot be claimed by linking it. Exit destinations require control
+or LINK_OK; other destinations require control, LINK_OK, or ABODE (ABODE
+does not make a thing linkable). HOME links are permitted.
 
 Linking a room sets its drop-to to another room; `HOME` drop-tos are not yet
 supported. Linking a persona sets its home to a room. A thing's home can be
@@ -322,9 +337,12 @@ be moved to a room; a thing or script can be moved to a room, thing, or
 persona; and a room can be reparented to another room. The global environment
 cannot be moved. `HOME` selects the object's home (the global environment for
 a room, or the owner for a script). Containment cycles are rejected.
+The caller must control the moved object. The destination must be controlled
+or JUMP_OK; moving a persona also requires control of its source or JUMP_OK.
 
 `@attach` moves an exit or action to a room, thing, or persona. Use it rather
-than `@teleport` for exits. Inherited exits and actions attached to non-room
+than `@teleport` for exits. Both the exit and its new source must be
+controlled. Inherited exits and actions attached to non-room
 objects do not execute yet.
 
 ## `@program`
@@ -409,10 +427,11 @@ The initial catalog contains:
 | --- | --- | --- |
 | `grant.manage` | global | Administer grants system-wide. |
 | `grant.view` | group | Allow a persona who is currently a member to view grants on objects owned by that group. |
+| `build.create` | global | Create world objects, subject to separate source and destination checks. |
 | `script.publish_delegated` | global, object, group | Reserved for publishing scripts eligible for delegated authority; object scope requires a script target. |
 
 These command and effective-capability checks are evaluated by jCasbin rules
-using database-backed facts; other prototype commands remain permissive.
+using database-backed facts; some other prototype commands remain permissive.
 For example, `@capability #grant me=script.publish_delegated object:#42`
 grants the capability for one script. An active WIZARD persona or a persona
 with `grant.manage` may grant and revoke any catalogued capability. Possession

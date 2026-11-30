@@ -72,9 +72,8 @@ is included in the Maven build for evaluation of flexible role-,
 relationship-, and attribute-based policy. The local world prototype calls it
 through a TinyMIRE interface for room look, exit movement, and examine, but
 its policy permits those actions for everyone and is not a complete security
-policy. Capability command and effective-capability decisions also go through
-jCasbin, using current database facts in their rules. The experimental examine
-command has no property-level privacy checks.
+policy. Capability, building, flag, script-editing, and property-access
+decisions also go through jCasbin, using current database facts in their rules.
 Retaining jCasbin is not a final architectural decision. The
 current Apache jCasbin project is incubating, and the dependency brings
 additional runtime libraries; both should be considered during the
@@ -95,6 +94,59 @@ check and a write; the implementation needs an explicit consistency and
 transaction strategy. Failure to obtain required facts should not become a
 grant. Direct database access must be appropriately restricted, since SQL
 operations do not check in-world permissions.
+
+### Object control and building
+
+The experimental policy grants control of a persona to itself, of an object
+to its owning persona or group, and of a group-owned object to the group's
+owning persona. Other group members do not automatically control it. An
+unquelled WIZARD controls all objects. Group roles and delegated editing
+permissions are not yet implemented.
+
+Creating rooms, things, exits, actions, and scripts requires WIZARD, the
+legacy BUILDER flag, or a global `build.create` grant. This authority alone
+does not grant control over a source, target, or destination. Command-specific
+checks and currently supported LINK_OK, ABODE, and JUMP_OK exceptions are
+listed in [building commands](builtin-commands.md#building-commands).
+This is not a full reproduction of legacy control, locks, or zone behavior.
+
+Ordinary flags require control. WIZARD, BUILDER, MUCKER, and ZONE require an
+unquelled WIZARD. A wizard can set or clear QUELL on themselves; while set,
+wizard-derived authority is suppressed, though independent grants still
+apply. WIZARD, BUILDER and QUELL are restricted to personas; a wizard cannot
+remove their own WIZARD flag.
+
+Property, flag, building, and script editing operations serialize with
+capability changes and building mutations in this process and other instances
+using the same database. Direct database writes and future mutation paths
+must use the same coordination; the database itself is not an authorization
+boundary.
+
+### Property access
+
+Each path component's first character determines its protection; the most
+restrictive component governs the path:
+
+| Prefix | Read | Write |
+| --- | --- | --- |
+| none | Any active principal | Controller or WIZARD |
+| `.` / `_` / `%` | Controller or WIZARD | Controller or WIZARD |
+| `~` | Any active principal | WIZARD only |
+| `@` | WIZARD only | WIZARD only |
+
+For example, `/public/_private` is private, and `/_private/~visible` is
+private to read and wizard-only to write. The `.`, `_`, and `%` designations
+are legacy conventions; narrow delegated access is deferred. Subtree deletion
+or clearing is denied atomically if any affected property is not writable.
+Listings filter inaccessible paths and counts. Room `look` intentionally
+displays `/_/desc` as a description without exposing it through direct
+property access. JSON values are not separately filtered inside a visible
+property.
+
+These are prototype rules, not a complete security boundary. Look, movement,
+object examination, and messaging remain permissive; scripts are not yet
+executed. Any future JavaScript API must enforce these checks itself and
+translate denial into an explicit script-visible error.
 
 ### Grantable capabilities
 

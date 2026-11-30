@@ -383,11 +383,17 @@ final class MudServer implements Closeable {
     }
 
     private void changeProperty(Player player, String argument, boolean typed) throws IOException {
+        int equals = argument.indexOf('=');
+        boolean flag = !typed && equals >= 0 && argument.indexOf(':', equals + 1) < 0;
         try {
-            PropertyCommand command = PropertyCommand.parse(argument, typed);
-            player.sendLine(safeText(world.changeProperty(player.actor, command)));
+            if (flag) {
+                player.sendLine(safeText(world.changeFlag(player.actor, FlagCommand.parse(argument))));
+            } else {
+                PropertyCommand command = PropertyCommand.parse(argument, typed);
+                player.sendLine(safeText(world.changeProperty(player.actor, command)));
+            }
         } catch (IllegalArgumentException e) {
-            player.sendLine("Invalid property: " + safeText(e.getMessage()));
+            player.sendLine((flag ? "Invalid flag: " : "Invalid property: ") + safeText(e.getMessage()));
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to change property", e);
             player.sendLine("Unable to change property; see server log.");

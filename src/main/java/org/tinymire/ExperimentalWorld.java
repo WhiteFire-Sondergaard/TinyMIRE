@@ -42,14 +42,35 @@ final class ExperimentalWorld implements World {
                     """)) {
                 auth.executeQuery().close();
             }
+            try (PreparedStatement capability = connection.prepareStatement("""
+                    SELECT 1 FROM capability_definitions d JOIN capability_allowed_scopes s ON s.capability=d.name
+                    WHERE d.name='build.create' AND s.scope_kind='GLOBAL'
+                    """); ResultSet rows = capability.executeQuery()) {
+                if (!rows.next()) {
+                    throw new SQLException("Missing build.create capability; apply build-capability-migration.sql");
+                }
+            }
         }
     }
 
     @Override
     public List<String> examine(UUID actor, String target, String pattern) throws SQLException {
         try (Connection connection = database.connect()) {
-            requirePersona(connection, actor, false);
-            return ExperimentalExamine.examine(connection, actor, target, pattern, authorization);
+            connection.setAutoCommit(false);
+            try {
+                lockAuthorization(connection);
+                requirePersona(connection, actor, false);
+                List<String> result = ExperimentalExamine.examine(connection, actor, target, pattern, authorization);
+                connection.commit();
+                return result;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
         }
     }
 
@@ -58,6 +79,7 @@ final class ExperimentalWorld implements World {
         try (Connection connection = database.connect()) {
             connection.setAutoCommit(false);
             try {
+                lockAuthorization(connection);
                 requirePersona(connection, actor, false);
                 String result = ExperimentalProperties.apply(connection, actor, command, authorization);
                 connection.commit();
@@ -74,11 +96,82 @@ final class ExperimentalWorld implements World {
     }
 
     @Override
+    public String changeFlag(UUID actor, FlagCommand command) throws SQLException {
+        try (Connection connection = database.connect()) {
+            connection.setAutoCommit(false);
+            try {
+                lockAuthorization(connection);
+                requirePersona(connection, actor, false);
+                ExperimentalExamine.Target target = ExperimentalExamine.resolve(connection, actor, command.target());
+                if (target.error() != null) {
+                    connection.commit();
+                    return target.error();
+                }
+                String action = switch (command.flag()) {
+                    case WIZARD, BUILDER, MUCKER, ZONE -> "flag.privileged";
+                    case QUELL -> "flag.quell";
+                    default -> "flag.ordinary";
+                };
+                if (!authorization.allows(connection, actor, target.id(), action)) {
+                    connection.commit();
+                    return "Permission denied.";
+                }
+                if (command.flag() == FlagCommand.Flag.WIZARD && command.clear() && actor.equals(target.id())) {
+                    throw new IllegalArgumentException("You cannot remove your own WIZARD flag.");
+                }
+                if (command.flag() == FlagCommand.Flag.WIZARD || command.flag() == FlagCommand.Flag.BUILDER
+                        || command.flag() == FlagCommand.Flag.QUELL) {
+                    try (PreparedStatement query = connection.prepareStatement(
+                            "SELECT object_type FROM objects WHERE id=?")) {
+                        query.setObject(1, target.id());
+                        try (ResultSet rows = query.executeQuery()) {
+                            if (!rows.next() || !rows.getString(1).equals("PERSONA")) {
+                                throw new IllegalArgumentException("That flag requires a persona.");
+                            }
+                        }
+                    }
+                }
+                String operation = command.clear() ? "array_remove(flags, ?::object_flag_enum)"
+                        : "array_append(array_remove(flags, ?::object_flag_enum), ?::object_flag_enum)";
+                try (PreparedStatement update = connection.prepareStatement(
+                        "UPDATE objects SET flags=" + operation + ", updated_at=clock_timestamp() WHERE id=?")) {
+                    update.setString(1, command.flag().name());
+                    int targetParameter = 2;
+                    if (!command.clear()) {
+                        update.setString(2, command.flag().name());
+                        targetParameter = 3;
+                    }
+                    update.setObject(targetParameter, target.id());
+                    if (update.executeUpdate() != 1) {
+                        throw new SQLException("Flag target no longer exists");
+                    }
+                }
+                connection.commit();
+                return command.clear() ? "Flag reset." : "Flag set.";
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
+    private static void lockAuthorization(Connection connection) throws SQLException {
+        ExperimentalBuilding.lockStructure(connection);
+        try (PreparedStatement lock = connection.prepareStatement("SELECT pg_advisory_xact_lock(1414348114, 3)")) {
+            lock.execute();
+        }
+    }
+
+    @Override
     public String build(UUID actor, String command, String argument) throws SQLException {
         try (Connection connection = database.connect()) {
             connection.setAutoCommit(false);
             try {
-                ExperimentalBuilding.lockStructure(connection);
+                lockAuthorization(connection);
                 requirePersona(connection, actor, false);
                 String result = ExperimentalBuilding.apply(connection, actor, command, argument, authorization);
                 connection.commit();
@@ -99,9 +192,7 @@ final class ExperimentalWorld implements World {
         try (Connection connection = database.connect()) {
             connection.setAutoCommit(false);
             try {
-                if (option.equals("create")) {
-                    ExperimentalBuilding.lockStructure(connection);
-                }
+                lockAuthorization(connection);
                 requirePersona(connection, actor, false);
                 List<String> result = ExperimentalScripts.command(connection, actor, option, target, argument, authorization);
                 connection.commit();
@@ -120,16 +211,41 @@ final class ExperimentalWorld implements World {
     @Override
     public ScriptDraft openScript(UUID actor, String target) throws SQLException {
         try (Connection connection = database.connect()) {
-            requirePersona(connection, actor, false);
-            return ExperimentalScripts.open(connection, actor, target, authorization);
+            connection.setAutoCommit(false);
+            try {
+                lockAuthorization(connection);
+                requirePersona(connection, actor, false);
+                ScriptDraft draft = ExperimentalScripts.open(connection, actor, target, authorization);
+                connection.commit();
+                return draft;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
         }
     }
 
     @Override
     public void saveScript(UUID actor, UUID script, ScriptLanguage language, String source) throws SQLException {
         try (Connection connection = database.connect()) {
-            requirePersona(connection, actor, false);
-            ExperimentalScripts.save(connection, actor, script, language, source, authorization);
+            connection.setAutoCommit(false);
+            try {
+                lockAuthorization(connection);
+                requirePersona(connection, actor, false);
+                ExperimentalScripts.save(connection, actor, script, language, source, authorization);
+                connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
         }
     }
 

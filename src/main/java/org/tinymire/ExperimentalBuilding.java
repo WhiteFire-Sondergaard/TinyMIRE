@@ -35,6 +35,9 @@ final class ExperimentalBuilding {
         }
         String first = parts[0].trim();
         String second = parts.length == 2 ? parts[1].trim() : "";
+        if (Set.of("@dig", "@create", "@open", "@action").contains(command)) {
+            authorize(connection, authorization, actor, actor, "build.create");
+        }
         return switch (command) {
             case "@dig" -> dig(connection, actor, first, second, authorization);
             case "@create" -> createThing(connection, actor, first, second, authorization);
@@ -60,7 +63,9 @@ final class ExperimentalBuilding {
                 ? object(connection, defaultParent(connection, actor))
                 : resolve(connection, actor, parentName);
         requireType(parent, "ROOM");
-        authorize(authorization, actor, parent.id(), "create_room");
+        if (!parentName.isEmpty()) {
+            authorize(connection, authorization, actor, parent.id(), "create_room");
+        }
         UUID id = create(connection, actor, "ROOM", name, parent.id());
         insertDetail(connection, "rooms", id, null);
         return "Room created: " + object(connection, id).display() + ".";
@@ -72,7 +77,6 @@ final class ExperimentalBuilding {
         if (!cost.isEmpty()) {
             throw new IllegalArgumentException("Object costs and registration are not implemented.");
         }
-        authorize(authorization, actor, actor, "create_thing");
         ObjectInfo persona = object(connection, actor);
         UUID id = create(connection, actor, "THING", name, actor);
         insertDetail(connection, "things", id, persona.location());
@@ -85,11 +89,11 @@ final class ExperimentalBuilding {
         ObjectInfo source = open ? object(connection, object(connection, actor).location())
                 : resolve(connection, actor, required(second, "Specify an action source."));
         requireType(source, "ROOM", "THING", "PERSONA");
-        authorize(authorization, actor, source.id(), "create_exit");
+        authorize(connection, authorization, actor, source.id(), "create_exit");
         UUID id = create(connection, actor, "EXIT", name, source.id());
         insertDetail(connection, "exits", id, null);
         if (open && !second.isEmpty()) {
-            authorize(authorization, actor, id, "link");
+            authorize(connection, authorization, actor, id, "link");
             linkExit(connection, actor, id, second, authorization);
         }
         return (open ? "Exit created: " : "Action created: ") + object(connection, id).display() + ".";
@@ -99,7 +103,7 @@ final class ExperimentalBuilding {
             WorldAuthorization authorization) throws SQLException {
         ObjectInfo target = resolve(connection, actor, required(name, "Specify an object to link."));
         required(destination, "Specify a link destination.");
-        authorize(authorization, actor, target.id(), "link");
+        authorize(connection, authorization, actor, target.id(), "link");
         if (target.type().equals("EXIT")) {
             linkExit(connection, actor, target.id(), destination, authorization);
             return "Exit linked.";
@@ -111,7 +115,7 @@ final class ExperimentalBuilding {
             throw new IllegalArgumentException("HOME is only supported as an exit destination.");
         }
         ObjectInfo dest = resolve(connection, actor, destination);
-        authorize(authorization, actor, dest.id(), "link");
+        authorize(connection, authorization, actor, dest.id(), "link_destination");
         switch (target.type()) {
             case "ROOM" -> {
                 requireType(dest, "ROOM");
@@ -154,7 +158,7 @@ final class ExperimentalBuilding {
             } else {
                 ObjectInfo target = resolve(connection, actor, name);
                 requireType(target, "ROOM", "THING", "PERSONA", "SCRIPT", "EXIT");
-                authorize(authorization, actor, target.id(), "link");
+                authorize(connection, authorization, actor, target.id(), "exit_destination");
                 if (target.type().equals("EXIT") && exitReaches(connection, target.id(), exit)) {
                     throw new IllegalArgumentException("That link would create an exit loop.");
                 }
@@ -181,7 +185,7 @@ final class ExperimentalBuilding {
     private static String unlink(Connection connection, UUID actor, String name,
             WorldAuthorization authorization) throws SQLException {
         ObjectInfo target = resolve(connection, actor, required(name, "Specify an object to unlink."));
-        authorize(authorization, actor, target.id(), "unlink");
+        authorize(connection, authorization, actor, target.id(), "unlink");
         switch (target.type()) {
             case "EXIT" -> {
                 try (PreparedStatement delete = connection.prepareStatement("DELETE FROM exit_links WHERE exit_id=?")) {
@@ -218,8 +222,8 @@ final class ExperimentalBuilding {
         ObjectInfo source = resolve(connection, actor, required(sourceName, "Specify an action source."));
         requireType(action, "EXIT");
         requireType(source, "ROOM", "THING", "PERSONA");
-        authorize(authorization, actor, action.id(), "attach");
-        authorize(authorization, actor, source.id(), "attach");
+        authorize(connection, authorization, actor, action.id(), "attach");
+        authorize(connection, authorization, actor, source.id(), "attach");
         updateLocation(connection, action.id(), source.id());
         return "Action attached.";
     }
@@ -243,8 +247,11 @@ final class ExperimentalBuilding {
             }
             default -> throw new IllegalArgumentException("Use @attach to move an exit; this object cannot be teleported.");
         }
-        authorize(authorization, actor, target.id(), "teleport");
-        authorize(authorization, actor, destination.id(), "teleport");
+        authorize(connection, authorization, actor, target.id(), "teleport");
+        if (target.type().equals("PERSONA")) {
+            authorize(connection, authorization, actor, target.location(), "teleport_destination");
+        }
+        authorize(connection, authorization, actor, destination.id(), "teleport_destination");
         ensureNoContainmentCycle(connection, target.id(), destination.id());
         updateLocation(connection, target.id(), destination.id());
         return target.type().equals("ROOM") ? "Parent set." : "Teleported.";
@@ -427,8 +434,9 @@ final class ExperimentalBuilding {
         }
     }
 
-    private static void authorize(WorldAuthorization authorization, UUID actor, UUID target, String action) {
-        if (!authorization.allows(actor, target, action)) {
+    private static void authorize(Connection connection, WorldAuthorization authorization, UUID actor, UUID target,
+            String action) throws SQLException {
+        if (!authorization.allows(connection, actor, target, action)) {
             throw new IllegalArgumentException("Permission denied.");
         }
     }

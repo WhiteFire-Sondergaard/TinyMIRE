@@ -29,8 +29,8 @@ The current application is a local-only Telnet prototype backed by PostgreSQL
 world objects. It supports selecting a persona, looking, limited room
 movement, examining and building objects, and live room speech; the schema is
 not automatically applied.
-Persona selection checks passwords, but the authorization policy is
-permissive. Scripting, a real security policy, and the
+Persona selection checks passwords, but much of the authorization policy is
+permissive. Scripting, a complete security policy, and the
 other proposed messaging services are not implemented. See [usage](usage.md) and
 [database](database.md) for what exists.
 

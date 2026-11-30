@@ -94,6 +94,200 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test
+    public void buildingRequiresFlagOrCapabilityAndControlOfSources() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        assertBuildRejected(explorer, "@create", "Box", "Permission denied");
+        assertEquals("Permission denied.", world.changeFlag(explorer, FlagCommand.parse("me=WIZARD")));
+        assertEquals("Permission denied.", world.changeFlag(explorer, FlagCommand.parse("me=BUILDER")));
+        assertEquals("Flag set.", world.changeFlag(explorer, FlagCommand.parse("me=STICKY")));
+        assertEquals("Flag reset.", world.changeFlag(explorer, FlagCommand.parse("me=!STICKY")));
+        assertEquals(List.of("Capability granted."),
+                world.capabilityCommand(wizard, "grant", "Explorer", "build.create global"));
+        assertTrue(world.build(explorer, "@create", "Box").contains("Thing created"));
+        assertBuildRejected(explorer, "@open", "door", "Permission denied");
+        world.capabilityCommand(wizard, "revoke", "Explorer", "build.create global");
+        assertBuildRejected(explorer, "@create", "Another", "Permission denied");
+        assertEquals("Flag set.", world.changeFlag(wizard, FlagCommand.parse("Explorer=BUILDER")));
+        assertTrue(world.build(explorer, "@dig", "Room").contains("Room created"));
+        assertEquals("Flag reset.", world.changeFlag(wizard, FlagCommand.parse("Explorer=!BUILDER")));
+        assertBuildRejected(explorer, "@create", "Another", "Permission denied");
+        assertEquals("Flag set.", world.changeFlag(wizard, FlagCommand.parse("me=QUELL")));
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "grant", "Explorer", "build.create global"),
+                "Permission denied");
+        assertEquals("Flag reset.", world.changeFlag(wizard, FlagCommand.parse("me=!QUELL")));
+        assertEquals(List.of("Capability granted."),
+                world.capabilityCommand(wizard, "grant", "Explorer", "build.create global"));
+    }
+
+    @Test
+    public void propertyPermissionsFilterListingsAndProtectSubtreeDeletes() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        execute(admin, """
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+              SELECT id, path, 'STRING', path FROM objects
+              CROSS JOIN unnest(ARRAY['/public', '/.private', '/_private', '/%private',
+                                      '/~visible', '/@hidden', '/public/@hidden']) path
+              WHERE name='Explorer';
+            """);
+        List<String> own = world.examine(explorer, "me", "/**");
+        assertTrue(own.stream().anyMatch(line -> line.contains("/.private")));
+        assertTrue(own.stream().anyMatch(line -> line.contains("/_private")));
+        assertTrue(own.stream().anyMatch(line -> line.contains("/%private")));
+        assertTrue(own.stream().anyMatch(line -> line.contains("/~visible")));
+        assertFalse(own.stream().anyMatch(line -> line.contains("@hidden")));
+        assertEquals("Permission denied.", world.changeProperty(explorer, PropertyCommand.parse("me=/~visible:no", false)));
+        assertEquals("Permission denied.", world.changeProperty(explorer, PropertyCommand.parse("me=/@hidden:no", false)));
+        assertEquals("Permission denied.", world.changeProperty(explorer, PropertyCommand.parse("me=/public:", false)));
+        assertEquals("Permission denied.", world.changeProperty(explorer, PropertyCommand.parse("me=:clear", false)));
+        assertTrue(world.examine(wizard, "Explorer", "/**").stream().anyMatch(line -> line.contains("@hidden")));
+        assertEquals("Property tree removed.", world.changeProperty(wizard, PropertyCommand.parse("Explorer=/public:", false)));
+
+        execute(admin, """
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+              SELECT id, path, 'STRING', path FROM objects
+              CROSS JOIN unnest(ARRAY['/public', '/.private', '/_private', '/%private', '/~visible', '/@hidden']) path
+              WHERE dbref=1;
+            """);
+        List<String> other = world.examine(explorer, "here", "/**");
+        assertTrue(other.stream().anyMatch(line -> line.contains("/public")));
+        assertTrue(other.stream().anyMatch(line -> line.contains("/~visible")));
+        assertFalse(other.stream().anyMatch(line -> line.contains("private") || line.contains("@hidden")));
+        assertFalse(world.examine(explorer, "here", "").contains("A quiet starting room with a path north."));
+        assertEquals("A quiet starting room with a path north.", world.look(explorer).description());
+        assertEquals("Permission denied.", world.changeProperty(explorer, PropertyCommand.parse("here=/public:no", false)));
+    }
+
+    @Test
+    public void publicFlagsPermitOnlyTheirIntendedBuildingOperations() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        world.capabilityCommand(wizard, "grant", "Explorer", "build.create global");
+        world.build(explorer, "@action", "button=me");
+        String button = reference("button");
+        assertBuildRejected(explorer, "@link", button + "=#5", "Permission denied");
+        world.changeFlag(wizard, FlagCommand.parse("#5=ABODE"));
+        assertBuildRejected(explorer, "@link", button + "=#5", "Permission denied");
+        assertEquals("Home set.", world.build(explorer, "@link", "me=#5"));
+        world.changeFlag(wizard, FlagCommand.parse("#5=LINK_OK"));
+        assertEquals("Exit linked.", world.build(explorer, "@link", button + "=#5"));
+        assertBuildRejected(explorer, "@teleport", "#5", "Permission denied");
+        world.changeFlag(wizard, FlagCommand.parse("#1=JUMP_OK"));
+        assertBuildRejected(explorer, "@teleport", "#5", "Permission denied");
+        world.changeFlag(wizard, FlagCommand.parse("#5=JUMP_OK"));
+        assertEquals("Teleported.", world.build(explorer, "@teleport", "#5"));
+    }
+
+    @Test
+    public void groupMembersDoNotAutomaticallyControlGroupOwnedObjects() throws Exception {
+        loadFixture();
+        execute(admin, """
+            BEGIN;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 50, 'GROUP', 'Team', id, NULL FROM objects WHERE name='Explorer';
+            INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=50;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 51, 'THING', 'Group thing', id, (SELECT id FROM objects WHERE dbref=1)
+              FROM objects WHERE dbref=50;
+            INSERT INTO things (object_id, home_id) SELECT id, location_id FROM objects WHERE dbref=51;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 52, 'PERSONA', 'Member', owner_id, location_id FROM objects WHERE name='Explorer';
+            INSERT INTO personas (object_id, home_id) SELECT id, location_id FROM objects WHERE dbref=52;
+            INSERT INTO group_members (group_id, persona_id)
+              SELECT (SELECT id FROM objects WHERE dbref=50), id FROM objects WHERE dbref=52;
+            COMMIT
+            """);
+        UUID explorer = actor();
+        UUID member = world.findPersona("Member").orElseThrow();
+        assertEquals("Permission denied.", world.changeProperty(member, PropertyCommand.parse("#51=/.private:no", false)));
+        assertEquals("Property set.", world.changeProperty(explorer, PropertyCommand.parse("#51=/.private:yes", false)));
+        assertEquals(List.of("0 properties listed."), world.examine(member, "#51", "/**"));
+        UUID group;
+        UUID thing;
+        try (Statement query = admin.createStatement();
+                ResultSet rows = query.executeQuery("SELECT (SELECT id FROM objects WHERE dbref=50),"
+                        + " (SELECT id FROM objects WHERE dbref=51)")) {
+            assertTrue(rows.next());
+            group = rows.getObject(1, UUID.class);
+            thing = rows.getObject(2, UUID.class);
+        }
+        ExperimentalAuthorization authorization = new ExperimentalAuthorization();
+        assertTrue(authorization.allowsProperty(admin, group, thing, "/.private", "read_property"));
+        assertTrue(authorization.allowsProperty(admin, group, thing, "/.private", "set_property"));
+        assertFalse(authorization.allowsProperty(admin, member, thing, "/.private", "read_property"));
+    }
+
+    @Test
+    public void buildCapabilityMigrationIsRequiredAndAppliesOnce() throws Exception {
+        execute(admin, """
+            DELETE FROM capability_allowed_scopes WHERE capability='build.create';
+            DELETE FROM capability_definitions WHERE name='build.create';
+            """);
+        try {
+            world.verify();
+            fail("Startup must report the missing builder capability");
+        } catch (SQLException expected) {
+            assertTrue(expected.getMessage().contains("build-capability-migration.sql"));
+        }
+        execute(admin, resource("/db/build-capability-migration.sql"));
+        world.verify();
+    }
+
+    @Test
+    public void scriptsRequireControlForReadingAndEditing() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        world.scriptCommand(wizard, "create", "SecretScript", "");
+        String script = reference("SecretScript");
+        assertThrowsScriptError(() -> world.openScript(explorer, script), "Permission denied");
+        assertThrowsScriptError(() -> world.scriptCommand(explorer, "list", script, ""), "Permission denied");
+        assertThrowsScriptError(() -> world.scriptCommand(explorer, "publish", script, ""), "Permission denied");
+        assertTrue(world.openScript(wizard, script).name().equals("SecretScript"));
+    }
+
+    @Test(timeout = 10000)
+    public void buildingWaitsForGrantRevocation() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        world.capabilityCommand(wizard, "grant", "Explorer", "build.create global");
+        try (var workers = Executors.newSingleThreadExecutor()) {
+            admin.setAutoCommit(false);
+            try {
+                execute(admin, "SELECT pg_advisory_xact_lock(1414348114, 3)");
+                execute(admin, "DELETE FROM capability_grants WHERE capability='build.create'");
+                CountDownLatch started = new CountDownLatch(1);
+                Future<String> attempt = workers.submit(() -> {
+                    started.countDown();
+                    try {
+                        world.build(explorer, "@create", "Denied");
+                        return "allowed";
+                    } catch (IllegalArgumentException expected) {
+                        return expected.getMessage();
+                    }
+                });
+                assertTrue(started.await(2, TimeUnit.SECONDS));
+                try {
+                    attempt.get(200, TimeUnit.MILLISECONDS);
+                    fail("Build must wait for the grant transaction");
+                } catch (TimeoutException expected) {
+                    // The authorization lock is held by the revocation.
+                }
+                admin.commit();
+                assertEquals("Permission denied.", attempt.get(3, TimeUnit.SECONDS));
+            } finally {
+                admin.rollback();
+                admin.setAutoCommit(true);
+            }
+        }
+    }
+
+    @Test
     public void loginChecksUserThenLegacyAndMigratesOnlyTheMatchingHash() throws Exception {
         loadFixture();
         String userHash = testHash("userpass");
@@ -408,7 +602,7 @@ public class ExperimentalWorldIntegrationTest {
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         Enforcer enforcer = new Enforcer(Model.newModelFromString("""
             [request_definition]
-            r = sub, obj, act, cap, active, targetValid, wizard, manager, owner, member, granted
+            r = sub, obj, act, cap, active, targetValid, wizard, manager, owner, member, granted, builder, linkable, jumpOk, selfWizard, linkOk
             [policy_definition]
             p = act
             [policy_effect]
@@ -476,6 +670,7 @@ public class ExperimentalWorldIntegrationTest {
     @Test
     public void scriptDraftsAndVersionsCanBePublishedRestoredAndDropped() throws Exception {
         loadFixture();
+        grantFixtureWizard();
         UUID actor = actor();
         assertTrue(world.scriptCommand(actor, "create", "demo", "").getFirst().contains("Script created"));
         World.ScriptDraft first = world.openScript(actor, "demo");
@@ -512,6 +707,7 @@ public class ExperimentalWorldIntegrationTest {
     @Test(timeout = 15000)
     public void editorRetainsPersonaSessionUntilLastConnectionDisconnects() throws Exception {
         loadFixture();
+        grantFixtureWizard();
         world.scriptCommand(actor(), "create", "demo", "");
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 3), world);
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -674,8 +870,7 @@ public class ExperimentalWorldIntegrationTest {
                 assertTrue(command(client, "examine #1RAL").contains("Start/Limbo(#1RAL)"));
                 assertTrue(command(client, "examine #" + roomId).contains("Start/Limbo(#1RAL)"));
                 assertTrue(command(client, "examine north").contains("Destination: Garden(#5R)"));
-                assertTrue(command(client, "@examine #1=/_/**").contains(
-                        "str /_/desc:A quiet starting room with a path north."));
+                assertTrue(command(client, "@examine #1=/_/**").contains("0 properties listed."));
                 assertTrue(command(client, "examine here=/[abc").contains("Invalid property pattern"));
                 String garden = command(client, "go north");
                 assertTrue(garden.contains("Room: Garden"));
@@ -723,7 +918,10 @@ public class ExperimentalWorldIntegrationTest {
         try (Socket client = connect(server)) {
             readUntil(client, "Connect with: connect <persona> <password>\r\n");
             assertTrue(command(client, "@set here=x:y").contains("Connect first"));
-            command(client, "connect Explorer ignored");
+            command(client, "connect Wizard ignored");
+            assertTrue(command(client, "@set me=BUILDER").contains("Flag set."));
+            assertTrue(command(client, "@set me=!BUILDER").contains("Flag reset."));
+            assertTrue(command(client, "@set me=NOT_A_FLAG").contains("Invalid flag: Unknown flag."));
             assertTrue(command(client, "@s here=Sample//Name/:  text:=  ").contains("Property set."));
             assertTrue(command(client, "ex here=/sample/name").contains("str /Sample/Name:  text:=  \r\n"));
             assertTrue(command(client, "@propset here=int:/SAMPLE/name:0").contains("Property set."));
@@ -747,10 +945,10 @@ public class ExperimentalWorldIntegrationTest {
                     "@propset here=int:zero:not-a-number", "@propset here=int:zero:9223372036854775808",
                     "@propset here=float:rate:NaN", "@propset here=bool:enabled:maybe",
                     "@propset here=array:items:{}", "@propset here=dict:data:{bad}",
-                    "@propset here=dbref:reference:#999", "@propset here=lock:x:me",
-                    "@set here=WIZARD")) {
+                    "@propset here=dbref:reference:#999", "@propset here=lock:x:me")) {
                 assertTrue(invalid, command(client, invalid).contains("Invalid property:"));
             }
+            assertTrue(command(client, "@set here=WIZARD").contains("Invalid flag: That flag requires a persona."));
             assertTrue(command(client, "ex here=/zero").contains("int /zero:0"));
             assertTrue(command(client, "ex here=/reference").contains("Garden(#5R)"));
             command(client, "@set here=/Case:parent");
@@ -929,6 +1127,7 @@ public class ExperimentalWorldIntegrationTest {
     @Test
     public void buildingCreatesLinksMovesAndAttachesObjects() throws Exception {
         loadFixture();
+        grantFixtureWizard();
         UUID actor = actor();
         assertTrue(world.build(actor, "@dig", "Workshop").contains("Room created: Workshop("));
         String room = reference("Workshop");
@@ -966,6 +1165,7 @@ public class ExperimentalWorldIntegrationTest {
     @Test
     public void buildingStoresUnsupportedLinksAndRejectsLoopsAtomically() throws Exception {
         loadFixture();
+        grantFixtureWizard();
         UUID actor = actor();
         world.build(actor, "@create", "Container");
         String box = reference("Container");
@@ -997,6 +1197,7 @@ public class ExperimentalWorldIntegrationTest {
     @Test
     public void buildingUsesAbodeAncestorAndTraversesHomeLinks() throws Exception {
         loadFixture();
+        grantFixtureWizard();
         execute(admin, "UPDATE objects SET flags=ARRAY['ABODE']::object_flag_enum[] WHERE dbref=5");
         UUID actor = actor();
         world.build(actor, "@dig", "Inside=#5");
@@ -1029,6 +1230,7 @@ public class ExperimentalWorldIntegrationTest {
     @Test(timeout = 15000)
     public void concurrentRoomReparentingCannotCreateCycle() throws Exception {
         loadFixture();
+        grantFixtureWizard();
         UUID actor = actor();
         world.build(actor, "@dig", "First");
         world.build(actor, "@dig", "Second");
@@ -1046,6 +1248,7 @@ public class ExperimentalWorldIntegrationTest {
     @Test(timeout = 15000)
     public void socketBuildingCommandsDispatchAndReportErrors() throws Exception {
         loadFixture();
+        grantFixtureWizard();
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), world);
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread serverThread = new Thread(() -> {
@@ -1185,6 +1388,7 @@ public class ExperimentalWorldIntegrationTest {
     public void examineShowsObjectAndLegacyStylePropertyListings() throws Exception {
         loadFixture();
         execute(admin, """
+            UPDATE objects SET owner_id=(SELECT id FROM objects WHERE name='Explorer') WHERE dbref=1;
             UPDATE objects SET flags=ARRAY['LINK_OK','ABODE']::object_flag_enum[] WHERE name='Garden';
             UPDATE objects SET flags=ARRAY['WIZARD','DARK']::object_flag_enum[] WHERE name='north';
             INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
@@ -1322,6 +1526,10 @@ public class ExperimentalWorldIntegrationTest {
             update.setString(1, hash);
             update.executeUpdate();
         }
+    }
+
+    private void grantFixtureWizard() throws SQLException {
+        execute(admin, "UPDATE objects SET flags=array_append(flags, 'WIZARD'::object_flag_enum) WHERE name='Explorer'");
     }
 
     private static String testHash(String password) {

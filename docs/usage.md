@@ -217,6 +217,17 @@ psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/login-lockouts-migration.sql
 
 This migration does not set passwords and does not run automatically.
 
+Databases that already have capability grants also need the builder capability
+migration before starting this version:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/build-capability-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+New schemas include it. To allow Explorer to build in a disposable fixture,
+connect as Wizard and use `@capability #grant Explorer=build.create global`
+or `@set Explorer=BUILDER`; neither permits editing other people's objects.
+
 The read-only `examine` command shows object details, or lists properties
 using TinyMUCK-style patterns:
 
@@ -250,9 +261,9 @@ types have prototype-specific prefixes.
 This is not a full implementation of legacy matching or examine output:
 local names must match exactly, and registered names, inherited exits, locks,
 and several legacy object fields are not implemented. Account objects and
-account ownership are hidden, but there are **no property-level privacy
-checks**. All properties on an examinable object can be displayed, including
-data embedded in JSON. Use synthetic data only.
+account ownership are hidden. Property listings are filtered by path
+permissions, but values of visible JSON properties are displayed in full.
+Use synthetic data only.
 
 Only exact, case-insensitive exit names or semicolon-separated aliases in the
 current room are matched.
@@ -261,11 +272,10 @@ Unlinked, multiple-destination, non-room, and ambiguous exits are rejected.
 Descriptions are read as `STRING` properties from `/_/desc`; MPI and scripts
 are not evaluated. jCasbin is called through a small server interface, but
 the prototype policy permits every `look`, `move`, and `examine`: it does **not** enforce
-locks, flags, zone restrictions, blocking, events, arrival/departure messages,
-or the acceptance scenarios. It also permits property writes and deletion
-without ownership or protected-path checks; `@set <object>=:clear` deletes
-every property on the object. Building commands also operate without ownership
-or flag checks. Do not rely on them to protect data or users.
+locks, zone restrictions, blocking, events, arrival/departure messages,
+or the acceptance scenarios. Property access and building use the partial
+ownership, flag, and capability rules described in the command reference;
+these do not make the prototype safe for real data or users.
 See the [command reference](builtin-commands.md) for property and building
 syntax, stored-but-not-executable links, and differences from legacy behavior.
 

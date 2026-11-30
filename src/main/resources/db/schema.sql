@@ -350,10 +350,11 @@ CREATE TABLE capability_allowed_scopes (
 INSERT INTO capability_definitions (name, description, target_type, principal_type) VALUES
     ('grant.manage', 'Manage capability grants system-wide', NULL, NULL),
     ('grant.view', 'Allow group members to view grants on group-owned objects', NULL, 'PERSONA'),
-    ('script.publish_delegated', 'Publish scripts eligible for delegated authority', 'SCRIPT', NULL);
+    ('script.publish_delegated', 'Publish scripts eligible for delegated authority', 'SCRIPT', NULL),
+    ('build.create', 'Create world objects', NULL, NULL);
 
 INSERT INTO capability_allowed_scopes (capability, scope_kind) VALUES
-    ('grant.manage', 'GLOBAL'),
+    ('grant.manage', 'GLOBAL'), ('build.create', 'GLOBAL'),
     ('grant.view', 'GROUP_OWNED'),
     ('script.publish_delegated', 'GLOBAL'), ('script.publish_delegated', 'OBJECT'),
     ('script.publish_delegated', 'GROUP_OWNED');

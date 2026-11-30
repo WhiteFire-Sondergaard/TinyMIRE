@@ -99,11 +99,13 @@ transfer or widen a grant. Active-grant metadata is not an audit history.
 The prototype serializes capability commands with a transaction advisory
 lock. Its jCasbin adapter reads authorization facts in a single database
 statement; group-owned scope matching uses current ownership, and `grant.view`
-also requires current group membership. Other writers of ownership,
-membership, activity, or WIZARD flags do not necessarily share that lock;
-coordination with future mutation paths remains necessary. The catalog entry
+also requires current group membership. Current building, flag, and property
+mutations coordinate with grant commands. Direct SQL and future writers of
+ownership, membership, activity, or flags must coordinate too. The catalog entry
 for delegated script publishing is reserved; revision eligibility and
-enforcement do not exist yet. Zone scopes and audit history are deferred.
+enforcement do not exist yet. The global `build.create` capability authorizes
+creation without granting control over other objects. Zone scopes and audit
+history are deferred.
 See [security](security.md) and the
 [`@capability` command](builtin-commands.md#capability).
 
@@ -138,9 +140,10 @@ authorization is implemented. Failed publication leaves the pointer and
 history unchanged when its transaction is rolled back.
 
 The prototype has an in-game editor and revision commands, described in
-[built-in commands](builtin-commands.md#program). Its permissions are
-permissive, its source size limit is enforced by the application rather than
-the database, and there is no runtime, scheduler, or version-history quota.
+[built-in commands](builtin-commands.md#program). Access requires control of
+the script or WIZARD authority. Its source size limit is enforced by the
+application rather than the database, and there is no runtime, scheduler, or
+version-history quota.
 Direct database access must be trusted. The JS, MPI, and MUF enum values do
 not implement any runtime.
 

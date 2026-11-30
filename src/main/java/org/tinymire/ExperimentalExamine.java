@@ -31,7 +31,7 @@ final class ExperimentalExamine {
             return List.of("Permission denied.");
         }
         if (!pattern.isEmpty()) {
-            PropertyTree tree = properties(connection, object);
+            PropertyTree tree = properties(connection, actor, object, authorization);
             String canonicalPattern;
             try (PreparedStatement query = connection.prepareStatement("SELECT lower(?)")) {
                 query.setString(1, pattern);
@@ -49,7 +49,7 @@ final class ExperimentalExamine {
             output.add(count + (count == 1 ? " property listed." : " properties listed."));
             return output;
         }
-        return objectDetails(connection, object);
+        return objectDetails(connection, actor, object, authorization);
     }
 
     static Target resolve(Connection connection, UUID actor, String target) throws SQLException {
@@ -144,7 +144,8 @@ final class ExperimentalExamine {
         }
     }
 
-    private static PropertyTree properties(Connection connection, UUID object) throws SQLException {
+    private static PropertyTree properties(Connection connection, UUID actor, UUID object,
+            WorldAuthorization authorization) throws SQLException {
         PropertyTree tree = new PropertyTree();
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT p.prop_path, p.prop_type,
@@ -165,6 +166,9 @@ final class ExperimentalExamine {
             query.setObject(1, object);
             try (ResultSet rows = query.executeQuery()) {
                 while (rows.next()) {
+                    if (!authorization.allowsProperty(connection, actor, object, rows.getString(1), "read_property")) {
+                        continue;
+                    }
                     String type = rows.getString(2);
                     String value = rows.getString(3);
                     if (type.equals("REFERENCE")) {
@@ -198,7 +202,8 @@ final class ExperimentalExamine {
         return type + " " + path + ":" + entry.value().text();
     }
 
-    private static List<String> objectDetails(Connection connection, UUID object) throws SQLException {
+    private static List<String> objectDetails(Connection connection, UUID actor, UUID object,
+            WorldAuthorization authorization) throws SQLException {
         List<String> output = new ArrayList<>();
         String type;
         String location;
@@ -247,9 +252,11 @@ final class ExperimentalExamine {
                 output.add(header);
                 output.add("Type: " + type + "  Flags: " + rows.getString(4));
                 output.add("UUID: " + object);
-                if ("STRING".equals(rows.getString(13))) {
+                boolean canReadDescription = authorization.allowsProperty(
+                        connection, actor, object, "/_/desc", "read_property");
+                if (canReadDescription && "STRING".equals(rows.getString(13))) {
                     output.add(rows.getString(14));
-                } else if (rows.getString(13) != null) {
+                } else if (canReadDescription && rows.getString(13) != null) {
                     output.add("Description property is not a string.");
                 }
                 output.add("Created:  " + time(rows, 9));

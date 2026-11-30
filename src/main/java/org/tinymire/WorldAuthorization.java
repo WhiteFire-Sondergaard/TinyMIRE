@@ -7,8 +7,17 @@ import java.util.UUID;
 interface WorldAuthorization {
     boolean allows(UUID actor, UUID target, String action);
 
+    default boolean allows(Connection connection, UUID actor, UUID target, String action) throws SQLException {
+        return allows(actor, target, action);
+    }
+
     default boolean allowsProperty(UUID actor, UUID target, String path, String action) {
         return allows(actor, target, action);
+    }
+
+    default boolean allowsProperty(Connection connection, UUID actor, UUID target, String path, String action)
+            throws SQLException {
+        return allowsProperty(actor, target, path, action);
     }
 
     default boolean allowsCapabilityCommand(Connection connection, UUID actor, UUID subject, String action)

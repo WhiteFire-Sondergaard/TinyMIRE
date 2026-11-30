@@ -18,7 +18,7 @@ record PropertyCommand(String target, String path, Operation operation, Type typ
         if (separator < 0) {
             throw new IllegalArgumentException(typed
                     ? "Use @propset <object>=<type>:<property>:<value>."
-                    : "Flag setting is not implemented; use @set <object>=<property>:<value>.");
+                    : "Use @set <object>=<property>:<value>.");
         }
         if (!typed) {
             String name = body.substring(0, separator).trim();

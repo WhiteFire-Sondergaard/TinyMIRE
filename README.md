@@ -17,11 +17,10 @@ implementation.
 ## Current status
 
 **Testing only: do not expose TinyMIRE to untrusted connection sources or
-use real or private world data.** `connect` checks passwords, but the
-permissive jCasbin policy and lack of property privacy are **not
-security**. Property and building commands can modify or delete data without
-ownership checks, including protected-looking properties. Loopback-only
-listeners do not protect against other users on the same machine.
+use real or private world data.** `connect` checks passwords, and selected
+editing and property operations have authorization rules, but other policies
+remain permissive and the server is **not secure**. Loopback-only listeners
+do not protect against other users on the same machine.
 
 The Java 25+ server accepts Telnet connections, optionally wrapped in TLS,
 and supports looking at and moving through rooms, examining objects, and

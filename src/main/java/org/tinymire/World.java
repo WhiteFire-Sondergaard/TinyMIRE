@@ -19,6 +19,7 @@ interface World {
     MoveResult move(UUID actor, String name) throws SQLException;
     List<String> examine(UUID actor, String target, String pattern) throws SQLException;
     String changeProperty(UUID actor, PropertyCommand command) throws SQLException;
+    String changeFlag(UUID actor, FlagCommand command) throws SQLException;
     String build(UUID actor, String command, String argument) throws SQLException;
     List<String> scriptCommand(UUID actor, String option, String target, String argument) throws SQLException;
     ScriptDraft openScript(UUID actor, String target) throws SQLException;

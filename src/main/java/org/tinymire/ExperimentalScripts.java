@@ -21,7 +21,7 @@ final class ExperimentalScripts {
                 throw new IllegalArgumentException("Use @program #create <name>.");
             }
             String name = ExperimentalBuilding.validName(target, false);
-            authorize(authorization, actor, actor, "create_script");
+            authorize(connection, authorization, actor, actor, "build.create");
             UUID id = ExperimentalBuilding.create(connection, actor, "SCRIPT", name, actor);
             ExperimentalBuilding.insertDetail(connection, "scripts", id, null);
             try (PreparedStatement query = connection.prepareStatement("SELECT dbref FROM objects WHERE id=?")) {
@@ -41,9 +41,9 @@ final class ExperimentalScripts {
             case "drop" -> "drop_script_revision";
             default -> throw new IllegalArgumentException("Unknown @program option.");
         };
-        authorize(authorization, actor, script.id(), action);
+        authorize(connection, authorization, actor, script.id(), action);
         if (option.equals("restore")) {
-            authorize(authorization, actor, script.id(), "read_script");
+            authorize(connection, authorization, actor, script.id(), "read_script");
         }
         return switch (option) {
             case "list" -> ScriptText.display(script.source(), argument, true);
@@ -64,15 +64,15 @@ final class ExperimentalScripts {
     static World.ScriptDraft open(Connection connection, UUID actor, String target,
             WorldAuthorization authorization) throws SQLException {
         Script script = resolve(connection, actor, target, false);
-        authorize(authorization, actor, script.id(), "read_script");
-        authorize(authorization, actor, script.id(), "edit_script");
+        authorize(connection, authorization, actor, script.id(), "read_script");
+        authorize(connection, authorization, actor, script.id(), "edit_script");
         return new World.ScriptDraft(script.id(), script.name(), script.language(), script.source());
     }
 
     static void save(Connection connection, UUID actor, UUID id, World.ScriptLanguage language, String source,
             WorldAuthorization authorization) throws SQLException {
         ScriptText.validate(source);
-        authorize(authorization, actor, id, "edit_script");
+        authorize(connection, authorization, actor, id, "edit_script");
         try (PreparedStatement update = connection.prepareStatement(
                 "UPDATE scripts SET source_code=?, language=CAST(? AS script_language_enum) WHERE object_id=?")) {
             update.setString(1, source);
@@ -250,8 +250,9 @@ final class ExperimentalScripts {
         return List.of("Revision dropped.");
     }
 
-    private static void authorize(WorldAuthorization authorization, UUID actor, UUID target, String action) {
-        if (!authorization.allows(actor, target, action)) {
+    private static void authorize(Connection connection, WorldAuthorization authorization, UUID actor, UUID target,
+            String action) throws SQLException {
+        if (!authorization.allows(connection, actor, target, action)) {
             throw new IllegalArgumentException("Permission denied.");
         }
     }

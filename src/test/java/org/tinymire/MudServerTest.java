@@ -381,6 +381,11 @@ public class MudServerTest {
         }
 
         @Override
+        public String changeFlag(UUID actor, FlagCommand command) {
+            return command.clear() ? "Flag reset." : "Flag set.";
+        }
+
+        @Override
         public String build(UUID actor, String command, String argument) {
             return "Done.";
         }

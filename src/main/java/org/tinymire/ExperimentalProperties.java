@@ -21,14 +21,34 @@ final class ExperimentalProperties {
             case DELETE_VALUE -> "delete_property_value";
             case CLEAR -> "clear_properties";
         };
-        if (!authorization.allowsProperty(actor, target.id(), command.path(), action)) {
-            return "Permission denied.";
-        }
         try (PreparedStatement lock = connection.prepareStatement("SELECT id FROM objects WHERE id=? FOR UPDATE")) {
             lock.setObject(1, target.id());
             try (ResultSet rows = lock.executeQuery()) {
                 if (!rows.next()) {
                     return "I don't see that here.";
+                }
+            }
+            if (!authorization.allowsProperty(connection, actor, target.id(), command.path(), action)) {
+                return "Permission denied.";
+            }
+            if (command.operation() == PropertyCommand.Operation.DELETE
+                    || command.operation() == PropertyCommand.Operation.CLEAR) {
+                String condition = command.operation() == PropertyCommand.Operation.CLEAR ? ""
+                        : " AND (lower(prop_path)=lower(?) OR starts_with(lower(prop_path), lower(?) || '/'))";
+                try (PreparedStatement query = connection.prepareStatement(
+                        "SELECT prop_path FROM object_properties WHERE object_id=?" + condition)) {
+                    query.setObject(1, target.id());
+                    if (command.operation() == PropertyCommand.Operation.DELETE) {
+                        query.setString(2, command.path());
+                        query.setString(3, command.path());
+                    }
+                    try (ResultSet rows = query.executeQuery()) {
+                        while (rows.next()) {
+                            if (!authorization.allowsProperty(connection, actor, target.id(), rows.getString(1), action)) {
+                                return "Permission denied.";
+                            }
+                        }
+                    }
                 }
             }
         }
