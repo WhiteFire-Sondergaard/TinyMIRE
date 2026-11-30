@@ -167,6 +167,17 @@ invalid or two paths on an object differ only by case. Resolve such conflicts
 deliberately before retrying. It does not migrate the older JSON-only schema.
 Never apply it to a real world or shared database.
 
+Earlier disposable databases without script revision storage also need the
+following one-time migration, independently of the property-path migration:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/script-revisions-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+It preserves existing script source and language as drafts and leaves every
+script unpublished. It does not provide in-game publishing or script execution.
+Do not apply it to a real world or shared database.
+
 The read-only `examine` command shows object details, or lists properties
 using TinyMUCK-style patterns:
 

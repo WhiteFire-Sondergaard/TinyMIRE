@@ -18,6 +18,13 @@ the appropriate invoker, effective principal, trigger, and request context
 according to explicit rules. User code must not forge or silently escalate
 those identities.
 
+When scheduling is implemented, a new scheduled execution should select the
+script's published revision when it starts. An already-running or suspended
+execution, including one in a delay, should continue with the revision it
+loaded. Revision storage exists, but this execution behavior is not yet
+implemented; deletion, restart recovery, and dependency resolution still need
+explicit policies.
+
 How JavaScript executes is undecided. Questions include native threads versus
 cooperative scheduling, whether user code can run concurrently, isolation
 between programs, yielding and cancellation, and how JavaScript/MPI calls

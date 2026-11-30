@@ -76,6 +76,127 @@ public class SchemaIntegrationTest {
     }
 
     @Test
+    public void scriptPublicationSnapshotsDraftAndProtectsHistory() throws Exception {
+        createScripts();
+        assertEquals(2, scalar("SELECT count(*) FROM scripts WHERE published_revision_id IS NULL"));
+        execute("SELECT publish_script((SELECT id FROM objects WHERE dbref=10), 'v1')");
+        execute("""
+            UPDATE scripts SET source_code='second draft', language='MPI'
+            WHERE object_id=(SELECT id FROM objects WHERE dbref=10)
+            """);
+        assertEquals(1, scalar("""
+            SELECT count(*) FROM scripts s JOIN script_revisions r
+              ON r.revision_id=s.published_revision_id
+            WHERE s.source_code='second draft' AND s.language='MPI'
+              AND r.source_code='first draft' AND r.language='JS' AND r.version_label='v1'
+            """));
+        assertTransactionFails("UPDATE script_revisions SET source_code='changed'");
+        assertTransactionFails("DELETE FROM script_revisions");
+        assertTransactionFails("""
+            UPDATE scripts SET published_revision_id=(SELECT revision_id FROM script_revisions)
+            WHERE object_id=(SELECT id FROM objects WHERE dbref=11)
+            """);
+        assertTransactionFails("SELECT publish_script((SELECT id FROM objects WHERE dbref=10), 'v1')");
+        assertTransactionFails("SELECT publish_script((SELECT id FROM objects WHERE dbref=10), ' ')");
+        assertTransactionFails("SELECT publish_script(uuidv7())");
+        assertEquals(1, scalar("SELECT count(*) FROM script_revisions"));
+        assertEquals(1, scalar("""
+            SELECT count(*) FROM scripts s JOIN script_revisions r
+              ON r.revision_id=s.published_revision_id WHERE r.version_label='v1'
+            """));
+        execute("SELECT publish_script((SELECT id FROM objects WHERE dbref=10))");
+        assertEquals(1, scalar("""
+            SELECT count(*) FROM scripts s JOIN script_revisions r
+              ON r.revision_id=s.published_revision_id
+            WHERE r.source_code='second draft' AND r.language='MPI'
+            """));
+        assertEquals(2, scalar("SELECT count(*) FROM script_revisions"));
+        assertEquals(1, scalar("""
+            SELECT count(*) FROM script_revisions
+            WHERE source_code='first draft' AND language='JS' AND version_label='v1'
+            """));
+        execute("SELECT recycle_world_object((SELECT id FROM objects WHERE dbref=10))");
+        assertEquals(0, scalar("SELECT count(*) FROM script_revisions"));
+    }
+
+    @Test(timeout = 15000)
+    public void concurrentScriptPublicationsSerialize() throws Exception {
+        createScripts();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        CountDownLatch attemptingPublish = new CountDownLatch(1);
+        connection.setAutoCommit(false);
+        try {
+            execute("SELECT publish_script((SELECT id FROM objects WHERE dbref=10), 'first')");
+            Future<?> publishing = executor.submit(() -> {
+                try (Connection other = database.connect(); Statement statement = other.createStatement()) {
+                    statement.execute("SET search_path TO " + schema + ", public");
+                    attemptingPublish.countDown();
+                    statement.execute("SELECT publish_script((SELECT id FROM objects WHERE dbref=10), 'second')");
+                }
+                return null;
+            });
+            assertTrue(attemptingPublish.await(5, TimeUnit.SECONDS));
+            try {
+                publishing.get(300, TimeUnit.MILLISECONDS);
+                fail("Concurrent publication should wait for the first transaction");
+            } catch (TimeoutException expected) {
+                // Publication holds the draft row lock until commit.
+            }
+            connection.commit();
+            publishing.get(5, TimeUnit.SECONDS);
+            assertEquals(2, scalar("SELECT count(*) FROM script_revisions"));
+            assertEquals(1, scalar("""
+                SELECT count(*) FROM scripts s JOIN script_revisions r
+                  ON r.revision_id=s.published_revision_id WHERE r.version_label='second'
+                """));
+        } finally {
+            connection.rollback();
+            connection.setAutoCommit(true);
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    public void scriptRevisionMigrationPreservesUnpublishedDrafts() throws Exception {
+        execute("""
+            DROP FUNCTION publish_script(UUID, TEXT);
+            DROP TRIGGER before_change_script_revision ON script_revisions;
+            DROP FUNCTION trg_guard_script_revision();
+            ALTER TABLE scripts DROP CONSTRAINT scripts_published_revision_fk;
+            ALTER TABLE scripts DROP COLUMN published_revision_id;
+            DROP TABLE script_revisions;
+            """);
+        createScripts();
+        execute(resource("/db/script-revisions-migration.sql"));
+        assertEquals(2, scalar("SELECT count(*) FROM scripts WHERE published_revision_id IS NULL"));
+        assertEquals(1, scalar("SELECT count(*) FROM scripts WHERE source_code='first draft'"));
+        execute("SELECT publish_script((SELECT id FROM objects WHERE dbref=10), 'v1')");
+        assertEquals(1, scalar("SELECT count(*) FROM script_revisions WHERE source_code='first draft'"));
+        assertTransactionFails("UPDATE script_revisions SET source_code='changed'");
+        assertTransactionFails("DELETE FROM script_revisions");
+        assertTransactionFails("""
+            UPDATE scripts SET published_revision_id=(SELECT revision_id FROM script_revisions)
+            WHERE object_id=(SELECT id FROM objects WHERE dbref=11)
+            """);
+    }
+
+    private void createScripts() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute("""
+            BEGIN;
+            INSERT INTO objects (dbref, object_type, name, owner_id)
+              SELECT 10, 'SCRIPT', 'first script', id FROM objects WHERE dbref=2;
+            INSERT INTO objects (dbref, object_type, name, owner_id)
+              SELECT 11, 'SCRIPT', 'second script', id FROM objects WHERE dbref=2;
+            INSERT INTO scripts (object_id, source_code)
+              SELECT id, CASE dbref WHEN 10 THEN 'first draft' ELSE 'other draft' END
+              FROM objects WHERE dbref IN (10, 11);
+            COMMIT
+            """);
+    }
+
+    @Test
     public void propertiesEnforceTheirTypeAndExactlyOneValue() throws Exception {
         execute(resource("/db/seed-new-world.sql"));
         execute("""

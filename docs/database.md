@@ -93,8 +93,25 @@ destination resolved against the mover. `(exit_id, link_order)` is unique.
 The prototype resolves a single room destination or `HOME` link for movement;
 other link combinations are not supported. A separate `NOTHING` destination for no-op links is a design
 direction under consideration, not a supported link kind or reserved UUID.
-See [design](design.md). `scripts` stores a language tag, source, and enabled flag;
-the presence of JS, MPI, and MUF enum values does not implement any runtime.
+See [design](design.md). `scripts.language` and `scripts.source_code` are the
+editable draft; `is_enabled` remains a script-level flag. A script starts
+unpublished. `publish_script(script_id, optional_label)` locks the draft row,
+copies its language and source into a new immutable `script_revisions` row,
+and atomically selects it as `published_revision_id`. Concurrent publications
+and draft edits serialize on that row. The optional label is case-sensitive,
+unique within the script, and must be nonempty without surrounding spaces; it
+is an opaque label, not a version-resolution policy. A foreign key prevents a
+script from selecting another script's revision. Revision rows cannot be
+changed or individually deleted while their script exists; recycling the
+script deletes its revision history. SQL callers can select an existing
+revision of the same script by updating the pointer; no rollback interface or
+authorization is implemented. Failed publication leaves the pointer and
+history unchanged when its transaction is rolled back.
+
+These are storage primitives, not an in-game editor, runtime, scheduler,
+permission system, or quota. Direct database access must be trusted; future
+server APIs must authorize publication and other changes. The JS, MPI, and MUF
+enum values do not implement any runtime.
 
 `object_properties` stores one typed value per object and property path:
 
