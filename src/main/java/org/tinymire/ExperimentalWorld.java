@@ -50,6 +50,20 @@ final class ExperimentalWorld implements World {
                     throw new SQLException("Missing build.create capability; apply build-capability-migration.sql");
                 }
             }
+            try (PreparedStatement names = connection.prepareStatement("""
+                    SELECT
+                      (SELECT count(*) FROM pg_constraint
+                       WHERE conrelid='objects'::regclass AND convalidated
+                         AND conname IN ('objects_legacy_name_check', 'personas_legacy_name_check')) = 2
+                      AND EXISTS (
+                        SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+                        WHERE i.indrelid='objects'::regclass AND c.relname='idx_objects_persona_name'
+                          AND i.indisunique AND i.indisvalid)
+                    """); ResultSet rows = names.executeQuery()) {
+                if (!rows.next() || !rows.getBoolean(1)) {
+                    throw new SQLException("Missing object name constraints; apply object-names-migration.sql");
+                }
+            }
         }
     }
 

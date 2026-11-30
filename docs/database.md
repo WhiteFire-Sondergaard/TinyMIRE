@@ -59,6 +59,17 @@ order, flags, and timestamps/use count. UUIDs are intended for internal
 references; dbrefs are reusable human-facing numbers. The update trigger
 rejects changes to an object's UUID, dbref, or type.
 
+Object names are subject to the legacy whole-name syntax restrictions
+described in the [command reference](builtin-commands.md#building-commands).
+Persona names must also be 1–16 printable ASCII bytes with no whitespace
+and are unique case-insensitively across personas, including inactive ones.
+User login names (`users.login_name`) already have a separate,
+case-insensitive unique constraint; they may overlap persona names. The
+`objects.name` of a USER is a separate display field, not the login name.
+Room, thing, exit, script, group, and USER display names are not unique.
+Command-created exit aliases are checked individually; the database checks
+the whole stored name.
+
 `object_type_enum` has ROOM, PERSONA, EXIT, THING, SCRIPT, GROUP, and USER.
 Each has a corresponding detail table with a one-to-one `object_id` foreign
 key. Deferred constraint triggers check, at constraint-check time, that an

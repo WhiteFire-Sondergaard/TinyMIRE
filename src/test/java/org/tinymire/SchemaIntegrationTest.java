@@ -76,6 +76,78 @@ public class SchemaIntegrationTest {
     }
 
     @Test
+    public void namesEnforceLegacyRulesAndSeparateUniquePersonaAndLoginNamespaces() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute(resource("/db/experimental-world.sql"));
+        assertTransactionFails("UPDATE objects SET name='wIZaRD' WHERE name='Explorer'");
+        assertTransactionFails("UPDATE users SET login_name='ROOT' WHERE login_name='test'");
+        for (String name : new String[] {"bad=name", "bad&name", "bad|name", "bad !name",
+                "#name", "$name", "*name", "here"}) {
+            assertTransactionFails("UPDATE objects SET name='" + name + "' WHERE dbref=1");
+        }
+        assertTransactionFails("UPDATE objects SET name='bad' || chr(13) || 'name' WHERE dbref=1");
+        for (String name : new String[] {"two words", "12345678901234567", "Caf\u00e9"}) {
+            assertTransactionFails("UPDATE objects SET name='" + name + "' WHERE dbref=2");
+        }
+        execute("UPDATE objects SET name='1234567890123456' WHERE dbref=2");
+        execute("UPDATE objects SET name='root' WHERE dbref=2");
+        execute("""
+            BEGIN;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 100, 'ROOM', 'root', id, NULL FROM objects WHERE dbref=2;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 101, 'ROOM', 'root', id, NULL FROM objects WHERE dbref=2;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT n, t::object_type_enum, 'root', id, NULL FROM objects
+              CROSS JOIN (VALUES (102, 'THING'), (103, 'THING'), (104, 'EXIT'), (105, 'EXIT'),
+                                 (106, 'SCRIPT'), (107, 'SCRIPT'), (108, 'GROUP'), (109, 'GROUP')) AS x(n, t)
+              WHERE dbref=2;
+            INSERT INTO rooms (object_id) SELECT id FROM objects WHERE dbref IN (100, 101);
+            INSERT INTO things (object_id, home_id)
+              SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects WHERE dbref IN (102, 103);
+            INSERT INTO exits (object_id) SELECT id FROM objects WHERE dbref IN (104, 105);
+            INSERT INTO scripts (object_id) SELECT id FROM objects WHERE dbref IN (106, 107);
+            INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref IN (108, 109);
+            COMMIT
+            """);
+        assertEquals(12, scalar("SELECT count(*) FROM objects WHERE lower(name)='root'"));
+    }
+
+    @Test
+    public void nameMigrationRejectsExistingDuplicatesAndThenProtectsNames() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute(resource("/db/experimental-world.sql"));
+        execute("""
+            DROP INDEX idx_objects_persona_name;
+            ALTER TABLE objects DROP CONSTRAINT objects_legacy_name_check,
+                                DROP CONSTRAINT personas_legacy_name_check;
+            UPDATE objects SET name='WIZARD' WHERE name='Explorer'
+            """);
+        try {
+            execute(resource("/db/object-names-migration.sql"));
+            fail("Migration must reject existing duplicate persona names");
+        } catch (SQLException expected) {
+            execute("ROLLBACK");
+        }
+        assertEquals(0, scalar("""
+            SELECT count(*) FROM pg_constraint WHERE conrelid='objects'::regclass
+              AND conname IN ('objects_legacy_name_check', 'personas_legacy_name_check')
+            """));
+        execute("UPDATE objects SET name='Explorer' WHERE dbref=7");
+        execute("UPDATE objects SET name='room !bad' WHERE dbref=1");
+        try {
+            execute(resource("/db/object-names-migration.sql"));
+            fail("Migration must reject invalid existing names");
+        } catch (SQLException expected) {
+            execute("ROLLBACK");
+        }
+        execute("UPDATE objects SET name='Start/Limbo' WHERE dbref=1");
+        execute(resource("/db/object-names-migration.sql"));
+        assertTransactionFails("UPDATE objects SET name='wizard' WHERE name='Explorer'");
+        assertTransactionFails("UPDATE objects SET name='room !bad' WHERE dbref=1");
+    }
+
+    @Test
     public void capabilityConstraintsAndRecycledReferencesAreSafe() throws Exception {
         createScripts();
         execute("""

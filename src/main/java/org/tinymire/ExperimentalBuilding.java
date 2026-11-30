@@ -456,12 +456,16 @@ final class ExperimentalBuilding {
 
     static String validName(String name, boolean aliases) {
         required(name, "Specify an object name.");
+        if (name.indexOf('=') >= 0 || name.indexOf('\r') >= 0) {
+            throw new IllegalArgumentException("Invalid object name or exit alias.");
+        }
         String[] parts = aliases ? name.split(";", -1) : new String[] {name};
         for (String part : parts) {
             String word = part.trim();
             if (word.isEmpty() || word.startsWith("#") || word.startsWith("$") || word.startsWith("*")
                     || word.startsWith("!") || word.equalsIgnoreCase("me") || word.equalsIgnoreCase("here")
-                    || word.equalsIgnoreCase("home") || word.indexOf('&') >= 0 || word.indexOf('|') >= 0) {
+                    || word.equalsIgnoreCase("home") || word.indexOf('&') >= 0 || word.indexOf('|') >= 0
+                    || word.contains(" !")) {
                 throw new IllegalArgumentException("Invalid object name or exit alias.");
             }
         }

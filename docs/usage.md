@@ -86,7 +86,7 @@ go north
 ```
 
 The selected persona's owner must also be active, and the persona must be
-in a room. Case-insensitive duplicate eligible persona names cannot be selected.
+in a room. Persona names are unique case-insensitively.
 Multiple connections may select the same persona and share its persistent
 location. `say` and `pose` provide live room speech; `who` is not currently
 implemented. Stop the server with
@@ -227,6 +227,18 @@ psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/build-capability-migration.s
 New schemas include it. To allow Explorer to build in a disposable fixture,
 connect as Wizard and use `@capability #grant Explorer=build.create global`
 or `@set Explorer=BUILDER`; neither permits editing other people's objects.
+
+Existing databases also need the object-name migration:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/object-names-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+It fails atomically if existing names violate the legacy syntax or persona
+name rules, or if persona names collide case-insensitively. Inspect and
+resolve such names before applying it; it does not rename imported objects.
+New schemas already include these constraints. The server verifies their
+presence at startup.
 
 The read-only `examine` command shows object details, or lists properties
 using TinyMUCK-style patterns:

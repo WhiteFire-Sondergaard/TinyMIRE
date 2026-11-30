@@ -94,6 +94,26 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test
+    public void startupRequiresObjectNameMigration() throws Exception {
+        execute(admin, "DROP INDEX idx_objects_persona_name");
+        try {
+            world.verify();
+            fail("Missing persona name uniqueness must prevent startup");
+        } catch (SQLException expected) {
+            assertTrue(expected.getMessage().contains("object-names-migration.sql"));
+        }
+    }
+
+    @Test
+    public void buildingAndScriptCreationRejectLegacyNameSyntax() throws Exception {
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        assertBuildRejected(wizard, "@dig", "Room !trap", "Invalid object name");
+        assertBuildRejected(wizard, "@open", "north;room !trap", "Invalid object name");
+        assertThrowsScriptError(() -> world.scriptCommand(wizard, "create", "Script !trap", ""), "Invalid object name");
+        assertTrue(world.build(wizard, "@create", "Box!").contains("Thing created"));
+    }
+
+    @Test
     public void buildingRequiresFlagOrCapabilityAndControlOfSources() throws Exception {
         loadFixture();
         UUID explorer = actor();
@@ -311,6 +331,8 @@ public class ExperimentalWorldIntegrationTest {
         execute(admin, "UPDATE users SET is_active=false WHERE login_name='test'");
         assertTrue(login.authenticate("Explorer", "legacypass", ip).isEmpty());
         execute(admin, "UPDATE users SET is_active=true WHERE login_name='test'");
+        // Simulate an older or corrupted schema to retain the ambiguous-login defense test.
+        execute(admin, "DROP INDEX idx_objects_persona_name");
         execute(admin, """
             BEGIN;
             INSERT INTO objects (object_type, name, owner_id, location_id)
@@ -324,6 +346,7 @@ public class ExperimentalWorldIntegrationTest {
             UPDATE personas SET is_active=false WHERE object_id=(SELECT id FROM objects WHERE name='explorer');
             SELECT recycle_world_object((SELECT id FROM objects WHERE name='explorer'));
             """);
+        execute(admin, "CREATE UNIQUE INDEX idx_objects_persona_name ON objects (lower(name)) WHERE object_type='PERSONA'");
 
         LoginService migrating = new LoginService(database,
                 new ServerConfig.AuthenticationConfig(100, 600, 900, 2, true));
@@ -826,7 +849,6 @@ public class ExperimentalWorldIntegrationTest {
     @Test(timeout = 15000)
     public void socketLookAndMovementPersistAcrossConnections() throws Exception {
         loadFixture();
-        execute(admin, "UPDATE objects SET name='Explorer Test' WHERE name='Explorer'");
         String roomId;
         try (Statement query = admin.createStatement();
                 ResultSet rows = query.executeQuery("SELECT id FROM objects WHERE dbref=1")) {
@@ -856,12 +878,12 @@ public class ExperimentalWorldIntegrationTest {
                 assertTrue(command(client, "connect").contains("Usage:"));
                 assertTrue(command(client, "connect Explorer").contains("Usage:"));
                 assertTrue(command(client, "connect missing ignored").contains("Invalid persona or password"));
-                String connected = command(client, "connect explorer test ignored");
-                assertTrue(connected.contains("Persona: Explorer Test"));
+                String connected = command(client, "connect explorer ignored");
+                assertTrue(connected.contains("Persona: Explorer"));
                 assertTrue(connected.contains("Room: Start/Limbo"));
                 assertTrue(connected.contains("A quiet starting room with a path north."));
                 assertTrue(connected.contains("Exits: north"));
-                assertTrue(command(other, "connect Explorer Test ignored").contains("Room: Start/Limbo"));
+                assertTrue(command(other, "connect Explorer ignored").contains("Room: Start/Limbo"));
                 assertTrue(command(wizard, "connect Wizard ignored").contains("Persona: Wizard"));
                 assertTrue(command(client, "connect Wizard ignored").contains("Already connected"));
                 assertTrue(command(client, "examine here").contains("Start/Limbo(#1RAL)"));
@@ -891,7 +913,7 @@ public class ExperimentalWorldIntegrationTest {
             }
             try (Socket client = connect(server)) {
                 readUntil(client, "Connect with: connect <persona> <password>\r\n");
-                assertTrue(command(client, "connect Explorer Test ignored").contains("Room: Garden"));
+                assertTrue(command(client, "connect Explorer ignored").contains("Room: Garden"));
                 assertTrue(command(client, "go south").contains("Room: Start/Limbo"));
             }
         } finally {
@@ -1338,6 +1360,7 @@ public class ExperimentalWorldIntegrationTest {
             assertTrue(expected.getMessage().contains("inactive"));
         }
         execute(admin, "UPDATE users SET is_active=true WHERE object_id=(SELECT owner_id FROM objects WHERE name='Explorer')");
+        execute(admin, "DROP INDEX idx_objects_persona_name");
         execute(admin, """
             BEGIN;
             INSERT INTO objects (object_type, name, owner_id, location_id)
@@ -1450,6 +1473,7 @@ public class ExperimentalWorldIntegrationTest {
     @Test
     public void examineDistinguishesPrefixedReferencesFromUuidShapedNames() throws Exception {
         loadFixture();
+        execute(admin, "ALTER TABLE objects DROP CONSTRAINT objects_legacy_name_check");
         String exitId;
         try (Statement query = admin.createStatement();
                 ResultSet rows = query.executeQuery("SELECT id FROM objects WHERE name='north'")) {

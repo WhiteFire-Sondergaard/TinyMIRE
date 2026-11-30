@@ -123,6 +123,16 @@ CREATE TABLE IF NOT EXISTS objects (
     dbref BIGINT NOT NULL UNIQUE CHECK (dbref >= 0),
     object_type object_type_enum NOT NULL,
     name TEXT NOT NULL,
+    CONSTRAINT objects_legacy_name_check CHECK (
+        name <> '' AND left(name, 1) NOT IN ('#', '$', '*')
+        AND position('=' IN name) = 0 AND position('&' IN name) = 0
+        AND position('|' IN name) = 0 AND position(chr(13) IN name) = 0
+        AND name !~ '(^| )!' AND lower(name) NOT IN ('me', 'here', 'home')
+    ),
+    CONSTRAINT personas_legacy_name_check CHECK (
+        object_type <> 'PERSONA'
+        OR (octet_length(name) <= 16 AND name COLLATE "C" ~ '^[!-~]+$')
+    ),
 
     -- USERs have no owner; PERSONAs are owned by USERs; GROUPs by PERSONAs;
     -- all other object types by PERSONAs or GROUPs.
@@ -164,6 +174,8 @@ CREATE INDEX IF NOT EXISTS idx_objects_type
     ON objects(object_type);
 CREATE INDEX IF NOT EXISTS idx_objects_flags
     ON objects USING GIN (flags);
+CREATE UNIQUE INDEX idx_objects_persona_name
+    ON objects (lower(name)) WHERE object_type = 'PERSONA';
 
 -- ============================================================================
 -- 4. Automatic #dbref Allocation & Recycling Triggers

@@ -56,9 +56,8 @@ connect Explorer <password>
 
 Selects an existing persona by exact, case-insensitive name. Both the persona
 and its owning user must be active, and the persona must be in a room.
-Ambiguous names are rejected. The final space-separated word is the required
-password argument; the preceding text is the persona name, which may contain
-spaces.
+Persona names are unique case-insensitively and cannot contain spaces.
+The final space-separated word is the required password argument.
 
 The owner's password is checked first, followed by the persona's legacy
 password on mismatch. Locked placeholders cannot authenticate. Passwords
@@ -253,8 +252,11 @@ members. Locks and zones are not enforced.
 
 Exit and action names may contain semicolon-separated aliases; each alias must
 be nonempty. Names and aliases cannot start with `#`, `$`, `*`, or `!`, be
-`me`, `here`, or `home`, or contain `&` or `|`. Registration arguments,
-object costs, and registered-name lookup are not implemented.
+`me`, `here`, or `home`, contain `=`, `&`, `|`, or carriage return, or have
+`!` at the start of a space-separated word. The database enforces the
+legacy whole-name restrictions; command validation also applies them to each
+exit alias. Registration arguments, object costs, and registered-name lookup
+are not implemented.
 
 ### `@dig`
 
