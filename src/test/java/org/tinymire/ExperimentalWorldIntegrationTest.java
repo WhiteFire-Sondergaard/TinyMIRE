@@ -17,6 +17,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
@@ -126,6 +127,12 @@ public class ExperimentalWorldIntegrationTest {
     @Test(timeout = 15000)
     public void socketLookAndMovementPersistAcrossConnections() throws Exception {
         execute(admin, resource("/db/experimental-world.sql"));
+        String roomId;
+        try (Statement query = admin.createStatement();
+                ResultSet rows = query.executeQuery("SELECT id FROM objects WHERE dbref=1")) {
+            assertTrue(rows.next());
+            roomId = rows.getString(1);
+        }
         ServerConfig config = new ServerConfig(List.of(
                 new ServerConfig.ListenerConfig("local", "127.0.0.1", 0, null)), 1, true);
         MudServer server = new MudServer(config, world);
@@ -146,6 +153,10 @@ public class ExperimentalWorldIntegrationTest {
                 assertTrue(initial.contains("A quiet starting room with a path north."));
                 assertTrue(initial.contains("Exits: north"));
                 assertTrue(command(client, "examine here").contains("Start/Limbo(#1RAL)"));
+                assertTrue(command(client, "ex here").contains("Start/Limbo(#1RAL)"));
+                assertTrue(command(client, "@e here").contains("Start/Limbo(#1RAL)"));
+                assertTrue(command(client, "examine #1RAL").contains("Start/Limbo(#1RAL)"));
+                assertTrue(command(client, "examine #" + roomId).contains("Start/Limbo(#1RAL)"));
                 assertTrue(command(client, "examine north").contains("Destination: Garden(#5R)"));
                 assertTrue(command(client, "@examine #1=/_/**").contains(
                         "str /_/desc:A quiet starting room with a path north."));
@@ -218,7 +229,8 @@ public class ExperimentalWorldIntegrationTest {
             assertTrue(rows.next());
             roomId = rows.getString(1);
         }
-        assertEquals(details, world.examine(roomId, ""));
+        assertEquals(details, world.examine("#" + roomId, ""));
+        assertEquals(List.of("I don't see that here."), world.examine(roomId, ""));
         assertTrue(world.examine("me", "").get(0).contains("Owner: (account hidden)"));
         assertTrue(world.examine("me", "").contains("Home: Start/Limbo(#1RAL)"));
         assertEquals(List.of("I don't see that here."), world.examine("#3", ""));
@@ -244,6 +256,46 @@ public class ExperimentalWorldIntegrationTest {
         assertEquals(List.of("0 properties listed."), world.examine("#1", "/nope/**"));
         ExperimentalWorld denied = new ExperimentalWorld(database, (actor, target, action) -> false);
         assertEquals(List.of("Permission denied."), denied.examine("#1", "/**"));
+    }
+
+    @Test
+    public void examineDistinguishesPrefixedReferencesFromUuidShapedNames() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        String exitId;
+        try (Statement query = admin.createStatement();
+                ResultSet rows = query.executeQuery("SELECT id FROM objects WHERE name='north'")) {
+            assertTrue(rows.next());
+            exitId = rows.getString(1);
+        }
+        execute(admin, """
+            BEGIN;
+            INSERT INTO objects (object_type, name, owner_id, location_id)
+              SELECT 'EXIT', id::text, owner_id, location_id FROM objects WHERE name='north';
+            INSERT INTO objects (object_type, name, owner_id, location_id)
+              SELECT 'EXIT', '#not-a-reference', owner_id, location_id FROM objects WHERE name='north';
+            INSERT INTO objects (id, object_type, name, owner_id, location_id)
+              SELECT '00000000-0000-0000-0000-000000000123'::uuid, 'EXIT',
+                     'numeric uuid', owner_id, location_id FROM objects WHERE name='north';
+            INSERT INTO exits (object_id)
+              SELECT id FROM objects WHERE name IN
+                ((SELECT id::text FROM objects WHERE name='north'), '#not-a-reference', 'numeric uuid');
+            COMMIT
+            """);
+        assertEquals(world.examine("north", ""), world.examine("#" + exitId.toUpperCase(Locale.ROOT), ""));
+        assertEquals(world.examine("#8", ""), world.examine("#" + exitId, ""));
+        assertEquals(world.examine("#1", ""), world.examine("#1RAL", ""));
+        assertEquals(world.examine("#1", ""), world.examine("#1WrongM2", ""));
+        assertEquals(world.examine("#0", ""), world.examine("#0R", ""));
+        assertEquals(List.of("I don't see that here."), world.examine("#999999P", ""));
+        assertTrue(world.examine(exitId, "").get(0).startsWith(exitId + "(#10E)"));
+        assertTrue(world.examine("#00000000-0000-0000-0000-000000000123", "")
+                .get(0).startsWith("numeric uuid("));
+        for (String invalid : List.of("#", "#not-a-reference", "#1-2-3-4-5", "#1RAL-",
+                "#1_", "#9223372036854775808P")) {
+            assertEquals(List.of("Invalid object reference."), world.examine(invalid, ""));
+        }
+        assertEquals(List.of("I don't see that here."),
+                world.examine("#00000000-0000-0000-0000-000000000000", ""));
     }
 
     @Test

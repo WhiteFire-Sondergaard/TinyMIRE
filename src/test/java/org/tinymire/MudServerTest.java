@@ -50,11 +50,14 @@ public class MudServerTest {
             }
             OutputStream firstOutput = first.getOutputStream();
             firstOutput.write(new byte[] {(byte) 255, (byte) 253, 1});
-            firstOutput.write("say hello\r\n".getBytes(StandardCharsets.UTF_8));
+            firstOutput.write("S hello\r\n".getBytes(StandardCharsets.UTF_8));
             firstOutput.flush();
             String firstReply = readUntil(first, "> ");
             assertTrue(firstReply.contains("You say: hello"));
             assertTrue(readUntil(second, "says: hello\r\n").contains("says: hello"));
+            firstOutput.write("l\r\n".getBytes(StandardCharsets.UTF_8));
+            firstOutput.flush();
+            assertTrue(readUntil(first, "> ").contains("You are in the starting room."));
             firstOutput.write(new byte[] {'s', 'a', 'y', '\t', 't', 'e', 'x', '\b',
                     's', 'u', 127, 't', 1, (byte) 0xc3, (byte) 0xa9, '\r', '\n'});
             firstOutput.flush();

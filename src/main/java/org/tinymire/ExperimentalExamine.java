@@ -18,18 +18,15 @@ final class ExperimentalExamine {
 
     private ExperimentalExamine() { }
 
-    private record Target(UUID id, boolean ambiguous) { }
+    private record Target(UUID id, String error) { }
 
     static List<String> examine(Connection connection, UUID actor, String target, String pattern,
             WorldAuthorization authorization) throws SQLException {
         Target resolved = resolve(connection, actor, target);
-        if (resolved.ambiguous()) {
-            return List.of("I don't know which one you mean.");
+        if (resolved.error() != null) {
+            return List.of(resolved.error());
         }
         UUID object = resolved.id();
-        if (object == null) {
-            return List.of("I don't see that here.");
-        }
         if (!authorization.allows(actor, object, "examine")) {
             return List.of("Permission denied.");
         }
@@ -56,37 +53,61 @@ final class ExperimentalExamine {
         } else if (target.equalsIgnoreCase("me")) {
             expression = "?";
             value = actor;
-        } else if (target.matches("#[0-9]+")) {
-            try {
-                value = Long.parseLong(target.substring(1));
-            } catch (NumberFormatException e) {
-                return new Target(null, false);
-            }
-            expression = "?";
-            try (PreparedStatement query = connection.prepareStatement(
-                    "SELECT id FROM objects WHERE object_type <> 'USER' AND dbref = ?")) {
-                query.setObject(1, value);
-                try (ResultSet rows = query.executeQuery()) {
-                    return new Target(rows.next() ? rows.getObject(1, UUID.class) : null, false);
-                }
-            }
+        } else if (target.startsWith("#")) {
+            return reference(connection, target.substring(1));
         } else {
-            try {
-                UUID uuid = UUID.fromString(target);
-                if (!uuid.toString().equalsIgnoreCase(target)) {
-                    return localName(connection, actor, target);
-                }
-                value = uuid;
-            } catch (IllegalArgumentException e) {
-                return localName(connection, actor, target);
-            }
-            expression = "?";
+            return localName(connection, actor, target);
         }
         try (PreparedStatement query = connection.prepareStatement(
                 "SELECT id FROM objects WHERE object_type <> 'USER' AND id = " + expression)) {
             query.setObject(1, value);
             try (ResultSet rows = query.executeQuery()) {
-                return new Target(rows.next() ? rows.getObject(1, UUID.class) : null, false);
+                return rows.next() ? new Target(rows.getObject(1, UUID.class), null)
+                        : new Target(null, "I don't see that here.");
+            }
+        }
+    }
+
+    private static Target reference(Connection connection, String reference) throws SQLException {
+        String field;
+        Object value;
+        int end = 0;
+        while (end < reference.length() && reference.charAt(end) >= '0'
+                && reference.charAt(end) <= '9') {
+            end++;
+        }
+        boolean numericReference = end > 0;
+        for (int i = end; numericReference && i < reference.length(); i++) {
+            char character = reference.charAt(i);
+            numericReference = (character >= '0' && character <= '9')
+                    || (character >= 'a' && character <= 'z')
+                    || (character >= 'A' && character <= 'Z');
+        }
+        if (numericReference) {
+            try {
+                value = Long.parseLong(reference.substring(0, end));
+            } catch (NumberFormatException e) {
+                return new Target(null, "Invalid object reference.");
+            }
+            field = "dbref";
+        } else {
+            try {
+                UUID uuid = UUID.fromString(reference);
+                if (!uuid.toString().equalsIgnoreCase(reference)) {
+                    return new Target(null, "Invalid object reference.");
+                }
+                value = uuid;
+            } catch (IllegalArgumentException e) {
+                return new Target(null, "Invalid object reference.");
+            }
+            field = "id";
+        }
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT id FROM objects WHERE object_type <> 'USER' AND " + field + " = ?")) {
+            query.setObject(1, value);
+            try (ResultSet rows = query.executeQuery()) {
+                return rows.next() ? new Target(rows.getObject(1, UUID.class), null)
+                        : new Target(null, "I don't see that here.");
             }
         }
     }
@@ -103,10 +124,11 @@ final class ExperimentalExamine {
             query.setString(2, name);
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) {
-                    return new Target(null, false);
+                    return new Target(null, "I don't see that here.");
                 }
                 UUID id = rows.getObject(1, UUID.class);
-                return new Target(id, rows.next());
+                return rows.next() ? new Target(null, "I don't know which one you mean.")
+                        : new Target(id, null);
             }
         }
     }

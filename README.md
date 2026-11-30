@@ -27,6 +27,8 @@ untrusted networks or use its experimental database operations on a real world.
 ## Documentation
 
 - [Usage and testing](docs/usage.md) — current setup, configuration, and tests.
+- [Built-in commands](docs/builtin-commands.md) — currently implemented
+  commands, syntax, and availability.
 - [Design](docs/design.md) — goals, object model, migration, and open questions.
 - [Execution and events](docs/execution.md) — processes, scheduling, events,
   periodic work, and command dispatch.

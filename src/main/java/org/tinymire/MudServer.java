@@ -8,7 +8,6 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -25,6 +24,14 @@ import javax.net.ssl.SSLSocket;
 
 final class MudServer implements Closeable {
     private static final Logger LOG = Logger.getLogger(MudServer.class.getName());
+    private static final CommandMatcher COMMANDS = new CommandMatcher(List.of(
+            new CommandMatcher.Command("help", false, List.of()),
+            new CommandMatcher.Command("look", false, List.of()),
+            new CommandMatcher.Command("go", false, List.of()),
+            new CommandMatcher.Command("examine", false, List.of("@examine", "@ex")),
+            new CommandMatcher.Command("who", false, List.of()),
+            new CommandMatcher.Command("say", false, List.of()),
+            new CommandMatcher.Command("quit", false, List.of())));
     private final List<ServerSocket> listeners = new ArrayList<>();
     private final ExecutorService workers = Executors.newCachedThreadPool();
     private final Semaphore slots;
@@ -214,11 +221,28 @@ final class MudServer implements Closeable {
     private boolean command(Player player, String input) throws IOException {
         String line = input.trim();
         int space = line.indexOf(' ');
-        String verb = (space < 0 ? line : line.substring(0, space)).toLowerCase(Locale.ROOT);
+        String verb = space < 0 ? line : line.substring(0, space);
         String argument = space < 0 ? "" : line.substring(space + 1).trim();
-        switch (verb) {
-            case "":
-                break;
+        if (verb.isEmpty()) {
+            return true;
+        }
+        CommandMatcher.Result match = COMMANDS.match(verb);
+        switch (match.status()) {
+            case UNKNOWN -> {
+                player.connection.sendLine("Unknown command. Type help for commands.");
+                return true;
+            }
+            case AMBIGUOUS -> {
+                player.connection.sendLine("Ambiguous command. Type more letters.");
+                return true;
+            }
+            case FULL_NAME_REQUIRED -> {
+                player.connection.sendLine("Type the full command name: " + match.command());
+                return true;
+            }
+            case MATCH -> { }
+        }
+        switch (match.command()) {
             case "help":
                 player.connection.sendLine(world == null
                         ? "Commands: help, look, who, say <message>, quit"
@@ -241,8 +265,6 @@ final class MudServer implements Closeable {
                 }
                 break;
             case "examine":
-            case "@examine":
-            case "@ex":
                 if (world == null) {
                     player.connection.sendLine("Unknown command. Type help for commands.");
                 } else {

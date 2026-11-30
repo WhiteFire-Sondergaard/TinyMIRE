@@ -72,6 +72,15 @@ telnet 127.0.0.1 4000
 Each connection receives a temporary player name. `help`, `look`, `who`,
 `say <message>`, and `quit` are available; `say` broadcasts to connected
 clients. Names and the room are not persisted. Stop the server with Ctrl+C.
+See the [built-in command reference](builtin-commands.md) for syntax and
+availability in each mode.
+
+Built-in command names are case-insensitive and can be shortened to an
+unambiguous prefix, such as `l` for `look` or `ex` for `examine` in the
+experimental world. Exact names and explicit aliases take precedence.
+Ambiguous prefixes do nothing and request more letters. Future built-ins can
+require their full name; they still count when checking whether a prefix is
+ambiguous. No current command is marked full-name-only.
 
 The server reads `server.properties` in the working directory if it exists,
 otherwise it uses defaults. Pass an alternate server configuration as the
@@ -148,7 +157,11 @@ examine here=/_/**
 ```
 
 An object can be selected by `here`, `me`, an exact local name, `#dbref`, or
-its full UUID. A bare `examine` selects the current room. `@examine` and
+`#` followed by its full UUID. A bare UUID-shaped string is treated as a local
+object name. A numeric dbref may include trailing letters and digits, such as
+`#1RAL`; the suffix is ignored, not checked against the object's flags. Other
+malformed `#` references are rejected rather than matched by name.
+A bare `examine` selects the current room. `@examine` and
 `@ex` also work. Displayed object identifiers include the type initial and
 alphabetically ordered flag initials, for example `Start/Limbo(#1RAL)`.
 A slash at the end of a pattern lists that directory, as
