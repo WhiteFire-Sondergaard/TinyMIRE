@@ -376,6 +376,11 @@ public class MudServerTest {
         public void saveScript(UUID actor, UUID script, ScriptLanguage language, String source) { }
 
         @Override
+        public List<String> capabilityCommand(UUID actor, String option, String principal, String argument) {
+            return List.of("Done.");
+        }
+
+        @Override
         public RoomAudience roomAudience(UUID actor) {
             return new RoomAudience(persona, "Test", List.of(persona));
         }

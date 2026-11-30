@@ -120,6 +120,30 @@ final class ExperimentalWorld implements World {
     }
 
     @Override
+    public List<String> capabilityCommand(UUID actor, String option, String principal, String argument)
+            throws SQLException {
+        try (Connection connection = database.connect()) {
+            connection.setAutoCommit(false);
+            try {
+                try (PreparedStatement lock = connection.prepareStatement("SELECT pg_advisory_xact_lock(1414348114, 3)")) {
+                    lock.execute();
+                }
+                requirePersona(connection, actor, false);
+                List<String> result = CapabilityGrants.command(connection, actor, option, principal, argument, authorization);
+                connection.commit();
+                return result;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
+    @Override
     public Optional<UUID> findPersona(String name) throws SQLException {
         try (Connection connection = database.connect();
                 PreparedStatement statement = connection.prepareStatement("""

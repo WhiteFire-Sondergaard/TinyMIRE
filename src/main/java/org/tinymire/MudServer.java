@@ -39,7 +39,7 @@ final class MudServer implements Closeable {
             new CommandMatcher.Command("@set", false, List.of()),
             new CommandMatcher.Command("@propset", false, List.of()),
             new CommandMatcher.Command("@action", false, List.of()),
-            new CommandMatcher.Command("@create", false, List.of()),
+            new CommandMatcher.Command("@create", false, List.of("@c")),
             new CommandMatcher.Command("@dig", false, List.of()),
             new CommandMatcher.Command("@open", false, List.of()),
             new CommandMatcher.Command("@link", false, List.of()),
@@ -47,6 +47,7 @@ final class MudServer implements Closeable {
             new CommandMatcher.Command("@teleport", false, List.of()),
             new CommandMatcher.Command("@attach", false, List.of()),
             new CommandMatcher.Command("@program", false, List.of()),
+            new CommandMatcher.Command("@capability", false, List.of()),
             new CommandMatcher.Command("quit", false, List.of())));
     private final List<ServerSocket> listeners = new ArrayList<>();
     private final ExecutorService workers = Executors.newCachedThreadPool();
@@ -285,7 +286,7 @@ final class MudServer implements Closeable {
                 player.sendLine(player.actor == null
                         ? "Commands: help, connect <persona> <password>, quit"
                         : "Commands: help, look, go, say, pose, examine, @set, @propset, @action, @create, @dig, "
-                                + "@open, @link, @unlink, @teleport, @attach, @program, quit");
+                                + "@open, @link, @unlink, @teleport, @attach, @program, @capability, quit");
                 break;
             case "connect":
                 connect(player, argument);
@@ -323,6 +324,9 @@ final class MudServer implements Closeable {
                 break;
             case "@program":
                 program(player, argument);
+                break;
+            case "@capability":
+                capability(player, argument);
                 break;
             case "quit":
                 player.sendLine("Goodbye!");
@@ -447,6 +451,29 @@ final class MudServer implements Closeable {
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to operate on script", e);
             player.sendLine("Unable to operate on script; see server log.");
+        }
+    }
+
+    private void capability(Player player, String argument) throws IOException {
+        int space = argument.indexOf(' ');
+        String option = (space < 0 ? argument : argument.substring(0, space)).toLowerCase(Locale.ROOT);
+        String body = space < 0 ? "" : argument.substring(space + 1).trim();
+        if (!option.startsWith("#")) {
+            player.sendLine("Use @capability #catalog, #grant, #revoke, #list, or #check.");
+            return;
+        }
+        int equals = body.indexOf('=');
+        String principal = (equals < 0 ? body : body.substring(0, equals)).trim();
+        String value = equals < 0 ? "" : body.substring(equals + 1).trim();
+        try {
+            for (String line : world.capabilityCommand(player.actor, option.substring(1), principal, value)) {
+                player.sendLine(safeText(line));
+            }
+        } catch (IllegalArgumentException e) {
+            player.sendLine("Unable to use @capability: " + safeText(e.getMessage()));
+        } catch (SQLException e) {
+            LOG.log(Level.WARNING, "Unable to operate on capability grants", e);
+            player.sendLine("Unable to operate on capability grants; see server log.");
         }
     }
 

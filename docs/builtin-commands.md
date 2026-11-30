@@ -16,6 +16,8 @@ instead of the full name, for example `l` for `look` or `ex` for `examine`.
 Exact names and explicit aliases take precedence; ambiguous prefixes request
 more letters. No current command requires its full name, although future
 commands may do so.
+The explicit alias `@c` continues to mean `@create`; `@ca` abbreviates
+`@capability`.
 
 | Command | Availability |
 | --- | --- |
@@ -37,6 +39,7 @@ commands may do so.
 | `@teleport [<object>=]<destination>` | After connecting |
 | `@attach <action>=<source>` | After connecting |
 | `@program #<option> ...` | After connecting |
+| `@capability #<option> ...` | After connecting |
 | `quit` | Before and after connecting |
 
 ## `help`
@@ -382,6 +385,47 @@ JavaScript syntax validation. `#restore` copies a revision's language and
 source to the draft without publishing. `#drop` permanently deletes a
 non-current revision; the published revision cannot be dropped. A deleted
 revision's label becomes available for reuse. No code executes yet.
+
+## `@capability`
+
+```text
+@capability #catalog
+@capability #grant <principal>=<capability> <scope>
+@capability #revoke <principal>=<capability> <scope>
+@capability #list <principal>[=<offset>]
+@capability #check <principal>=<capability> [<target>]
+```
+
+Object matching is the same as `examine`. Scopes are `global`,
+`object:<object>`, and `group:<group>` (objects currently owned by that
+group). Each capability supports only its catalogued scopes. Zone scopes
+are not supported.
+
+The initial catalog contains:
+
+| Capability | Scopes | Purpose |
+| --- | --- | --- |
+| `grant.manage` | global | Administer grants system-wide. |
+| `grant.view` | group | Allow a persona who is currently a member to view grants on objects owned by that group. |
+| `script.publish_delegated` | global, object, group | Reserved for publishing scripts eligible for delegated authority; object scope requires a script target. |
+
+For example, `@capability #grant me=script.publish_delegated object:#42`
+grants the capability for one script. An active WIZARD persona or a persona
+with `grant.manage` may grant and revoke any catalogued capability. Possession
+of another capability does not itself permit granting it.
+
+Personas can list and check grants on themselves, their objects, and objects
+owned by groups they own. Current group members with the group's `grant.view`
+grant can do the same for group-owned objects. Grant managers may list and
+check any visible principal. `#list` shows direct grants, 50 per page; the
+optional offset is zero-based. `#check` includes applicable global and scoped
+grants and the prototype WIZARD/ownership rules. Without a target it checks
+only global authority. Revoking one grant does not remove access supplied by
+another.
+
+This prototype does not authenticate users or enforce delegated script
+publishing or execution. Grant history and zone semantics are not implemented;
+these commands do not make the server safe for untrusted connections.
 
 ## `quit`
 

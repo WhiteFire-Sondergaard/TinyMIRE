@@ -16,7 +16,20 @@ JavaScript and MPI need a shared server-managed execution context and may
 call each other. Processes, callbacks, delayed work, and events must retain
 the appropriate invoker, effective principal, trigger, and request context
 according to explicit rules. User code must not forge or silently escalate
-those identities.
+those identities. A useful starting distinction is a process with identity,
+cancellation and resource budgets, and an invocation frame with the current
+code and revision, initiator, caller, trigger, receiver, arguments and response
+channel. The server retains authority-bearing context separately from any
+read-only view exposed to code. API calls authorize the actual operation and
+target; actor information does not itself grant authority.
+
+Script-owner authority is the default; eligible revisions and exits can
+explicitly select caller-context or exit-owner authority as described in
+[security](security.md#script-and-exit-authority). The details of nested
+invocation and delegation remain to be designed.
+An execution retains its selected principal even if the script or triggering
+object changes owners; each API call still evaluates current permissions and
+object ownership, which can either grant or remove access during the run.
 
 The prototype script editor routes input separately from ordinary commands,
 before command parsing strips leading whitespace or interprets punctuation.

@@ -76,6 +76,93 @@ public class SchemaIntegrationTest {
     }
 
     @Test
+    public void capabilityConstraintsAndRecycledReferencesAreSafe() throws Exception {
+        createScripts();
+        execute("""
+            INSERT INTO capability_grants (principal_id, capability, scope_kind)
+            SELECT id, 'grant.manage', 'GLOBAL' FROM objects WHERE dbref=10
+            """);
+        assertTransactionFails("""
+            INSERT INTO capability_grants (principal_id, capability, scope_kind)
+            SELECT id, 'grant.manage', 'GLOBAL' FROM objects WHERE dbref=10
+            """);
+        assertTransactionFails("""
+            INSERT INTO capability_grants (principal_id, capability, scope_kind, scope_object_id)
+            SELECT id, 'grant.manage', 'OBJECT', id FROM objects WHERE dbref=10
+            """);
+        assertTransactionFails("""
+            INSERT INTO capability_grants (principal_id, capability, scope_kind, scope_object_id)
+            SELECT id, 'script.publish_delegated', 'OBJECT', (SELECT id FROM objects WHERE dbref=1)
+            FROM objects WHERE dbref=10
+            """);
+        assertTransactionFails("""
+            INSERT INTO capability_grants (principal_id, capability, scope_kind, scope_object_id)
+            SELECT id, 'script.publish_delegated', 'GLOBAL', id FROM objects WHERE dbref=10
+            """);
+        assertTransactionFails("""
+            INSERT INTO capability_grants (principal_id, capability, scope_kind)
+            SELECT id, 'not.registered', 'GLOBAL' FROM objects WHERE dbref=10
+            """);
+        execute("""
+            BEGIN;
+            INSERT INTO objects (dbref, object_type, name, owner_id)
+              SELECT 12, 'GROUP', 'team', id FROM objects WHERE dbref=2;
+            INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=12;
+            COMMIT
+            """);
+        assertTransactionFails("""
+            INSERT INTO capability_grants (principal_id, capability, scope_kind, scope_group_id)
+            SELECT id, 'grant.view', 'GROUP_OWNED', (SELECT id FROM objects WHERE dbref=12)
+            FROM objects WHERE dbref=10
+            """);
+        execute("""
+            INSERT INTO capability_grants (principal_id, capability, scope_kind, scope_object_id)
+            SELECT id, 'script.publish_delegated', 'OBJECT', (SELECT id FROM objects WHERE dbref=11)
+            FROM objects WHERE dbref=2
+            """);
+        execute("""
+            INSERT INTO capability_grants (principal_id, capability, scope_kind, scope_group_id)
+            SELECT id, 'script.publish_delegated', 'GROUP_OWNED', (SELECT id FROM objects WHERE dbref=12)
+            FROM objects WHERE dbref=2
+            """);
+        execute("DELETE FROM objects WHERE dbref IN (10, 11, 12)");
+        assertEquals(0, scalar("SELECT count(*) FROM capability_grants"));
+        execute("""
+            BEGIN;
+            INSERT INTO objects (dbref, object_type, name, owner_id)
+              SELECT 10, 'SCRIPT', 'reused principal', id FROM objects WHERE dbref=2;
+            INSERT INTO scripts (object_id) SELECT id FROM objects WHERE dbref=10;
+            INSERT INTO objects (dbref, object_type, name, owner_id)
+              SELECT 11, 'SCRIPT', 'reused target', id FROM objects WHERE dbref=2;
+            INSERT INTO scripts (object_id) SELECT id FROM objects WHERE dbref=11;
+            INSERT INTO objects (dbref, object_type, name, owner_id)
+              SELECT 12, 'GROUP', 'reused group', id FROM objects WHERE dbref=2;
+            INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=12;
+            COMMIT
+            """);
+        assertEquals(0, scalar("SELECT count(*) FROM capability_grants"));
+    }
+
+    @Test
+    public void capabilityMigrationAppliesToEarlierSchemaWithoutChangingWorld() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute("DROP TABLE capability_grants, capability_allowed_scopes, capability_definitions");
+        execute("DROP FUNCTION trg_check_capability_scope()");
+        execute(resource("/db/capability-grants-migration.sql"));
+        assertEquals(5, scalar("SELECT count(*) FROM objects"));
+        assertEquals(3, scalar("SELECT count(*) FROM capability_definitions"));
+        execute("""
+            INSERT INTO capability_grants (principal_id, capability, scope_kind)
+            SELECT id, 'grant.manage', 'GLOBAL' FROM objects WHERE dbref=2
+            """);
+        assertEquals(1, scalar("SELECT count(*) FROM capability_grants"));
+        assertTransactionFails("""
+            INSERT INTO capability_grants (principal_id, capability, scope_kind)
+            SELECT id, 'grant.manage', 'GLOBAL' FROM objects WHERE dbref=2
+            """);
+    }
+
+    @Test
     public void scriptPublicationSnapshotsDraftAndProtectsHistory() throws Exception {
         createScripts();
         assertEquals(2, scalar("SELECT count(*) FROM scripts WHERE published_revision_id IS NULL"));

@@ -21,6 +21,7 @@ interface World {
     List<String> scriptCommand(UUID actor, String option, String target, String argument) throws SQLException;
     ScriptDraft openScript(UUID actor, String target) throws SQLException;
     void saveScript(UUID actor, UUID script, ScriptLanguage language, String source) throws SQLException;
+    List<String> capabilityCommand(UUID actor, String option, String principal, String argument) throws SQLException;
     RoomAudience roomAudience(UUID actor) throws SQLException;
     void authorizeNotification(UUID actor, UUID target) throws SQLException;
 }

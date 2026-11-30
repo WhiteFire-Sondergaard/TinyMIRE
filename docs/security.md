@@ -1,9 +1,9 @@
 # Security, authorization, and execution
 
-**Status:** Design direction and proposals for review. The optional local
-world prototype has only the permissive authorization experiment noted below;
-the security policy, execution context, and scripting described here are
-not implemented.
+**Status:** Design direction and proposals for review, with the experimental
+capability grant mechanism described below. The local world still has the
+permissive authorization experiment noted below; the complete security policy,
+execution context, and scripting described here are not implemented.
 
 ## Goals and trust boundaries
 
@@ -61,6 +61,60 @@ transaction strategy. Failure to obtain required facts should not become a
 grant. Direct database access must be appropriately restricted, since SQL
 operations do not check in-world permissions.
 
+### Grantable capabilities
+
+**Direction:** Use explicit, grantable and revocable capabilities for new
+permissions and where legacy compatibility is not required. Grants may apply
+to personas or other appropriate principals; the authorization service
+decides whether a principal has a capability for the action and context.
+The capability definition specifies which scope types can be granted for it;
+not every capability necessarily supports every scope. Intended scope types
+include system-wide, a particular object, objects owned by a particular
+group, and an area or zone. Zone semantics and compatibility are deferred;
+zone-scoped grants must not be treated as supported before those rules are
+defined. Exact target matching and area/zone inheritance still need
+definition. In particular, a grant to a group is distinct from a grant
+scoped to group-owned objects. Granting a capability to an object does not
+itself make that object the effective principal of code executing on its
+behalf.
+
+Possessing a capability does not automatically permit granting it to someone
+else. Granting and revoking require separate, appropriately scoped authority,
+and those operations are themselves authorized. One expected use is allowing
+trusted writers to publish revisions eligible for caller-context or
+exit-owner execution.
+
+The experimental capability check uses current grants and object ownership.
+Revoking a grant removes that source of authority; it does not necessarily
+deny an action that another grant or compatibility rule permits. Applying
+checks to future running processes, and the interactions among grants,
+legacy flags, denials, and general policy precedence, still need explicit
+rules. Capability storage and administration exist, but audit and delegated
+script-publishing and runtime enforcement do not.
+
+Store principal and object-scope references using stable object UUIDs, not
+reusable dbrefs. Recycling a referenced object must never transfer a grant to
+the new holder of its dbref, or turn a missing object scope into a broader
+scope. Personas may see grants on themselves and on objects they own. For a
+group-owned object, the group's owning persona and members authorized by
+group policy may see its grants. Someone authorized to grant a capability
+may check whether an object has that capability; this need not reveal
+unrelated grants.
+
+The experimental [`@capability`](builtin-commands.md#capability) command
+distinguishes granting, revoking, listing direct grants, and checking
+effective permissions. Its system-wide `grant.manage` capability is
+independent of the capability being granted. As a temporary bootstrap, an
+active persona with the legacy WIZARD flag also manages grants; this does not
+provide authentication. `grant.view` grants visibility to current members of
+a specified group for that group's owned objects. Group role strings do not
+confer this permission. Other group authorization, grant-history visibility,
+and future context-sensitive check rules remain open.
+
+Grant and revocation history belongs in the broader logging design. Its
+storage, retention, visibility, and privacy rules are deferred; metadata on
+an active grant is not by itself a complete audit history.
+
 ## Server-managed execution context
 
 **Direction:** Processes, events, and script/method calls have context held by
@@ -78,13 +132,55 @@ The context needs to distinguish at least:
 - **Origin and request relationship:** trusted facts needed for locality and
   request-scoped checks, as applicable.
 
-Legacy scripts may execute either with the author's permissions or those of
-the person invoking them through an exit; the latter is more common.
-TinyMIRE needs explicit execution modes rather than an implicit wizard bit.
-The representation and exact delegation rules are open. Nested calls,
-callbacks, queued events, and spawned processes must define what is inherited,
-what changes, and how authority is bounded. User code must not be able to
-forge any of these identities or relationships.
+### Script and exit authority
+
+**Direction:** A script runs with its object's owner as the effective
+principal by default. A published revision may permit execution under another
+principal only when its writer is trusted to publish code for that purpose.
+This permission belongs to the revision, not a legacy object flag.
+
+An exit invoking an eligible script can separately select the script owner,
+the current caller context, or the exit owner as the effective principal.
+Selecting caller or exit-owner authority requires the script revision to be
+eligible; configuring an exit cannot grant an untrusted script those rights.
+The initiating persona remains distinct from the effective principal, and
+every world operation still goes through the normal authorization API.
+
+For example, an area owner who owns an exit can choose exit-owner authority
+for a trusted command that changes the area, without treating the visiting
+persona as the area owner. An ordinary script cannot obtain that authority
+merely because someone links it to an exit. The exit owner's authority is
+not necessarily the area's or zone's owner.
+
+The effective principal selected when an execution starts remains the same
+for that execution, including while suspended. Changing the owner of the
+script, exit, or another triggering object must not silently switch an
+already-running execution to the new owner. A separately authorized nested
+invocation may have its own principal without changing its caller's.
+
+The principal is fixed, not a snapshot of all permissions: each operation
+uses current policy and current object ownership. Revoked access can therefore
+fail mid-run, and newly granted access can become available mid-run. If an
+object changes from group A to group B, a running process acting as group A
+does not become group B and may lose access to that object. If its selected
+principal is no longer valid, it must not silently adopt a different principal.
+
+A group-owned script or exit selects the group as principal when using owner
+authority. Group permissions govern operations on group-owned objects; the
+group does not automatically inherit the individual privileges of its members
+or the invoking persona. Access to other objects and public services still
+depends on the applicable policy.
+
+Module imports and nested calls must not bypass these boundaries. In
+particular, importing a library must not make an untrusted author's code run
+under someone else's authority. The trust and invocation checks for module
+graphs, explicit calls, callbacks, and language bridges need further design.
+This is not a commitment to reproduce legacy SETUID/HARDUID flag behavior.
+
+Trust administration, the treatment of trust revocation for running code,
+details of group permissions, and authority for scheduled jobs remain open.
+The existing schema does not yet store execution eligibility or an exit's
+selection; no runtime or enforcement is implemented.
 
 ## Object methods and request-scoped relationships
 
@@ -136,10 +232,11 @@ to observe its contents. See [messaging](messaging.md).
 ## Flags, locks, and blocking
 
 **Direction:** Authorization checks need access to relevant object flags so
-that selected existing flag behaviors can continue. The current schema has a
-flag enum, but which legacy flags and behaviors should survive, and how they
-interact with the new policy model, are not decided. A flag by itself is not
-a complete authorization grant.
+that selected legacy behaviors can continue where compatibility matters. New
+permissions should use grantable capabilities instead of adding flags. The
+current schema has a flag enum, but which legacy flags and behaviors should
+survive, and how they interact with the new policy model, are not decided. A
+flag by itself is not a complete authorization grant.
 
 Lock expressions are intended to be reimplemented primarily for game and
 roleplay restrictions rather than as a replacement for core security policy.

@@ -79,6 +79,24 @@ description; `group_members` associates personas and free-text roles with
 groups. The schema does not define the meaning or authorization powers of
 those roles.
 
+### Capability grants
+
+`capability_definitions` and `capability_allowed_scopes` hold the
+server-maintained catalog. `capability_grants` records active grants, their
+principal, scope, granting persona, and time. A unique constraint prevents
+duplicate grants, and constraints and a trigger enforce allowed scopes and
+the catalog's object and principal types. Grants reference stable UUIDs:
+deleting a principal or scope object removes the affected grant, while
+deleting the granting persona clears its metadata. Reusing a dbref cannot
+transfer or widen a grant. Active-grant metadata is not an audit history.
+
+The prototype serializes capability commands with a transaction advisory
+lock. Group-owned scope matching uses current ownership; `grant.view` also
+requires current group membership. The catalog entry for delegated script
+publishing is reserved; revision eligibility and enforcement do not exist yet.
+Zone scopes and audit history are deferred. See [security](security.md) and
+the [`@capability` command](builtin-commands.md#capability).
+
 `rooms` has an optional drop-to reference. `things` and `personas` have home
 references. These UUID foreign keys reference `objects`, but the schema does
 not generally constrain a home, location, or drop-to to an appropriate object
@@ -115,6 +133,10 @@ permissive, its source size limit is enforced by the application rather than
 the database, and there is no runtime, scheduler, or version-history quota.
 Direct database access must be trusted. The JS, MPI, and MUF enum values do
 not implement any runtime.
+
+The planned revision eligibility for caller-context or exit-owner execution,
+and an exit's authority selection, are not stored yet. See
+[script and exit authority](security.md#script-and-exit-authority).
 
 `object_properties` stores one typed value per object and property path:
 

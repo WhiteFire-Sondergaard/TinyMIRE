@@ -21,8 +21,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
 import org.junit.Before;
@@ -83,6 +86,165 @@ public class ExperimentalWorldIntegrationTest {
             fail("A non-string description must be rejected");
         } catch (SQLException expected) {
             assertTrue(expected.getMessage().contains("STRING"));
+        }
+    }
+
+    @Test
+    public void capabilityScopesManagementAndGroupVisibilityFollowCurrentState() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        execute(admin, """
+            BEGIN;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 50, 'GROUP', 'Team', id, NULL FROM objects WHERE name='Explorer';
+            INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=50;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 51, 'SCRIPT', 'team script', id, NULL FROM objects WHERE dbref=50;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 52, 'SCRIPT', 'other script', id, NULL FROM objects WHERE dbref=50;
+            INSERT INTO scripts (object_id) SELECT id FROM objects WHERE dbref IN (51, 52);
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 53, 'PERSONA', 'Member', id, (SELECT id FROM objects WHERE dbref=1)
+              FROM objects WHERE dbref=3;
+            INSERT INTO personas (object_id, home_id)
+              SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects WHERE dbref=53;
+            INSERT INTO group_members (group_id, persona_id)
+              SELECT (SELECT id FROM objects WHERE dbref=50), id FROM objects WHERE dbref=53;
+            COMMIT
+            """);
+        UUID member = world.findPersona("Member").orElseThrow();
+        assertTrue(world.capabilityCommand(explorer, "catalog", "", "").stream()
+                .anyMatch(line -> line.startsWith("script.publish_delegated:")));
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "grant", "me",
+                "script.publish_delegated global"), "Permission denied");
+        world.capabilityCommand(wizard, "grant", "Explorer", "script.publish_delegated group:#50");
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "grant", "Explorer",
+                "script.publish_delegated group:#50"), "already exists");
+        world.capabilityCommand(wizard, "grant", "Explorer", "script.publish_delegated object:#51");
+        assertEquals(List.of("No global capability; scoped grants may still apply."),
+                world.capabilityCommand(explorer, "check", "me", "script.publish_delegated"));
+        assertEquals(List.of("Capability applies to target."),
+                world.capabilityCommand(explorer, "check", "me", "script.publish_delegated #51"));
+        assertEquals(List.of("Capability applies to target."),
+                world.capabilityCommand(explorer, "check", "me", "script.publish_delegated #52"));
+        world.capabilityCommand(wizard, "revoke", "Explorer", "script.publish_delegated group:#50");
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "revoke", "Explorer",
+                "script.publish_delegated group:#50"), "does not exist");
+        assertEquals(List.of("Capability does not apply to target."),
+                world.capabilityCommand(explorer, "check", "me", "script.publish_delegated #52"));
+        assertEquals(List.of("Capability applies to target."),
+                world.capabilityCommand(explorer, "check", "me", "script.publish_delegated #51"));
+        world.capabilityCommand(wizard, "grant", "Explorer", "script.publish_delegated group:#50");
+        world.capabilityCommand(wizard, "revoke", "Explorer", "script.publish_delegated object:#51");
+        execute(admin, "UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=2) WHERE dbref=51");
+        assertEquals(List.of("Capability does not apply to target."),
+                world.capabilityCommand(explorer, "check", "me", "script.publish_delegated #51"));
+        execute(admin, "UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=50) WHERE dbref=51");
+        world.capabilityCommand(wizard, "grant", "#51", "script.publish_delegated object:#51");
+        assertTrue(world.capabilityCommand(explorer, "list", "#51", "").getFirst().contains("object:#51"));
+        assertThrowsScriptError(() -> world.capabilityCommand(member, "list", "#51", ""), "Permission denied");
+        world.capabilityCommand(wizard, "grant", "#53", "grant.view group:#50");
+        assertTrue(world.capabilityCommand(member, "list", "#51", "").getFirst().contains("object:#51"));
+        execute(admin, "DELETE FROM group_members WHERE persona_id=(SELECT id FROM objects WHERE dbref=53)");
+        assertThrowsScriptError(() -> world.capabilityCommand(member, "list", "#51", ""), "Permission denied");
+        world.capabilityCommand(wizard, "grant", "Explorer", "grant.manage global");
+        world.capabilityCommand(explorer, "grant", "#53", "script.publish_delegated global");
+        assertEquals(List.of("Global capability applies."),
+                world.capabilityCommand(explorer, "check", "#53", "script.publish_delegated"));
+        execute(admin, "UPDATE personas SET is_active=false WHERE object_id=(SELECT id FROM objects WHERE dbref=53)");
+        assertEquals(List.of("No global capability; scoped grants may still apply."),
+                world.capabilityCommand(explorer, "check", "#53", "script.publish_delegated"));
+        execute(admin, "UPDATE personas SET is_active=true WHERE object_id=(SELECT id FROM objects WHERE dbref=53)");
+        world.capabilityCommand(wizard, "revoke", "Explorer", "grant.manage global");
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "grant", "#53",
+                "script.publish_delegated object:#51"), "Permission denied");
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "grant", "#53",
+                "grant.manage object:#51"), "not allowed");
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "grant", "#53",
+                "script.publish_delegated zone:#1"), "zones are not supported");
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "grant", "#53",
+                "script.publish_delegated object:#1"), "wrong type");
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "grant", "#51",
+                "grant.view group:#50"), "wrong type");
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "grant", "#53",
+                "script.publish_delegated group:#1"), "must reference a group");
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "grant", "#53",
+                "not.registered global"), "Unknown capability");
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "list", "me", "-1"), "offset");
+    }
+
+    @Test(timeout = 10000)
+    public void capabilityCommandsWorkOverTelnet() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), world);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            command(client, "connect Wizard ignored");
+            assertTrue(command(client, "@capability #catalog").contains("grant.manage:"));
+            assertTrue(command(client, "@capability #grant Explorer=script.publish_delegated global")
+                    .contains("Capability granted."));
+            assertTrue(command(client, "@capability #list Explorer").contains("script.publish_delegated global"));
+            assertTrue(command(client, "@capability #check Explorer=script.publish_delegated")
+                    .contains("Global capability applies."));
+            assertTrue(command(client, "@capability #revoke Explorer=script.publish_delegated global")
+                    .contains("Capability grant revoked."));
+            assertTrue(command(client, "@capability #check Explorer=script.publish_delegated")
+                    .contains("No global capability"));
+            assertTrue(command(client, "@capability #grant Explorer=script.publish_delegated zone:#1")
+                    .contains("zones are not supported"));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
+    @Test(timeout = 10000)
+    public void grantManagementIsSerializedWithRevocation() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        world.capabilityCommand(wizard, "grant", "Explorer", "grant.manage global");
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            admin.setAutoCommit(false);
+            execute(admin, "SELECT pg_advisory_xact_lock(1414348114, 3)");
+            execute(admin, "DELETE FROM capability_grants WHERE capability='grant.manage'");
+            CountDownLatch started = new CountDownLatch(1);
+            Future<?> attempt = executor.submit(() -> {
+                started.countDown();
+                return world.capabilityCommand(explorer, "grant", "me", "script.publish_delegated global");
+            });
+            assertTrue(started.await(3, TimeUnit.SECONDS));
+            try {
+                attempt.get(250, TimeUnit.MILLISECONDS);
+                fail("A grant operation must wait for the pending revocation");
+            } catch (TimeoutException expected) {
+                // The manager check must happen after the transaction holding the lock commits.
+            }
+            admin.commit();
+            try {
+                attempt.get(3, TimeUnit.SECONDS);
+                fail("The revoked manager must not be able to grant capabilities");
+            } catch (ExecutionException expected) {
+                assertTrue(expected.getCause() instanceof IllegalArgumentException);
+                assertTrue(expected.getCause().getMessage().contains("Permission denied"));
+            }
+        } finally {
+            admin.rollback();
+            admin.setAutoCommit(true);
+            executor.shutdownNow();
         }
     }
 

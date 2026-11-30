@@ -1,5 +1,7 @@
 package org.tinymire;
 
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.UUID;
 import org.casbin.jcasbin.main.Enforcer;
 import org.casbin.jcasbin.model.Model;
@@ -47,5 +49,11 @@ final class ExperimentalAuthorization implements WorldAuthorization {
     @Override
     public boolean allows(UUID actor, UUID target, String action) {
         return enforcer.enforce(actor.toString(), target.toString(), action);
+    }
+
+    @Override
+    public boolean hasCapability(Connection connection, UUID principal, String capability, UUID target)
+            throws SQLException {
+        return CapabilityGrants.has(connection, principal, capability, target);
     }
 }

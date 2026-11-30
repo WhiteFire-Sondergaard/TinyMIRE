@@ -1,5 +1,7 @@
 package org.tinymire;
 
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.UUID;
 
 interface WorldAuthorization {
@@ -7,5 +9,10 @@ interface WorldAuthorization {
 
     default boolean allowsProperty(UUID actor, UUID target, String path, String action) {
         return allows(actor, target, action);
+    }
+
+    default boolean hasCapability(Connection connection, UUID principal, String capability, UUID target)
+            throws SQLException {
+        return false;
     }
 }

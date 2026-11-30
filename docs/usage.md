@@ -186,6 +186,16 @@ The second migration permits deletion of non-current revisions while
 protecting the published revision. Neither migration runs automatically.
 Do not apply them to a real world or shared database.
 
+Earlier disposable databases also need the one-time capability migration:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/capability-grants-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+This adds the capability catalog and active-grant tables; it does not run
+automatically. Do not apply it to a real world or shared database.
+See [`@capability`](builtin-commands.md#capability) for administration.
+
 The read-only `examine` command shows object details, or lists properties
 using TinyMUCK-style patterns:
 

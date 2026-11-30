@@ -256,7 +256,11 @@ origin and request relationship in server-managed state. Do not trust
 script-supplied actor or location claims. Each host operation authorizes its
 actual action and target with current facts; invocation and module access are
 separate decisions. A nested call, callback, event or scheduled job must not
-silently inherit broader authority than authorized. The intended
+silently inherit broader authority than authorized. Script-owner authority is
+the default; eligible revisions and exits may separately select caller-context
+or exit-owner authority. Imports must not provide a shortcut around the
+trusted-writer requirement. See [script and exit authority](security.md#script-and-exit-authority).
+The intended
 receiver-authority description method and narrowly scoped requester
 relationship are explained in [security](security.md).
 
