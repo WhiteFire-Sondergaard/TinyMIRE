@@ -84,7 +84,10 @@ record PropertyCommand(String target, String path, Operation operation, Type typ
         throw new IllegalArgumentException("Unknown property type.");
     }
 
-    private static String path(String name) {
+    static String path(String name) {
+        if (name.indexOf(':') >= 0) {
+            throw new IllegalArgumentException("Property names cannot contain ':'.");
+        }
         String normalized = name.replaceAll("/+", "/");
         if (!normalized.startsWith("/")) {
             normalized = "/" + normalized;

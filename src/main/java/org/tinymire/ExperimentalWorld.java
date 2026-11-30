@@ -180,6 +180,82 @@ final class ExperimentalWorld implements World {
         }
     }
 
+    ExecutionContext startScript(UUID invoker, UUID script, UUID trigger) throws SQLException {
+        try (Connection connection = database.connect()) {
+            connection.setAutoCommit(false);
+            try {
+                lockAuthorization(connection);
+                ExecutionContext context = ExecutionContext.start(connection, invoker, script, trigger);
+                connection.commit();
+                return context;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
+    record ScriptProperty(PropertyCommand.Type type, String value) { }
+
+    Optional<ScriptProperty> readScriptProperty(ExecutionContext context, UUID target, String path)
+            throws SQLException {
+        String normalized = PropertyCommand.path(path);
+        try (Connection connection = database.connect()) {
+            connection.setAutoCommit(false);
+            try {
+                lockAuthorization(connection);
+                UUID principal = context.frame().principal();
+                ExecutionContext.requirePrincipal(connection, principal);
+                try (PreparedStatement query = connection.prepareStatement(
+                        "SELECT 1 FROM objects WHERE id=? AND object_type <> 'USER'")) {
+                    query.setObject(1, target);
+                    try (ResultSet rows = query.executeQuery()) {
+                        if (!rows.next()) {
+                            throw new ScriptPermissionException("Property access denied.");
+                        }
+                    }
+                }
+                if (!authorization.allowsProperty(connection, principal, target, normalized, "read_property")) {
+                    throw new ScriptPermissionException("Property access denied.");
+                }
+                Optional<ScriptProperty> property;
+                try (PreparedStatement query = connection.prepareStatement("""
+                        SELECT prop_type::text,
+                          CASE prop_type
+                            WHEN 'STRING' THEN prop_text
+                            WHEN 'INTEGER' THEN prop_integer::text
+                            WHEN 'FLOAT' THEN prop_float::text
+                            WHEN 'BOOLEAN' THEN prop_boolean::text
+                            WHEN 'REFERENCE' THEN prop_reference_id::text
+                            ELSE prop_json::text
+                          END
+                        FROM object_properties WHERE object_id=? AND lower(prop_path)=lower(?)
+                        """)) {
+                    query.setObject(1, target);
+                    query.setString(2, normalized);
+                    try (ResultSet rows = query.executeQuery()) {
+                        property = rows.next()
+                                ? Optional.of(new ScriptProperty(PropertyCommand.Type.valueOf(rows.getString(1)),
+                                        rows.getString(2))) : Optional.empty();
+                    }
+                }
+                connection.commit();
+                return property;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
     @Override
     public String build(UUID actor, String command, String argument) throws SQLException {
         try (Connection connection = database.connect()) {
@@ -318,7 +394,7 @@ final class ExperimentalWorld implements World {
         }
     }
 
-    private void requirePersona(Connection connection, UUID actor, boolean lock) throws SQLException {
+    static void requirePersona(Connection connection, UUID actor, boolean lock) throws SQLException {
         if (lock) {
             // Lock first, then validate the location using a fresh snapshot after any concurrent move.
             try (PreparedStatement statement = connection.prepareStatement(

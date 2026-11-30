@@ -2,6 +2,7 @@ package org.tinymire;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.junit.Assume.assumeTrue;
@@ -268,6 +269,135 @@ public class ExperimentalWorldIntegrationTest {
         assertThrowsScriptError(() -> world.scriptCommand(explorer, "list", script, ""), "Permission denied");
         assertThrowsScriptError(() -> world.scriptCommand(explorer, "publish", script, ""), "Permission denied");
         assertTrue(world.openScript(wizard, script).name().equals("SecretScript"));
+    }
+
+    @Test
+    public void executionContextPinsScriptOwnerAndPublishedSource() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        world.scriptCommand(wizard, "create", "ContextScript", "");
+        UUID script = objectId("ContextScript");
+        execute(admin, "UPDATE scripts SET source_code='first' WHERE object_id='" + script + "'");
+        world.scriptCommand(wizard, "publish", "#" + script, "first");
+        ExecutionContext first = world.startScript(explorer, script, null);
+        assertEquals(explorer, first.process().invoker());
+        assertEquals(wizard, first.frame().principal());
+        assertEquals(script, first.frame().revision().script());
+        assertEquals("first", first.frame().revision().source());
+        assertEquals(World.ScriptLanguage.JS, first.frame().revision().language());
+        world.changeProperty(explorer, PropertyCommand.parse("me=/_secret:private", false));
+        assertEquals("private", world.readScriptProperty(first, explorer, "/_secret").orElseThrow().value());
+        execute(admin, "UPDATE objects SET flags=array_remove(flags, 'WIZARD'::object_flag_enum) WHERE id='" + wizard + "'");
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(first, explorer, "/_secret"));
+
+        execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE id='" + script + "'");
+        execute(admin, "UPDATE scripts SET source_code='second', language='MPI' WHERE object_id='" + script + "'");
+        world.scriptCommand(explorer, "publish", "#" + script, "second");
+        ExecutionContext second = world.startScript(explorer, script, null);
+        assertEquals(explorer, second.frame().principal());
+        assertEquals("second", second.frame().revision().source());
+        assertEquals(World.ScriptLanguage.MPI, second.frame().revision().language());
+        assertFalse(first.process().id().equals(second.process().id()));
+        assertFalse(first.frame().revision().id().equals(second.frame().revision().id()));
+        execute(admin, "DELETE FROM script_revisions WHERE revision_id='" + first.frame().revision().id() + "'");
+        assertEquals(wizard, first.frame().principal());
+        assertEquals("first", first.frame().revision().source());
+        assertEquals(World.ScriptLanguage.JS, first.frame().revision().language());
+    }
+
+    @Test
+    public void groupExecutionReadsWithGroupAuthorityAndCurrentOwnership() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        execute(admin, """
+            BEGIN;
+            INSERT INTO objects (dbref, object_type, name, owner_id)
+              SELECT 50, 'GROUP', 'team A', id FROM objects WHERE dbref=2;
+            INSERT INTO objects (dbref, object_type, name, owner_id)
+              SELECT 51, 'GROUP', 'team B', id FROM objects WHERE dbref=2;
+            INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref IN (50, 51);
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 52, 'SCRIPT', 'GroupScript', id, (SELECT id FROM objects WHERE dbref=2)
+              FROM objects WHERE dbref=50;
+            INSERT INTO scripts (object_id, source_code)
+              SELECT id, 'group source' FROM objects WHERE dbref=52;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 53, 'THING', 'GroupThing', id, (SELECT id FROM objects WHERE dbref=2)
+              FROM objects WHERE dbref=50;
+            INSERT INTO things (object_id, home_id)
+              SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects WHERE dbref=53;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+              SELECT id, '/_secret', 'STRING', 'group secret' FROM objects WHERE dbref=53;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+              SELECT id, '/_secret', 'STRING', 'wizard secret' FROM objects WHERE dbref=2;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_integer)
+              SELECT id, '/integer', 'INTEGER', 9223372036854775807 FROM objects WHERE dbref=53;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_float)
+              SELECT id, '/float', 'FLOAT', 1.5 FROM objects WHERE dbref=53;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_boolean)
+              SELECT id, '/bool', 'BOOLEAN', false FROM objects WHERE dbref=53;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_reference_id)
+              SELECT id, '/ref', 'REFERENCE', (SELECT id FROM objects WHERE dbref=2) FROM objects WHERE dbref=53;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
+              SELECT id, '/array', 'ARRAY', '[1, 2]'::jsonb FROM objects WHERE dbref=53;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
+              SELECT id, '/dict', 'DICTIONARY', '{"a": 1}'::jsonb FROM objects WHERE dbref=53;
+            SELECT publish_script((SELECT id FROM objects WHERE dbref=52));
+            COMMIT
+            """);
+        UUID groupA = objectId("team A");
+        UUID groupB = objectId("team B");
+        UUID script = objectId("GroupScript");
+        UUID target = objectId("GroupThing");
+        ExecutionContext context = world.startScript(wizard, script, target);
+        assertEquals(target, context.process().trigger());
+        assertEquals(groupA, context.frame().principal());
+        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.STRING, "group secret"),
+                world.readScriptProperty(context, target, "//_secret/").orElseThrow());
+        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.INTEGER, "9223372036854775807"),
+                world.readScriptProperty(context, target, "/integer").orElseThrow());
+        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.FLOAT, "1.5"),
+                world.readScriptProperty(context, target, "/float").orElseThrow());
+        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.BOOLEAN, "false"),
+                world.readScriptProperty(context, target, "/bool").orElseThrow());
+        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.REFERENCE, wizard.toString()),
+                world.readScriptProperty(context, target, "/ref").orElseThrow());
+        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.ARRAY, "[1, 2]"),
+                world.readScriptProperty(context, target, "/array").orElseThrow());
+        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.DICTIONARY, "{\"a\": 1}"),
+                world.readScriptProperty(context, target, "/dict").orElseThrow());
+        assertTrue(world.readScriptProperty(context, target, "/missing").isEmpty());
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, wizard, "/_secret"));
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, objectId("root"), "/anything"));
+        assertThrows(IllegalArgumentException.class, () -> world.readScriptProperty(context, target, "/bad:name"));
+
+        execute(admin, "UPDATE objects SET owner_id='" + groupB + "' WHERE id IN ('" + script + "', '" + target + "')");
+        assertEquals(groupA, context.frame().principal());
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, target, "/_secret"));
+        assertEquals(groupB, world.startScript(wizard, script, null).frame().principal());
+        execute(admin, "DELETE FROM objects WHERE id='" + groupA + "'");
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, target, "/integer"));
+    }
+
+    @Test
+    public void executionContextRejectsUnavailableScriptsAndPrincipals() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        world.scriptCommand(wizard, "create", "ContextScript", "");
+        UUID script = objectId("ContextScript");
+        assertThrows(IllegalArgumentException.class, () -> world.startScript(explorer, UUID.randomUUID(), null));
+        assertThrows(IllegalStateException.class, () -> world.startScript(explorer, script, null));
+        world.scriptCommand(wizard, "publish", "#" + script, "");
+        execute(admin, "UPDATE scripts SET is_enabled=false WHERE object_id='" + script + "'");
+        assertThrows(IllegalStateException.class, () -> world.startScript(explorer, script, null));
+        execute(admin, "UPDATE scripts SET is_enabled=true WHERE object_id='" + script + "'");
+        assertThrows(IllegalArgumentException.class, () -> world.startScript(explorer, script, UUID.randomUUID()));
+        ExecutionContext context = world.startScript(explorer, script, null);
+        execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + wizard + "'");
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, explorer, "/public"));
+        assertThrows(ScriptPermissionException.class, () -> world.startScript(explorer, script, null));
     }
 
     @Test(timeout = 10000)
@@ -1588,6 +1718,18 @@ public class ExperimentalWorldIntegrationTest {
                 throw new SQLException("Test persona is missing");
             }
             return rows.getObject(1, UUID.class);
+        }
+    }
+
+    private UUID objectId(String name) throws SQLException {
+        try (PreparedStatement query = admin.prepareStatement("SELECT id FROM objects WHERE name=?")) {
+            query.setString(1, name);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) {
+                    throw new SQLException("Test object is missing: " + name);
+                }
+                return rows.getObject(1, UUID.class);
+            }
         }
     }
 

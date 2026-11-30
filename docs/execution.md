@@ -1,8 +1,9 @@
 # Execution, events, and scheduling
 
-**Status:** Exploratory design topics. The starter has no user-code runtime,
-world event system, scheduler, or shell. The execution context and authority
-boundaries discussed here are described in [security](security.md).
+**Status:** The starter has a server-internal execution-context foundation,
+but no user-code runtime, world event system, scheduler, or shell. The
+execution context and authority boundaries are described in
+[security](security.md).
 
 ## Legacy execution and the open concurrency question
 
@@ -31,6 +32,17 @@ An execution retains its selected principal even if the script or triggering
 object changes owners; each API call still evaluates current permissions and
 object ownership, which can either grant or remove access during the run.
 
+The internal foundation can construct a process identity and initial frame
+from an active persona, optional existing trigger, and an enabled script's
+published revision. It snapshots the revision's source and language and
+selects the script owner as principal, including group owners. Its internal
+property read checks the principal and current jCasbin policy using stable
+UUIDs and reports denial with a typed exception. It is not exposed as a
+command or JavaScript API. Constructing a context is **not** permission to
+invoke a script: invocation authorization and trigger relationships must be
+implemented before connecting it to a runtime. Nested calls, budgets,
+cancellation, scheduling, and caller/exit-owner authority are not implemented.
+
 The prototype script editor routes input separately from ordinary commands,
 before command parsing strips leading whitespace or interprets punctuation.
 It preserves accepted leading and trailing spaces and rejects truncated or
@@ -41,10 +53,10 @@ When scheduling is implemented, a new scheduled execution should select the
 script's published revision when it starts. An already-running or suspended
 execution, including one in a delay, should continue with the revision it
 loaded. Revision storage exists, but this execution behavior is not yet
-implemented; deletion, restart recovery, and dependency resolution still need
-explicit policies. Before running scripts, deletion must not break executions
-that still need a revision or a dependency; either retain the necessary
-snapshots for their lifetime or prevent deletion while they are needed.
+implemented by a runtime. The initial context holds its loaded source even if
+the database revision is later deleted. Dependency snapshots, process
+termination on object deletion, and restart recovery still need explicit
+policies before running scripts.
 
 How JavaScript executes is undecided. Questions include native threads versus
 cooperative scheduling, whether user code can run concurrently, isolation

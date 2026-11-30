@@ -3,7 +3,8 @@
 **Status:** Design direction and proposals for review, with the experimental
 capability grant mechanism described below. The local world still has the
 permissive authorization experiment noted below; the complete security policy,
-execution context, and scripting described here are not implemented.
+execution context, and scripting described here are not implemented. An
+internal initial-context foundation is present, but cannot execute scripts.
 
 ## Goals and trust boundaries
 
@@ -279,7 +280,9 @@ This is not a commitment to reproduce legacy SETUID/HARDUID flag behavior.
 Trust administration, the treatment of trust revocation for running code,
 details of group permissions, and authority for scheduled jobs remain open.
 The existing schema does not yet store execution eligibility or an exit's
-selection; no runtime or enforcement is implemented.
+selection. A server-internal initial context and an authorized property-read
+path exist, but invocation authorization, nested delegation, and a runtime
+are not implemented. See [execution](execution.md).
 
 ## Object methods and request-scoped relationships
 
