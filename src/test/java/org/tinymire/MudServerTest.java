@@ -366,8 +366,8 @@ public class MudServerTest {
         }
 
         @Override
-        public MoveResult move(UUID actor, String name) {
-            return MoveResult.NOT_FOUND;
+        public MoveOutcome move(UUID actor, String name) {
+            return new MoveOutcome(MoveResult.NOT_FOUND);
         }
 
         @Override

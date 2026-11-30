@@ -26,8 +26,8 @@ The Java 25+ server accepts Telnet connections, optionally wrapped in TLS,
 and supports looking at and moving through rooms, examining objects, and
 editing properties and script drafts, building objects, and live room speech
 in a PostgreSQL world. Multiple connections can select the same persona.
-An internal JavaScript runtime experiment exists, but script execution is
-not available to players. An importer and production-ready messaging
+An unquelled WIZARD can test a published JavaScript script through a
+single-destination room exit. An importer and production-ready messaging
 services are not implemented.
 
 ## Documentation
@@ -44,8 +44,8 @@ services are not implemented.
   and their security boundaries.
 - [MPI research and design](docs/mpi.md) — legacy language behavior,
   compatibility concerns, and a proposed implementation.
-- [JavaScript scripting plan](docs/javascript.md) — MUF capability research
-  and proposed runtime and server APIs for rewritten programs.
+- [JavaScript scripting](docs/javascript.md) — current experimental API,
+  MUF capability research, and proposed APIs for rewritten programs.
 - [Lock expressions](docs/locks.md) — legacy behavior and a plan for
   player-controlled game conditions.
 - [Acceptance scenarios](docs/scenarios.md) — example behaviors and open

@@ -11,12 +11,17 @@ interface World {
     record RoomAudience(UUID room, String speaker, List<UUID> recipients) { }
     enum ScriptLanguage { JS, MUF, MPI }
     record ScriptDraft(UUID id, String name, ScriptLanguage language, String source) { }
-    enum MoveResult { MOVED, NOT_FOUND, AMBIGUOUS, UNAVAILABLE, DENIED }
+    enum MoveResult { MOVED, NOT_FOUND, AMBIGUOUS, UNAVAILABLE, DENIED, SCRIPT, SCRIPT_FAILED, SCRIPT_LIMIT }
+    record MoveOutcome(MoveResult result, String standard, String error) {
+        MoveOutcome(MoveResult result) {
+            this(result, "", "");
+        }
+    }
 
     boolean isAddressBlocked(InetAddress address) throws SQLException;
     Optional<UUID> authenticate(String name, String password, InetAddress address) throws SQLException;
     Room look(UUID actor) throws SQLException;
-    MoveResult move(UUID actor, String name) throws SQLException;
+    MoveOutcome move(UUID actor, String name) throws SQLException;
     List<String> examine(UUID actor, String target, String pattern) throws SQLException;
     String changeProperty(UUID actor, PropertyCommand command) throws SQLException;
     String changeFlag(UUID actor, FlagCommand command) throws SQLException;

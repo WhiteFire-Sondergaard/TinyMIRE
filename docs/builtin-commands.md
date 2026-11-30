@@ -89,9 +89,11 @@ Exit names or any semicolon-separated aliases must match exactly, ignoring case;
 the `go` command is currently required rather than entering the exit name
 alone. Movement persists across reconnects.
 
-Only a single link to a room, or a `HOME` link to the persona's home room,
-is supported. Unlinked, multiple-destination, non-room, and ambiguous exits
-are rejected. Locks and other legacy movement rules are not enforced.
+Single links to rooms and `HOME` work. An unquelled WIZARD can also run a
+single linked, enabled script with a published JavaScript revision; the
+persona remains in the current room. See the [JavaScript API](javascript.md#current-experimental-api).
+Unlinked, multiple-destination, other non-room, and ambiguous exits are
+rejected. Locks and other legacy movement rules are not enforced.
 
 ## `say` and `pose`
 
@@ -308,9 +310,10 @@ but are not executed.
 
 An unlinked exit can be linked to semicolon-separated rooms, things, personas,
 scripts, exits, or `HOME`. Exit-link cycles are rejected. Only a **single**
-room or `HOME` destination can currently be traversed; multiple destinations,
-non-room destinations, and exit chains are stored for inspection but cannot
-be executed. Unlink an exit before replacing its links.
+room or `HOME` destination can currently be traversed. A single JavaScript
+script destination can be invoked by an unquelled WIZARD. Multiple destinations,
+other non-room destinations, and exit chains are stored for inspection but
+cannot be executed. Unlink an exit before replacing its links.
 The caller must control the linked object; unlike legacy behavior, an
 uncontrolled unlinked exit cannot be claimed by linking it. Exit destinations require control
 or LINK_OK; other destinations require control, LINK_OK, or ABODE (ABODE
@@ -406,7 +409,9 @@ unique within a script, and optional; command-created labels cannot contain
 JavaScript syntax validation. `#restore` copies a revision's language and
 source to the draft without publishing. `#drop` permanently deletes a
 non-current revision; the published revision cannot be dropped. A deleted
-revision's label becomes available for reuse. No code executes yet.
+revision's label becomes available for reuse. An unquelled WIZARD can test a
+published JavaScript revision through a single-script room exit, as described
+in the [JavaScript API](javascript.md#current-experimental-api).
 
 ## `@capability`
 

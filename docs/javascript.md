@@ -1,10 +1,10 @@
 # JavaScript scripting: capabilities and API planning
 
-**Status:** Research and proposals, with a server-internal GraalJS Community
-experiment described in [execution](execution.md). No player-facing script
-execution, MUF runtime, general script API, event system, scheduler, or
-production authorization policy exists. The existing permissive prototype
-policy is not a sandbox. Other API names and examples below illustrate
+**Status:** The experimental GraalJS Community runtime can be tested by an
+unquelled WIZARD through a single-script room exit. No MUF runtime, general
+script API, event system, scheduler, or production authorization policy
+exists. The existing permissive prototype policy is not a sandbox. Apart from
+the current API below, names and examples in this document illustrate
 possibilities, not an implemented or agreed interface.
 
 JavaScript is the intended language for rewriting existing MUF programs, not
@@ -18,6 +18,69 @@ when the actor is permitted.
 See [design](design.md), [security](security.md),
 [execution and events](execution.md), [messaging](messaging.md), and
 [MPI research](mpi.md) for related direction and unresolved decisions.
+
+## Current experimental API
+
+On a disposable test world, connect as an unquelled WIZARD and enter:
+
+```text
+@program #create demo
+@program #edit demo
+print("Hello from JavaScript!");
+.end
+@program #publish demo
+@open run=demo
+go run
+```
+
+`.end` saves the draft and exits the editor. Publishing snapshots it;
+later edits do not run until published again. If a name is ambiguous, use
+the `#dbref` returned when the script or exit was created. To change an
+exit's destination, `@unlink` it first. Only one enabled script with a
+published JS revision can be invoked this way. Ordinary personas and quelled
+WIZARDs are denied; multiple destinations and exit chains do not execute.
+The invoking persona stays in the room. Invocation records that persona and
+the exit internally, but neither identity is exposed to JavaScript yet.
+
+The only world API currently provided is:
+
+```js
+const prop = world.readProperty("01234567-89ab-cdef-0123-456789abcdef", "/example");
+if (prop !== null) print(prop.type + ": " + prop.value);
+```
+
+The first argument is a canonical object UUID string, **not** a `#dbref`;
+`examine` displays UUIDs. The second is a property path. Lookup is
+case-insensitive, repeated slashes are collapsed, and a leading slash is
+optional. A missing property returns `null`. Otherwise `type` and `value`
+are read-only strings. Types are `STRING`, `INTEGER`, `FLOAT`, `BOOLEAN`,
+`REFERENCE`, `ARRAY`, and `DICTIONARY`. Numbers and booleans are textual,
+references are UUID strings, and arrays and dictionaries are PostgreSQL JSON
+text. In particular, do not convert large integers to JavaScript `Number`
+when exactness matters.
+
+The script runs as its **owner**, not as the invoking administrator or exit
+owner. Each read checks the owner's current activity and property permission;
+private and hidden property access may therefore be denied even to a script
+invoked by a WIZARD. Denial and invalid arguments throw catchable exceptions;
+database failures are logged and exposed as `Unable to read property.`
+without database details. There are no property writes, object lookup,
+messaging, interactive input, module imports, or nested script calls yet.
+
+`print(...)` and `console.log(...)` write to captured standard output;
+`console.error(...)` writes to captured standard error. Output goes only to
+the invoking connection after successful completion, with standard error
+lines prefixed `[script stderr] `. Line endings are normalized and control
+characters removed. An empty successful execution reports `Script completed.`
+On an uncaught exception or resource limit, captured output is discarded,
+the player receives a generic failure, and details are logged on the server.
+
+Each invocation uses a fresh `UNTRUSTED` isolate. Provisional limits include
+128 MB isolate memory, 16 MB guest heap, one second CPU, 100,000 statements,
+one thread, AST depth 100 and 16 KB per output stream. There is no wall-clock
+deadline or limit on a blocked host call, and no reviewed OS isolation.
+This is a test feature, **not** a production security boundary; see
+[execution](execution.md).
 
 ## Evidence and limits
 

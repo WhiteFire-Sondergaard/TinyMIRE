@@ -607,16 +607,40 @@ final class MudServer implements Closeable {
 
     private void move(Player player, String exit) throws IOException {
         try {
-            switch (world.move(player.actor, exit)) {
+            World.MoveOutcome outcome = world.move(player.actor, exit);
+            switch (outcome.result()) {
                 case MOVED -> showRoom(player);
                 case NOT_FOUND -> player.sendLine("No such exit here.");
                 case AMBIGUOUS -> player.sendLine("More than one exit has that name.");
                 case UNAVAILABLE -> player.sendLine("That exit has no supported destination.");
                 case DENIED -> player.sendLine("The experimental policy denied that move.");
+                case SCRIPT -> {
+                    sendScriptOutput(player, outcome.standard(), "");
+                    sendScriptOutput(player, outcome.error(), "[script stderr] ");
+                    if (outcome.standard().isEmpty() && outcome.error().isEmpty()) {
+                        player.sendLine("Script completed.");
+                    }
+                }
+                case SCRIPT_FAILED -> player.sendLine("Script failed; see server log.");
+                case SCRIPT_LIMIT -> player.sendLine("Script exceeded a resource limit; see server log.");
             }
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to move in experimental world", e);
             player.sendLine("Unable to move; see server log.");
+        }
+    }
+
+    private static void sendScriptOutput(Player player, String text, String prefix) throws IOException {
+        if (text.isEmpty()) {
+            return;
+        }
+        String[] lines = text.split("\\r\\n|\\r|\\n", -1);
+        int count = lines.length;
+        if (lines[count - 1].isEmpty()) {
+            count--;
+        }
+        for (int i = 0; i < count; i++) {
+            player.sendLine(prefix + lines[i].replaceAll("\\p{Cc}", ""));
         }
     }
 

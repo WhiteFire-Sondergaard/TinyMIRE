@@ -525,6 +525,136 @@ public class ExperimentalWorldIntegrationTest {
         assertEquals("Unable to read property.\n", new JavaScriptRuntime(world).execute(context).standard());
     }
 
+    @Test(timeout = 60000)
+    public void scriptExitsRequireWizardAndUseScriptOwnerAuthority() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        world.changeProperty(explorer, PropertyCommand.parse("me=/_secret:owner value", false));
+        world.changeProperty(wizard, PropertyCommand.parse("me=/_secret:wizard value", false));
+        ExecutionContext context = publishJavaScript("ExitScript", explorer, wizard, """
+            print(world.readProperty('%s', '/_secret').value);
+            try {
+                world.readProperty('%s', '/_secret');
+                throw Error('invoker authority leaked');
+            } catch (e) {
+                if (e.message !== 'Property access denied.') throw e;
+            }
+            console.error('diagnostic');
+            """.formatted(explorer, wizard));
+        UUID script = context.frame().revision().script();
+        world.build(wizard, "@open", "run=" + reference("ExitScript"));
+
+        assertEquals(World.MoveResult.DENIED, world.move(explorer, "run").result());
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "owner value\n", "diagnostic\n"),
+                world.move(wizard, "run"));
+        assertEquals("Start/Limbo", world.look(wizard).name());
+        world.changeFlag(wizard, FlagCommand.parse("me=QUELL"));
+        assertEquals(World.MoveResult.DENIED, world.move(wizard, "run").result());
+        world.changeFlag(wizard, FlagCommand.parse("me=!QUELL"));
+        world.build(wizard, "@unlink", "run");
+        world.build(wizard, "@link", "run=" + reference("ExitScript") + ";HOME");
+        assertEquals(World.MoveResult.UNAVAILABLE, world.move(wizard, "run").result());
+        world.build(wizard, "@unlink", "run");
+        world.build(wizard, "@link", "run=" + reference("ExitScript"));
+
+        execute(admin, "UPDATE scripts SET is_enabled=false WHERE object_id='" + script + "'");
+        assertEquals(World.MoveResult.UNAVAILABLE, world.move(wizard, "run").result());
+        execute(admin, "UPDATE scripts SET is_enabled=true, published_revision_id=NULL WHERE object_id='" + script + "'");
+        assertEquals(World.MoveResult.UNAVAILABLE, world.move(wizard, "run").result());
+        world.saveScript(explorer, script, World.ScriptLanguage.MPI, "not JavaScript");
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        assertEquals(World.MoveResult.UNAVAILABLE, world.move(wizard, "run").result());
+        world.saveScript(explorer, script, World.ScriptLanguage.JS, "print('partial'); throw Error('test failure');");
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT_FAILED), world.move(wizard, "run"));
+        world.saveScript(explorer, script, World.ScriptLanguage.JS, "while (true) {}");
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        assertEquals(World.MoveResult.SCRIPT_LIMIT, world.move(wizard, "run").result());
+        world.saveScript(explorer, script, World.ScriptLanguage.JS, "print('x'.repeat(20000));");
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        assertEquals(World.MoveResult.SCRIPT_LIMIT, world.move(wizard, "run").result());
+        execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
+        assertEquals(World.MoveResult.UNAVAILABLE, world.move(wizard, "run").result());
+    }
+
+    @Test(timeout = 60000)
+    public void scriptExitOutputIsSentSafelyOnlyToTheInvokingConnection() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        publishJavaScript("OutputExit", wizard, wizard, """
+            print('first\\x1b[31m\\rsecond\\x9b');
+            console.log('logged');
+            console.error('bad\\x07line');
+            """);
+        world.build(wizard, "@open", "run=" + reference("OutputExit"));
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), world);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket first = connect(server); Socket second = connect(server)) {
+            readUntil(first, "Connect with: connect <persona> <password>\r\n");
+            readUntil(second, "Connect with: connect <persona> <password>\r\n");
+            command(first, "connect Wizard ignored");
+            command(second, "connect Explorer ignored");
+            send(first, "go run\n");
+            assertEquals("first[31m\r\nsecond\r\nlogged\r\n[script stderr] badline\r\n",
+                    readUntil(first, "[script stderr] badline\r\n"));
+            String denied = command(second, "go run");
+            assertTrue(denied.contains("denied"));
+            assertFalse(denied.contains("first"));
+            assertFalse(denied.contains("badline"));
+            UUID script = objectId("OutputExit");
+            world.saveScript(wizard, script, World.ScriptLanguage.JS, "");
+            world.scriptCommand(wizard, "publish", "#" + script, "");
+            assertTrue(command(first, "go run").contains("Script completed."));
+            assertTrue(command(first, "look").contains("Room: Start/Limbo"));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
+    @Test(timeout = 30000)
+    public void wizardCanCreatePublishAndRunScriptThroughTelnet() throws Exception {
+        loadFixture();
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), world);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            command(client, "connect Wizard ignored");
+            assertTrue(command(client, "@program #create demo").contains("Script created"));
+            send(client, "@program #edit demo\n");
+            readUntil(client, "Editing demo. Use .h for help.\r\n");
+            send(client, "print('Hello from JavaScript!');\n.end\n");
+            readUntil(client, "Draft saved; editor closed.\r\n");
+            assertTrue(command(client, "@program #publish demo").contains("Published revision"));
+            assertTrue(command(client, "@open run=demo").contains("Exit created"));
+            assertTrue(command(client, "go run").contains("Hello from JavaScript!\r\n"));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
     @Test(timeout = 10000)
     public void buildingWaitsForGrantRevocation() throws Exception {
         loadFixture();
@@ -1065,28 +1195,28 @@ public class ExperimentalWorldIntegrationTest {
     @Test
     public void refusesInvalidAmbiguousAndDeniedMovesWithoutChangingLocation() throws Exception {
         loadFixture();
-        assertEquals(ExperimentalWorld.MoveResult.NOT_FOUND, world.move(actor(), "unknown"));
+        assertEquals(ExperimentalWorld.MoveResult.NOT_FOUND, world.move(actor(), "unknown").result());
         ExperimentalWorld denied = new ExperimentalWorld(database, (actor, target, action) -> false);
-        assertEquals(ExperimentalWorld.MoveResult.DENIED, denied.move(actor(), "north"));
+        assertEquals(ExperimentalWorld.MoveResult.DENIED, denied.move(actor(), "north").result());
         assertEquals("Start/Limbo", world.look(actor()).name());
         execute(admin, "DELETE FROM exit_links WHERE exit_id=(SELECT id FROM objects WHERE name='north')");
-        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor(), "north"));
+        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor(), "north").result());
         execute(admin, """
             INSERT INTO exit_links (exit_id, destination_kind, link_order)
             SELECT id, 'HOME', 0 FROM objects WHERE name='north';
             INSERT INTO exit_links (exit_id, destination_kind, link_order)
             SELECT id, 'HOME', 1 FROM objects WHERE name='north';
             """);
-        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor(), "north"));
+        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor(), "north").result());
         execute(admin, "DELETE FROM exit_links WHERE link_order=1");
-        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(actor(), "north"));
+        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(actor(), "north").result());
         assertEquals("Start/Limbo", world.look(actor()).name());
         execute(admin, """
             UPDATE exit_links SET destination_kind='OBJECT',
                 destination_id=(SELECT id FROM objects WHERE name='Wizard')
             WHERE exit_id=(SELECT id FROM objects WHERE name='north');
             """);
-        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor(), "north"));
+        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor(), "north").result());
         assertEquals("Start/Limbo", world.look(actor()).name());
         execute(admin, """
             BEGIN;
@@ -1096,7 +1226,7 @@ public class ExperimentalWorldIntegrationTest {
             SELECT id FROM objects WHERE name='north' AND id NOT IN (SELECT object_id FROM exits);
             COMMIT;
             """);
-        assertEquals(ExperimentalWorld.MoveResult.AMBIGUOUS, world.move(actor(), "north"));
+        assertEquals(ExperimentalWorld.MoveResult.AMBIGUOUS, world.move(actor(), "north").result());
         assertEquals(List.of("I don't know which one you mean."), world.examine(actor(), "north", ""));
         assertEquals("Start/Limbo", world.look(actor()).name());
     }
@@ -1419,7 +1549,7 @@ public class ExperimentalWorldIntegrationTest {
         assertEquals(world.examine(actor, action, ""), world.examine(actor, "p", ""));
 
         assertTrue(world.build(actor, "@open", "workshop;ws=" + room).contains("Exit created:"));
-        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(actor, "ws"));
+        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(actor, "ws").result());
         assertEquals("Workshop", world.look(actor).name());
         assertEquals("Teleported.", world.build(actor, "@teleport", "HOME"));
         assertEquals("Start/Limbo", world.look(actor).name());
@@ -1452,10 +1582,10 @@ public class ExperimentalWorldIntegrationTest {
         assertTrue(details.stream().anyMatch(line -> line.contains("Start/Limbo(#1RAL)")));
         assertTrue(details.stream().anyMatch(line -> line.contains("Container(")));
         assertTrue(details.stream().anyMatch(line -> line.contains("HOME")));
-        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor, "multi"));
+        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor, "multi").result());
         assertEquals("Exit unlinked.", world.build(actor, "@unlink", multi));
         assertEquals("Exit linked.", world.build(actor, "@link", multi + "=" + box));
-        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor, "multi"));
+        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor, "multi").result());
         world.build(actor, "@open", "first");
         world.build(actor, "@open", "second");
         String first = reference("first");
@@ -1483,7 +1613,7 @@ public class ExperimentalWorldIntegrationTest {
         world.build(actor, "@dig", "Sibling");
         assertTrue(world.examine(actor, reference("Sibling"), "").get(0).contains("Parent: Garden(#5RA)"));
         world.build(actor, "@open", "return;r=HOME");
-        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(actor, "r"));
+        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(actor, "r").result());
         assertEquals("Start/Limbo", world.look(actor).name());
         world.build(actor, "@teleport", inside + "=HOME");
         assertTrue(world.examine(actor, inside, "").get(0).contains("Parent: Global Environment(#0R)"));
@@ -1635,11 +1765,11 @@ public class ExperimentalWorldIntegrationTest {
         try (var workers = Executors.newFixedThreadPool(2)) {
             Future<World.MoveResult> first = workers.submit(() -> {
                 start.await();
-                return world.move(actor, "north");
+                return world.move(actor, "north").result();
             });
             Future<World.MoveResult> second = workers.submit(() -> {
                 start.await();
-                return world.move(actor, "north");
+                return world.move(actor, "north").result();
             });
             start.countDown();
             List<World.MoveResult> results = List.of(first.get(), second.get());

@@ -2,8 +2,9 @@
 
 This document describes the **current proof of concept**, not the planned
 MUCK. **Do not expose it to untrusted connection sources or use real or
-private world data.** Password authentication exists, but scripting and a
-complete security policy do not. Listeners are loopback-only, but other users
+private world data.** Password authentication and experimental administrator
+script execution exist, but a complete security policy does not. Listeners
+are loopback-only, but other users
 on the same machine may still reach them.
 
 ## Requirements
@@ -280,7 +281,8 @@ Use synthetic data only.
 Only exact, case-insensitive exit names or semicolon-separated aliases in the
 current room are matched.
 Single links to rooms and `HOME` links to the persona's home room work.
-Unlinked, multiple-destination, non-room, and ambiguous exits are rejected.
+Unquelled WIZARDs can also invoke a single JavaScript script destination.
+Unlinked, multiple-destination, other non-room, and ambiguous exits are rejected.
 Descriptions are read as `STRING` properties from `/_/desc`; MPI and scripts
 are not evaluated. jCasbin is called through a small server interface, but
 the prototype policy permits every `look`, `move`, and `examine`: it does **not** enforce
@@ -422,13 +424,13 @@ TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG="$PWD/database.test.properties" mvn test
 The test account must have the necessary schema and extension privileges.
 The world integration tests use synthetic data in their own temporary
 schemas. They check Telnet interaction, movement and building persistence,
-rejected operations, the prototype authorization boundary, the internal
+rejected operations, the prototype authorization boundary, the experimental
 JavaScript sandbox and the loopback restriction. GraalJS Community isolate
 dependencies include platform-specific native resources; the runtime extracts
 them into its user cache on first use. GraalVM 25.6.5.1 provides resources
-for Linux x86-64/AArch64, macOS AArch64 and Windows x86-64. The internal
-experiment is not a player command and requires additional isolation and
-authorization before exposure. For just the world and existing server tests:
+for Linux x86-64/AArch64, macOS AArch64 and Windows x86-64. Script exits
+remain administrator-only and require additional isolation and authorization
+before wider exposure. For just the world and existing server tests:
 
 ```sh
 TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG="$PWD/database.test.properties" \

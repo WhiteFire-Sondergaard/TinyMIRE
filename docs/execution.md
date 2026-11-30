@@ -1,8 +1,8 @@
 # Execution, events, and scheduling
 
-**Status:** The starter has a server-internal execution-context foundation
-and JavaScript runtime experiment, but no player-facing script execution,
-world event system, scheduler, or shell. The execution context and
+**Status:** The starter has an execution-context foundation and experimental
+administrator-only JavaScript exit execution, but no world event system,
+scheduler, or shell. The execution context and
 authority boundaries are described in [security](security.md).
 
 ## Legacy execution and the open concurrency question
@@ -39,7 +39,7 @@ selects the script owner as principal, including group owners. Its internal
 property read checks the principal and current jCasbin policy using stable
 UUIDs and reports denial with a typed exception.
 
-An internal GraalJS Community experiment evaluates the pinned JavaScript
+An experimental GraalJS Community runtime evaluates the pinned JavaScript
 revision in a fresh `UNTRUSTED` isolate with no filesystem or network access.
 Its `world.readProperty(uuid, path)` host method uses that same authorized
 property read; it returns `null` for an absent property or an object with
@@ -47,13 +47,15 @@ read-only `type` and textual `value` fields. Denials are catchable exceptions.
 Output and error streams are captured and bounded. The provisional limits
 are 128 MiB per isolate, 16 MiB guest heap, one second of CPU time, 100,000
 statements, one thread, AST depth 100 and 16 KiB per output stream. They
-are test limits, not operational defaults. Exceptions and resource exhaustion
-propagate to the internal caller.
+are test limits, not operational defaults.
 
-There is no command, event, or other player-facing route to this runtime.
-Constructing a context is **not** permission to invoke a script: invocation
-authorization and trigger relationships must be implemented before exposing
-execution. The experiment does not provide reviewed OS isolation, a
+An unquelled WIZARD can invoke a single enabled, published JavaScript
+destination of a room exit. The server verifies the exit and dedicated
+invocation policy and snapshots the revision and owner under transaction
+locks, then releases the locks before running guest code. Other users are
+denied. Constructing a context alone is **not** permission to invoke it.
+See the [current API](javascript.md#current-experimental-api) for output and
+failure behavior. The experiment does not provide reviewed OS isolation, a
 wall-clock deadline, cancellation of blocked host calls, modules, nested
 calls, scheduling, or caller/exit-owner authority.
 
@@ -67,12 +69,12 @@ When scheduling is implemented, a new scheduled execution should select the
 script's published revision when it starts. An already-running or suspended
 execution, including one in a delay, should continue with the revision it
 loaded. Revision storage exists, but this execution behavior is not yet
-implemented by a runtime. The initial context holds its loaded source even if
+implemented for scheduling. The initial context holds its loaded source even if
 the database revision is later deleted. Dependency snapshots, process
 termination on object deletion, and restart recovery still need explicit
 policies before running scripts.
 
-How JavaScript executes is undecided. Questions include native threads versus
+The final execution model is undecided. Questions include native threads versus
 cooperative scheduling, whether user code can run concurrently, isolation
 between programs, yielding and cancellation, and how JavaScript/MPI calls
 interact. If work runs concurrently, the design must address race conditions,

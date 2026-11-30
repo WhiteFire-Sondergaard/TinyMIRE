@@ -9,8 +9,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import org.graalvm.polyglot.PolyglotException;
 
 final class ExperimentalWorld implements World {
+    private static final Logger LOG = Logger.getLogger(ExperimentalWorld.class.getName());
     private final Database database;
     private final WorldAuthorization authorization;
     private final LoginService login;
@@ -522,7 +526,8 @@ final class ExperimentalWorld implements World {
     }
 
     @Override
-    public MoveResult move(UUID actor, String name) throws SQLException {
+    public MoveOutcome move(UUID actor, String name) throws SQLException {
+        ExecutionContext execution;
         try (Connection connection = database.connect()) {
             connection.setAutoCommit(false);
             try {
@@ -542,20 +547,29 @@ final class ExperimentalWorld implements World {
                     try (ResultSet rows = statement.executeQuery()) {
                         if (!rows.next()) {
                             connection.rollback();
-                            return MoveResult.NOT_FOUND;
+                            return new MoveOutcome(MoveResult.NOT_FOUND);
                         }
                         exitId = rows.getObject(1, UUID.class);
                         if (rows.next()) {
                             connection.rollback();
-                            return MoveResult.AMBIGUOUS;
+                            return new MoveOutcome(MoveResult.AMBIGUOUS);
                         }
                     }
                 }
                 UUID target;
+                String type;
+                boolean scriptReady;
                 try (PreparedStatement statement = connection.prepareStatement("""
                         SELECT CASE WHEN link.destination_kind = 'HOME' THEN p.home_id
-                                    ELSE link.destination_id END
+                                    ELSE link.destination_id END,
+                               destination.object_type::text,
+                               COALESCE(s.is_enabled AND revision.language::text = 'JS', false)
                         FROM exit_links link JOIN personas p ON p.object_id = ?
+                        LEFT JOIN objects destination ON destination.id =
+                          CASE WHEN link.destination_kind = 'HOME' THEN p.home_id ELSE link.destination_id END
+                        LEFT JOIN scripts s ON s.object_id = destination.id
+                        LEFT JOIN script_revisions revision ON revision.script_id = s.object_id
+                          AND revision.revision_id = s.published_revision_id
                         WHERE link.exit_id = ? ORDER BY link.link_order
                         """)) {
                     statement.setObject(1, actor);
@@ -563,33 +577,54 @@ final class ExperimentalWorld implements World {
                     try (ResultSet rows = statement.executeQuery()) {
                         if (!rows.next()) {
                             connection.rollback();
-                            return MoveResult.UNAVAILABLE;
+                            return new MoveOutcome(MoveResult.UNAVAILABLE);
                         }
                         target = rows.getObject(1, UUID.class);
+                        type = rows.getString(2);
+                        scriptReady = rows.getBoolean(3);
                         if (rows.next()) {
                             connection.rollback();
-                            return MoveResult.UNAVAILABLE;
+                            return new MoveOutcome(MoveResult.UNAVAILABLE);
                         }
                     }
                 }
                 if (!authorization.allows(actor, exitId, "move")) {
                     connection.rollback();
-                    return MoveResult.DENIED;
+                    return new MoveOutcome(MoveResult.DENIED);
                 }
-                try (PreparedStatement update = connection.prepareStatement("""
-                        UPDATE objects SET location_id = ?
-                        WHERE id = ? AND EXISTS (SELECT 1 FROM rooms WHERE object_id = ?)
-                        """)) {
-                    update.setObject(1, target);
-                    update.setObject(2, actor);
-                    update.setObject(3, target);
-                    if (update.executeUpdate() != 1) {
+                if ("SCRIPT".equals(type)) {
+                    lockAuthorization(connection);
+                    if (!authorization.allows(connection, actor, target, "invoke_script")) {
                         connection.rollback();
-                        return MoveResult.UNAVAILABLE;
+                        return new MoveOutcome(MoveResult.DENIED);
                     }
+                    if (!scriptReady) {
+                        connection.rollback();
+                        return new MoveOutcome(MoveResult.UNAVAILABLE);
+                    }
+                    try {
+                        execution = ExecutionContext.start(connection, actor, target, exitId);
+                    } catch (ScriptPermissionException e) {
+                        connection.rollback();
+                        return new MoveOutcome(MoveResult.UNAVAILABLE);
+                    }
+                    connection.commit();
+                } else {
+                    try (PreparedStatement update = connection.prepareStatement("""
+                            UPDATE objects SET location_id = ?
+                            WHERE id = ? AND EXISTS (SELECT 1 FROM rooms WHERE object_id = ?)
+                            """)) {
+                        update.setObject(1, target);
+                        update.setObject(2, actor);
+                        update.setObject(3, target);
+                        if (update.executeUpdate() != 1) {
+                            connection.rollback();
+                            return new MoveOutcome(MoveResult.UNAVAILABLE);
+                        }
+                    }
+                    connection.commit();
+                    return new MoveOutcome(MoveResult.MOVED);
                 }
-                connection.commit();
-                return MoveResult.MOVED;
             } catch (SQLException | RuntimeException e) {
                 try {
                     connection.rollback();
@@ -598,6 +633,16 @@ final class ExperimentalWorld implements World {
                 }
                 throw e;
             }
+        }
+        try {
+            JavaScriptRuntime.Output output = new JavaScriptRuntime(this).execute(execution);
+            return new MoveOutcome(MoveResult.SCRIPT, output.standard(), output.error());
+        } catch (PolyglotException e) {
+            LOG.log(Level.WARNING, "Script execution failed", e);
+            return new MoveOutcome(e.isResourceExhausted() ? MoveResult.SCRIPT_LIMIT : MoveResult.SCRIPT_FAILED);
+        } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
+            LOG.log(Level.WARNING, "Unable to initialize or run script", e);
+            return new MoveOutcome(MoveResult.SCRIPT_FAILED);
         }
     }
 }

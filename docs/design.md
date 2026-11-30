@@ -138,8 +138,9 @@ produce a report, and leave the original database untouched.
 Existing MUF programs will require rewriting in JavaScript. MPI remains
 relevant for existing descriptions and related content; JavaScript and MPI
 are intended to share server-managed execution contexts and may call each
-other. No JavaScript or MPI engine is implemented. The schema's MUF language
-tag is only a representation, not an undertaking to execute legacy MUF.
+other. An experimental JavaScript runtime is available to administrators
+through single-script exits; no MPI engine is implemented. The schema's MUF
+language tag is only a representation, not an undertaking to execute legacy MUF.
 
 ## Descriptions and MPI migration
 
