@@ -202,7 +202,7 @@ public class MudServerTest {
     }
 
     @Test
-    public void oversizedLineDisconnectsAndShutdownClosesIdleClients() throws Exception {
+    public void oversizedLineWarnsAndRunsTruncatedCommandWithoutDisconnecting() throws Exception {
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), new TestWorld());
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread serverThread = new Thread(() -> {
@@ -216,12 +216,17 @@ public class MudServerTest {
         try (Socket oversized = connect(server); Socket idle = connect(server)) {
             readUntil(oversized, "\r\n> ");
             readUntil(idle, "\r\n> ");
-            byte[] line = new byte[4097];
-            Arrays.fill(line, (byte) 'a');
-            oversized.getOutputStream().write(line);
+            String prefix = "connect Test ignored";
+            String line = prefix + " ".repeat(4096 - prefix.length()) + "discarded\r\nlook\r\n";
+            oversized.getOutputStream().write(line.getBytes(StandardCharsets.US_ASCII));
             oversized.getOutputStream().flush();
-            assertTrue(readUntil(oversized, "disconnecting.\r\n").contains("too long"));
-            assertEquals(-1, oversized.getInputStream().read());
+            String response = readUntil(oversized, "\r\n> ");
+            assertTrue(response.contains("Warning: input line was truncated"));
+            assertTrue(response.contains("Room: Test room"));
+            assertTrue(response.indexOf("Warning:") < response.indexOf("Room: Test room"));
+            response = readUntil(oversized, "\r\n> ");
+            assertTrue(response.contains("Room: Test room"));
+            assertFalse(response.contains("truncated"));
             server.close();
             while (idle.getInputStream().read() != -1) {
                 // Drain pending output before EOF.

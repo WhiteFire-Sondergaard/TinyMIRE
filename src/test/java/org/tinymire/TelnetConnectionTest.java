@@ -2,7 +2,9 @@ package org.tinymire;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.io.ByteArrayInputStream;
@@ -25,7 +27,7 @@ public class TelnetConnectionTest {
         };
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         TelnetConnection connection = new TelnetConnection(new ByteArrayInputStream(input), output);
-        assertEquals("hello", connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("hello", false), connection.readLine());
         assertArrayEquals(new byte[] {(byte) 255, (byte) 252, 1, (byte) 255, (byte) 254, 31},
                 output.toByteArray());
         assertNull(connection.readLine());
@@ -37,8 +39,8 @@ public class TelnetConnectionTest {
                 (byte) 255, (byte) 255, '\r', '\n'};
         TelnetConnection connection = new TelnetConnection(
                 new ByteArrayInputStream(input), new ByteArrayOutputStream());
-        assertEquals("ab", connection.readLine());
-        assertEquals("", connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("ab", false), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("", false), connection.readLine());
         assertNull(connection.readLine());
     }
 
@@ -67,8 +69,8 @@ public class TelnetConnectionTest {
         for (int value = 32; value <= 126; value++) {
             printable.append((char) value);
         }
-        assertEquals(printable.toString(), connection.readLine());
-        assertEquals("ab e", connection.readLine());
+        assertEquals(new TelnetConnection.InputLine(printable.toString(), false), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("ab e", false), connection.readLine());
         assertNull(connection.readLine());
     }
 
@@ -81,19 +83,18 @@ public class TelnetConnectionTest {
     }
 
     @Test
-    public void rejectsOversizedInputAndIncompleteCommands() throws IOException {
-        byte[] line = new byte[4098];
-        Arrays.fill(line, (byte) 'a');
-        line[line.length - 1] = '\n';
+    public void truncatesOversizedInputAndReadsTheNextLine() throws IOException {
+        byte[] line = ("a".repeat(4096) + "discarded\r\nnext\n").getBytes(StandardCharsets.US_ASCII);
         TelnetConnection connection = new TelnetConnection(
                 new ByteArrayInputStream(line), new ByteArrayOutputStream());
-        try {
-            connection.readLine();
-            fail("Expected line limit error");
-        } catch (IOException expected) {
-            assertEquals("Telnet input line exceeds 4096 bytes", expected.getMessage());
-        }
-        connection = new TelnetConnection(
+        assertEquals(new TelnetConnection.InputLine("a".repeat(4096), true), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("next", false), connection.readLine());
+        assertNull(connection.readLine());
+    }
+
+    @Test
+    public void rejectsIncompleteTelnetCommands() throws IOException {
+        TelnetConnection connection = new TelnetConnection(
                 new ByteArrayInputStream(new byte[] {(byte) 255, (byte) 253}), new ByteArrayOutputStream());
         try {
             connection.readLine();
@@ -111,7 +112,9 @@ public class TelnetConnectionTest {
         line[4097] = '\n';
         TelnetConnection connection = new TelnetConnection(
                 new ByteArrayInputStream(line), new ByteArrayOutputStream());
-        assertEquals(4096, connection.readLine().length());
+        TelnetConnection.InputLine result = connection.readLine();
+        assertEquals(4096, result.text().length());
+        assertFalse(result.truncated());
     }
 
     @Test
@@ -126,8 +129,19 @@ public class TelnetConnectionTest {
         input.write('\n');
         TelnetConnection connection = new TelnetConnection(
                 new ByteArrayInputStream(input.toByteArray()), new ByteArrayOutputStream());
-        String line = connection.readLine();
-        assertEquals(4096, line.length());
-        assertEquals('b', line.charAt(4095));
+        TelnetConnection.InputLine line = connection.readLine();
+        assertEquals(4096, line.text().length());
+        assertEquals('b', line.text().charAt(4095));
+        assertFalse(line.truncated());
+    }
+
+    @Test
+    public void warnsAboutDiscardedCharactersEvenIfEditingLaterMakesSpace() throws IOException {
+        String input = "a".repeat(4096) + "x\bb\n";
+        TelnetConnection connection = new TelnetConnection(
+                new ByteArrayInputStream(input.getBytes(StandardCharsets.US_ASCII)), new ByteArrayOutputStream());
+        TelnetConnection.InputLine line = connection.readLine();
+        assertEquals("a".repeat(4095) + "b", line.text());
+        assertTrue(line.truncated());
     }
 }

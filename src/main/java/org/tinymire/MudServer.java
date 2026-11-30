@@ -178,17 +178,14 @@ final class MudServer implements Closeable {
             player.connection.sendLine("Connect with: connect <persona> <password>");
             player.connection.send("> ");
             while (true) {
-                String line;
-                try {
-                    line = player.connection.readLine();
-                } catch (TelnetConnection.LineTooLongException e) {
-                    player.connection.sendLine("Input line is too long; disconnecting.");
-                    break;
-                }
+                TelnetConnection.InputLine line = player.connection.readLine();
                 if (line == null) {
                     break;
                 }
-                if (!command(player, line)) {
+                if (line.truncated()) {
+                    player.connection.sendLine("Warning: input line was truncated; part of your command was discarded.");
+                }
+                if (!command(player, line.text())) {
                     break;
                 }
                 player.connection.send("> ");

@@ -280,8 +280,10 @@ Command input follows C/POSIX `isprint()` behavior: printable ASCII bytes
 Delete (`0x7F`) remove the last accepted character, if any. Other bytes,
 including non-ASCII UTF-8 input, are ignored. CR LF or LF ends a command;
 CR NUL is ignored. Output is UTF-8. A command may contain at most 4096
-accepted characters after editing; an additional printable character
-disconnects the client.
+accepted characters after editing. Additional printable characters are
+discarded until editing makes space; the completed line is executed and the
+client receives a truncation warning if any characters were discarded. The
+connection remains open.
 
 ## Tests
 

@@ -24,10 +24,13 @@ final class TelnetConnection {
         this.output = output;
     }
 
-    String readLine() throws IOException {
+    record InputLine(String text, boolean truncated) { }
+
+    InputLine readLine() throws IOException {
         byte[] line = new byte[MAX_LINE_BYTES];
         int length = 0;
         boolean pendingCr = false;
+        boolean truncated = false;
         while (true) {
             int value = readDataByte();
             if (value == -1) {
@@ -36,29 +39,24 @@ final class TelnetConnection {
             if (pendingCr) {
                 pendingCr = false;
                 if (value == '\n') {
-                    return new String(line, 0, length, StandardCharsets.US_ASCII);
+                    return new InputLine(new String(line, 0, length, StandardCharsets.US_ASCII), truncated);
                 }
             }
             if (value == '\r') {
                 pendingCr = true;
             } else if (value == '\n') {
-                return new String(line, 0, length, StandardCharsets.US_ASCII);
+                return new InputLine(new String(line, 0, length, StandardCharsets.US_ASCII), truncated);
             } else if (value == '\b' || value == 127) {
                 if (length > 0) {
                     length--;
                 }
             } else if (value == '\t' || (value >= 32 && value <= 126)) {
-                if (length == MAX_LINE_BYTES) {
-                    throw new LineTooLongException();
+                if (length < MAX_LINE_BYTES) {
+                    line[length++] = (byte) (value == '\t' ? ' ' : value);
+                } else {
+                    truncated = true;
                 }
-                line[length++] = (byte) (value == '\t' ? ' ' : value);
             }
-        }
-    }
-
-    static final class LineTooLongException extends IOException {
-        LineTooLongException() {
-            super("Telnet input line exceeds " + MAX_LINE_BYTES + " bytes");
         }
     }
 
