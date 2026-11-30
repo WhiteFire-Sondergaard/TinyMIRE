@@ -43,6 +43,10 @@ an importer, and production-ready messaging services are not implemented.
   authorization, and privacy.
 - [Messaging and presence](docs/messaging.md) — proposed conversation types
   and their security boundaries.
+- [MPI research and design](docs/mpi.md) — legacy language behavior,
+  compatibility concerns, and a proposed implementation.
+- [JavaScript scripting plan](docs/javascript.md) — MUF capability research
+  and proposed runtime and server APIs for rewritten programs.
 - [Acceptance scenarios](docs/scenarios.md) — example behaviors and open
   questions for future tests.
 - [Database](docs/database.md) — current schema, triggers, stored functions,

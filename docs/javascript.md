@@ -1,0 +1,333 @@
+# JavaScript scripting: capabilities and API planning
+
+**Status:** Research and proposals. TinyMIRE has no JavaScript or MUF
+runtime, general script API, event system, scheduler, or production
+authorization policy. The existing permissive prototype policy is not a
+sandbox. API names and examples below illustrate possibilities, not an
+implemented or agreed interface.
+
+JavaScript is the intended language for rewriting existing MUF programs, not
+for interpreting MUF source. The goal is to preserve useful *workflows* and
+provide a better programming environment, not to recreate a stack language,
+Mucker levels, every primitive, or accidental legacy privileges. Some
+functionality now implemented by privileged MUF should become core services,
+exposed through consistent, authorized APIs that ordinary scripts can use
+when the actor is permitted.
+
+See [design](design.md), [security](security.md),
+[execution and events](execution.md), [messaging](messaging.md), and
+[MPI research](mpi.md) for related direction and unresolved decisions.
+
+## Evidence and limits
+
+This study compares `/home/wfire/Tap/Ingame_Documentation/man.txt` with the
+local TinyMUCK-Tapestries source at commit
+`39c2f73d6921b38e87028f0a38fcfd732717eb46`. The manual identifies itself
+as a TinyMUCK 2.2fb5.64 MUF manual; it mixes older entries, later additions,
+compiler macros, and language constructs. It is useful evidence of workflows
+but is not an authoritative list of callable primitives or current
+permissions.
+
+`src/inst.c` and `include/p_*.h` register 161 names: six interpreter-handled
+instructions and 155 names in seven primitive groups. `src/compile.c`
+defines additional compatibility words and imports property-based definitions.
+Selected implementations in `src/interp.c`, `src/p_db.c`, `src/p_props.c`,
+`src/p_strings.c`, `src/p_connects.c`, `src/p_misc.c`, `src/timequeue.c`,
+and `src/speech.c` were examined, as were the manual's libraries, permissions,
+listeners, and process descriptions. Source references below are relative to
+that legacy checkout; neither it nor the manual is included in TinyMIRE.
+
+This is a capability inventory, not a complete audit of every primitive or
+every program in the live world. Availability and behavior may also depend
+on the deployed source, configuration, libraries, and world data. In
+particular, standard and site-specific MUF libraries can implement important
+features not visible in the primitive registry. Inspect representative
+programs and property definitions before treating this plan as complete.
+
+## What existing programs do
+
+The legacy environment supplies more than a programming language:
+
+- Actions and commands invoke programs with a player, trigger, location,
+  command and arguments; programs can call public functions of other programs.
+- Programs examine and modify objects, properties, ownership, locations,
+  links, flags and locks; some build or copy world objects.
+- Programs format and deliver text, read interactive input, inspect
+  connections and presence, and react to room or player events.
+- Queued, background, delayed and long-running programs support listeners,
+  recurring maintenance and other services. Libraries provide common
+  formatting, matching, lists, editors and messaging utilities.
+- Privileged programs perform administration, cross-object operations and
+  some authentication/connection tasks. Their actual use cases must be
+  understood without carrying their broad authority forward by default.
+
+These are not all requirements for the first runtime slice. The mapping below
+separates language facilities from server capabilities and identifies
+dependencies and dangerous operations.
+
+## MUF-to-JavaScript capability map
+
+The legacy names in the tables are source evidence, not proposed JavaScript
+method names. Together they account for the registered names in the checkout;
+compiler constructs and library functionality are noted separately. A
+listing does not mean every legacy behavior has been independently verified.
+
+### Language and data handling
+
+| Legacy names or features | JavaScript direction and needed support |
+|---|---|
+| `JMP`, `EXECUTE`, `EXIT`, `IF`/`ELSE`/`THEN`, loops, `PUBLIC`, compiler directives | Use JavaScript control flow, functions, exceptions and modules. A documented, versioned module and library mechanism must replace public MUF calls and `$include`; module loading must not imply arbitrary host filesystem or network access. |
+| `POP`, `DUP`, `SWAP`, `OVER`, `PICK`, `PUT`, `ROT`, `ROTATE`, `DEPTH`, `@`, `!`, `VARIABLE`, `LOCALVAR`, `CHECKARGS` | Ordinary variables, arguments, arrays, objects and explicit validation replace stack manipulation. No MUF stack or address model is needed. |
+| `INT?`, `STRING?`, `DBREF?`, `ADDRESS?`, `LOCK?`, `INT`, `DBREF`, `DBCMP` | Use explicit value types and validation, with distinct object references and lock values. Do not equate an object reference with a numeric dbref or an arbitrary string. |
+| `+`, `-`, `*`, `/`, `%`, `<`, `>`, `=`, `<=`, `>=`, `AND`, `OR`, `NOT`, `BITOR`, `BITXOR`, `BITAND`, `BITSHIFT`, `RANDOM` | Use JavaScript operators and a documented random source; legacy integer division, overflow, truth and comparison differ. Provide testable random behavior and a separate secure random facility only if justified. |
+| `NUMBER?`, `STRINGCMP`, `STRCMP`, `STRNCMP`, `STRCUT`, `STRLEN`, `STRCAT`, `ATOI`, `INTOSTR`, `EXPLODE`, `SUBST`, `INSTR`, `RINSTR`, `TOUPPER`, `TOLOWER`, `STRIPLEAD`, `STRIPTAIL`, `STRINGPFX`, `SMATCH` | Most uses map to JavaScript string, array and pattern facilities. Decide text encoding, Unicode, case and indexing semantics; identify legacy wildcard or case-matching behavior that needs a migration helper. |
+| `TIME`, `DATE`, `GMTOFFSET`, `SYSTIME`, `TIMESPLIT`, `TIMEFMT`, `TIMESTAMPS` | Standard JavaScript date/formatting facilities plus authorized world timestamps where needed. Define clocks, time zones, precision and testability; standard features available depend on the selected runtime. |
+| `STRENCRYPT`, `STRDECRYPT` | Identify actual uses and data migration needs. Legacy reversible string routines are not a basis for a security guarantee. If cryptography is needed, design a vetted, purpose-specific host service and key management rather than exposing secrets to scripts. |
+
+JavaScript `Number` cannot exactly represent every PostgreSQL `bigint`.
+Define integer range and conversion, likely including `BigInt` or an explicit
+integer representation, before exposing typed properties. JSON serialization
+does not directly represent `BigInt`; arrays, dictionaries, nested references,
+missing values, `null`, empty strings, zero and `false` need distinct,
+documented contracts. The current schema stores typed values and UUID-based
+reference properties, but JSON-embedded references are not tracked; see
+[database](database.md).
+
+### World objects and building
+
+| Legacy names | Needed server functionality |
+|---|---|
+| `MATCH`, `RMATCH`, `PART_PMATCH`, `DBREF`, `OK?` | Resolve human-facing names, registered names and dbrefs under explicit scope, visibility and ambiguity rules. Return a structured match/not-found/ambiguous result instead of conflating special negative dbrefs with real objects. |
+| `NAME`, `TRUENAME`, `UNPARSEOBJ`, `PLAYER?`, `THING?`, `ROOM?`, `PROGRAM?`, `EXIT?` | Typed object identity and authorized names, types and display formatting. PLAYER maps to PERSONA, not necessarily USER. |
+| `LOCATION`, `CONTENTS`, `EXITS`, `NEXT`, `GETLINK` | Authorized location, contents, exits, destinations, home and drop-to queries. Return bounded collections or iterators with explicit ordering, pagination and visibility, not linked-list pointers. Distinguish no destination, HOME and a possible future NOTHING destination. |
+| `OWNER`, `CONTROLS`, `FLAG?`, `MLEVEL` | Query permitted ownership, relationships, selected flags and policy decisions. Replace legacy control and level tests with action-specific authorization; do not make group ownership or a flag an automatic grant. |
+| `SETNAME`, `SET`, `MOVETO`, `SETLINK`, `SETOWN` | Rename, change supported attributes, move, link/unlink and transfer ownership through validated domain operations. Check authority, locality, destination rules, cycles, quotas and transaction consistency. Define event effects and concurrency. |
+| `NEWOBJECT`, `NEWROOM`, `NEWEXIT`, `COPYOBJ`, `RECYCLE` | Authorized creation and, if useful, copying; support quotas and partial-failure rules. Recycling needs its own separate design, including active scripts, contents, links and dangling references; it is not assumed to be safe merely because a primitive existed. |
+| `PENNIES`, `ADDPENNIES` | Identify actual economy-dependent programs. Legacy pennies and thing values are intended to be retired, not automatically recreated; any replacement economy would be a separately designed service. |
+| `STATS`, `DBTOP`, `VERSION` | Consider filtered world statistics and non-sensitive server/version information. Full database enumeration and usage data need explicit authorization and bounds. `DBTOP` is not a stable object index in the new model. |
+
+UUID-backed references should remain stable when display dbrefs are reused.
+Define behavior for recycled or inaccessible targets and references stored
+inside collections. Object lookup, data access, and mutation are distinct
+permissions. Queries must not leak hidden names, location, alternate personas,
+counts or membership through errors, iteration or metadata.
+
+### Properties, locks, and MPI
+
+| Legacy names | Needed server functionality |
+|---|---|
+| `GETPROP`, `GETPROPSTR`, `GETPROPVAL`, `SETPROP`, `ADDPROP`, `REMOVE_PROP` | Typed property reads, writes and explicitly scoped removal. Distinguish absence from legitimate empty or zero values; define value removal versus subtree removal and atomic updates. Apply per-object and per-property authorization. |
+| `ENVPROP`, `ENVPROPSTR`, `NEXTPROP`, `PROPDIR?` | Explicit inherited lookup returning both value and source, and permission-filtered child enumeration. Define ordering, paths, empty values, bounds and whether inheritance is appropriate per operation. |
+| `GETLOCKSTR`, `SETLOCKSTR`, `PARSELOCK`, `UNPARSELOCK`, `PRETTYLOCK`, `LOCKED?`, `TESTLOCK` | A separately specified lock service: parse, validate, render, store and evaluate game locks with a trusted subject and context. Parse failures must not silently become permissive locks; a lock is not a substitute for core authorization. |
+| `PARSEPROP` | Controlled MPI execution from JavaScript, with explicit source, response output, context, shared budgets and errors. The reverse bridge may also be useful, but neither side should gain authority by changing languages. |
+
+Use the same world APIs for built-in commands, MPI and JavaScript. For
+multi-step edits, decide whether to offer transactions or narrow atomic
+operations, how conflicts are reported, and how authorization facts remain
+current. Do not hold database locks across arbitrary user code, interactive
+input, or unbounded waits.
+
+### Messaging, presence, and interaction
+
+| Legacy names | Needed server functionality |
+|---|---|
+| `NOTIFY`, `NOTIFY_EXCLUDE`, `PRONOUN_SUB` | Authorized structured direct and room messaging, recipient exclusion and pronoun/format helpers. Preserve sender identity, metadata, event/privacy boundaries, ordering, delivery failures and limits. |
+| `AWAKE?`, `ONLINE`, `CONCOUNT`, `CONDBREF`, `CONIDLE`, `CONTIME` | Presence and connection facts with separate visibility rules for online status, idle time, duration, persona identity and counts. Multiple connections may belong to one persona. |
+| `CONDESCR`, `DESCRCON`, `NEXTDESCR`, `DESCRIPTORS`, `CONNOTIFY` | Some interactive/admin workflows need connection-specific input or output. Consider opaque, scoped, revocable session handles rather than exposing descriptors or unstable connection indices. Persona-level messages should normally reach all relevant connections. |
+| `CONHOST`, `CONUSER`, `CONBOOT`, `DESCR_SETUSER`, `CHECKPASSWORD` | Highly sensitive administration and authentication operations. Explore narrowly scoped audited services for legitimate needs; do not expose raw credentials, host information, password verification or persona switching to ordinary scripts. |
+| `READ` | Request input for an interactive command/editor through a server-managed, connection-scoped interaction. Specify routing when multiple connections share a persona, cancellation, timeout, disconnect, concurrent sessions, input limits and private input. Background/event jobs must not capture arbitrary user input. |
+
+Legacy `NOTIFY` and `NOTIFY_EXCLUDE` invoke listener machinery, not just
+socket writes (`src/p_strings.c`, `src/speech.c`). A new messaging service
+should distinguish command-response output from room speech, direct
+notifications, and future whispers/DMs. Room listeners may observe public
+room messages, not private conversation content or metadata merely because
+they can receive public events.
+
+For script-defined `say`/`pose`, allow the command to prepare a sender-facing
+and other-recipient version without special privilege. The messaging API
+enforces authorization and identity: ordinary other-facing room speech begins
+with the server-resolved persona name, and all connections of the sender
+receive the sender-facing variant. Room speech remains single-line; spoofing
+is a different capability with separate room/owner policy. Current
+`MessagingService` only provides the experimental room and internal
+notification slice; it is not yet a general script API.
+
+### Processes, calls, and events
+
+| Legacy names or features | Needed server functionality |
+|---|---|
+| `CALL`, `INTERP`, `PROG`, `TRIG`, `CALLER` | Explicit invocation of authorized script exports or methods and server-supplied call/trigger context. Define typed arguments, result, errors, reentrancy, delegation and shared budgets. |
+| `SLEEP`, `QUEUE`, `FORK`, `KILL`, `PID`, `ISPID?` | Cancellable waits, explicit child jobs, queued/scheduled jobs and process inspection where authorized. Do not clone an executing JavaScript stack as MUF `FORK` does; pass explicit serializable job inputs and context. |
+| `MODE`, `SETMODE`, `PREEMPT`, `FOREGROUND`, `BACKGROUND` | Preserve useful interaction, fairness and atomicity requirements through explicit runtime and interaction contracts, not necessarily identical scheduling modes. A critical section is not permission to monopolize the server. |
+| `ABORT`, `FORCE`, `SYSPARM` | Structured cancellation and errors; narrowly authorized administrative actions and a curated settings API if needed. Do not expose unrestricted force-as-another-persona or arbitrary configuration/secrets as a convenience. |
+| `_listen`, `_arrive`, `_depart`, `_connect`, `_disconnect`, action success/failure messages and `AUTOSTART` | Event subscriptions and lifecycle/scheduler services with defined payload, discovery, authority, ordering, delivery, failure and privacy. Model startup and recurring services explicitly; avoid relying on an unsupervised forever-loop. |
+
+The manual describes foreground input blocking, background write-only work,
+preempt execution, delayed work and fork. In the inspected interpreter,
+`READ` rejects write-only and background frames; `SLEEP` queues a frame;
+`FORK` copies frame state; `QUEUE` creates another invocation; `CALL` may
+select a named public function and checks linkability
+(`src/interp.c`, `src/p_misc.c`, `src/timequeue.c`). The exact behavior of
+particular programs still needs observation. A JavaScript Promise alone does
+not specify process ownership, persistence, cancellation or fairness.
+
+## Help/code discrepancies worth carrying into migration
+
+These observations refer to the inspected checkout, not a guarantee about
+the running server:
+
+| Manual claim or presentation | Inspected implementation | Planning consequence |
+|---|---|---|
+| `CONCOUNT` and `ISPID?` require Mucker 3 (`man.txt:739,808`). | Neither primitive contains that level check (`src/p_connects.c:59`, `src/p_misc.c:416`). | Do not use manual levels as a security specification; counts and process existence can disclose activity. |
+| `PROPDIR?` requires Mucker 3 (`man.txt:830`). | The primitive rejects levels below 2 (`src/p_props.c:653`). | Property existence/enumeration need explicit privacy checks, independent of legacy levels. |
+| `NEWROOM`, `NEWOBJECT`, and `NEWEXIT` say wizbit only (`man.txt:677`). | `NEWEXIT` requires level 3 and checks control below level 4; `NEWROOM`/`NEWOBJECT` have conditional checks for levels below 3 (`src/p_db.c:1086`). | Model creation privileges and quotas directly; do not assume the documented prerequisite describes actual use. |
+| `COPYOBJ` says one new object per run (`man.txt:154`). | Its one-copy check is conditional on level below 3. `NEWROOM` and `NEWOBJECT` check the same frame counter, but their shown implementations do not increment it; `COPYOBJ` does (`src/p_db.c:521,1086,1138`). | Treat the precise legacy limit as a quirk requiring fixtures, not a quota design. |
+| `GETLINK` describes a program home (`man.txt:229`). | The primitive explicitly rejects program objects and returns only the first destination for an exit (`src/p_db.c:906`). | Define type-specific links and multi-destination behavior rather than copying the manual's single result. |
+| Names such as `DESC`, `SETDESC`, `NOTIFY_EXCEPT`, `STRIP`, and execution-mode words are presented alongside primitives. | `init_defs` expands these as compiler definitions; property-defined macros can add or override definitions (`src/compile.c:299`). | Migration must inspect macro definitions and backing properties, not assume a registered native primitive. |
+| `CALL` says the target must already be compiled (`man.txt:143`). | The interpreter attempts compilation on demand when needed and also supports named public calls (`src/interp.c:622`). | Offer explicit exports and load/version errors; do not depend on old compilation behavior. |
+| `KILL` is described as requiring Mucker 3 (`man.txt:920`). | Self-cancellation is handled separately; lower-level callers can cancel a process they control (`src/p_misc.c:180`). | Define separate cancellation, inspection and administrative authority rather than one blanket level. |
+
+The manual also describes `RECYCLE` at both wizbit and Mucker 3 in different
+sections. The implementation allows level 3 with control and higher-level
+broader access, subject to protected-object and active-program checks
+(`src/p_db.c:1249`). This is evidence for migration, **not** a decision about
+TinyMIRE recycling.
+
+## Proposed scripting model
+
+### Entry points, libraries, and ergonomics
+
+Provide a documented entry-point contract for commands, methods and event
+handlers: structured arguments, a server-created context, an explicit result
+or response stream, and typed errors. Allow reusable libraries with named
+exports and documented versions. Decide how world-owned scripts are
+published, discovered, updated and pinned, and how calls are authorized.
+Use scoped logging, diagnostics and source locations without exposing
+private input or other users' data.
+
+Illustrative only, omitting unresolved method names and return types:
+
+```javascript
+export async function command(context, input) {
+  const target = await context.world.match(input);
+  const description = await context.world.readProperty(target, "/description");
+  await context.response.write(description);
+}
+```
+
+In a real interface, matching must represent ambiguity and denial explicitly,
+property reads must represent absence and type safely, and `response` must
+be bounded. The example is not an implementation specification or evidence
+that any of these APIs exist.
+
+### Host boundary and authority
+
+The runtime receives only server-provided capabilities. Do not assume a
+generic JavaScript engine, Java interop restriction, module loader or
+`eval` prohibition alone is a secure sandbox. Evaluate engine/runtime
+maintenance, Java 25 support, licensing, isolation and enforcement against
+real threat scenarios before selecting one. By default, scripts should not
+obtain JVM objects, filesystem, network, OS processes, environment variables,
+database connections, credentials or arbitrary package access. Any
+exceptions require a specific service, policy and operational review.
+
+Keep invoker, effective principal, script identity/owner, trigger, receiver,
+origin and request relationship in server-managed state. Do not trust
+script-supplied actor or location claims. Each host operation authorizes its
+actual action and target with current facts; invocation and module access are
+separate decisions. A nested call, callback, event or scheduled job must not
+silently inherit broader authority than authorized. The intended
+receiver-authority description method and narrowly scoped requester
+relationship are explained in [security](security.md).
+
+Ordinary commands and user scripts should use the same domain APIs and
+permissions. An API may permit a normal persona's custom speech or building
+action without granting that script general notification, impersonation,
+property or administrator authority.
+
+### Execution, resources, and failures
+
+Design real enforcement for CPU/work, wall-clock time, memory, call depth,
+output, input, property size, collection size, host-call rate, and concurrent
+or scheduled jobs. Account for tight synchronous loops, recursive calls,
+regular expressions, Promise/microtask starvation and expensive host calls.
+Cancellation must interrupt or contain non-cooperative code, not merely set
+a JavaScript flag. Isolation and termination need evidence from the chosen
+runtime; process isolation may be needed if in-process controls cannot meet
+the threat model.
+
+Define whether nested MPI/JavaScript executions share budgets and how child
+jobs get separately bounded allocations. Decide transaction and side-effect
+ordering, partial output, rollback boundaries, retries, deadlines, and
+failure reporting. Messages already delivered cannot simply be rolled back
+with a database transaction. Scheduled work needs lifecycle rules for
+ownership changes, revocation, script updates/deletion, restarts, duplicate
+execution and quotas. Do not silently convert errors into success-shaped
+values.
+
+### Events, services, and interaction
+
+Provide explicit event types and payloads rather than letting scripts infer
+private events from transport details. Decide subscription permissions,
+ordering, snapshot versus live state, synchronous versus queued execution,
+reentrancy, retries and failure handling. Command overrides, event observation
+and access to private message contents are separate rights. Use supervised
+scheduled jobs for periodic work where appropriate, with visible failures
+and bounded retries.
+
+Interactive programs need a response channel and an explicit input lease
+bound to the relevant connection, with cleanup on completion, cancellation,
+timeout or disconnect. Concurrent commands and multi-connection personas
+must not accidentally route input to another session. Whether and how input
+intercepts ordinary commands remains a design decision.
+
+## Migration and validation plan
+
+1. **Inventory real usage.** On a safe copy, catalog programs and libraries,
+   registered names, `/_defs/` macros, public entry points, triggers,
+   properties, flags, scheduled jobs and permissions. Include common
+   commands, descriptions, interactive editors, `wa`/`wft`, messaging,
+   building and administrative workflows. Identify which features are core
+   services versus script-specific behavior; record unknown and dynamic calls.
+2. **Make a dependency map.** For each representative workflow record input,
+   output, actor/trigger, state touched, privacy needs, side effects,
+   resource demands and failure/restart behavior. Compare help to the actual
+   deployed source and behavior; use sanitized fixtures.
+3. **Prototype a narrow vertical slice.** After a real security boundary is
+   designed, exercise one ordinary command with server-managed context,
+   bounded response output and authorized read-only world access. Add
+   reusable libraries, mutation, messaging, interaction and events only as
+   their policies and services are ready. The ordering is a proposal, not a
+   promise of a particular first feature.
+4. **Rewrite and verify incrementally.** Preserve legacy source and mapping
+   information for review, report unsupported primitives and manual
+   rewrites, and compare observable workflows rather than instruction-by-
+   instruction output. Do not claim automatic MUF conversion or execution.
+5. **Test adversarially and operationally.** Cover object/reference reuse,
+   missing versus empty typed properties, permission changes and races,
+   cross-language authority, spoof and private-message isolation, multiple
+   connections, interactive input ownership, event ordering, cancellation,
+   exhaustion, runaway synchronous and microtask execution, restart and
+   partial failure. Test representative ordinary and privileged workflows,
+   including library and scheduler failures.
+
+## Open decisions
+
+- Which runtime and isolation mechanism can enforce limits and safely
+  interrupt untrusted code while remaining maintainable on Java 25?
+- How are script exports, modules, dependencies, API versions and updates
+  identified, authorized and made reproducible?
+- What exact object, property, matching, transaction and pagination contracts
+  are appropriate, including stable references and large integers?
+- Which event handlers run synchronously, what ordering and retry guarantees
+  exist, and what execution context survives scheduling or restart?
+- How should interactive input, response streams and notifications interact
+  with multiple connections, cancellation and private data?
+- Which legacy administrative, presence, encryption and economy use cases
+  justify new narrowly scoped services, and which should be retired?
+- How will scripts be authored, debugged, deployed, audited and recovered
+  without exposing credentials, private messages or unrestricted host access?
+
+No runtime, language bridge, scheduler, policy, recycling model, or
+one-to-one compatibility layer is specified as complete by this document.

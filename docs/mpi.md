@@ -1,0 +1,355 @@
+# MPI: legacy behavior and a TinyMIRE design
+
+**Status:** Research and proposals, not an implemented language or a finalized
+compatibility specification. TinyMIRE currently has no MPI interpreter.
+The existing experimental authorization policy is permissive and must not be
+treated as a scripting security boundary.
+
+MPI is a text-oriented language embedded in world data: descriptions, message
+properties, event handlers, and other text can combine literal prose with
+expressions. It is useful both for compact dynamic descriptions and for
+small programs with variables, loops, database access, and side effects.
+Preserving familiar, useful behavior matters, but unsafe or accidental legacy
+behavior is not automatically a requirement.
+
+## Evidence and scope
+
+This study compares the locally supplied `mpihelp.txt` with the
+TinyMUCK-Tapestries source checkout at commit
+`39c2f73d6921b38e87028f0a38fcfd732717eb46`. The help is a useful guide to
+intent, not a complete or current specification. The 128 callable names in
+`include/mfunlist.h` were checked against the inventory below; parser,
+permission, list, notification, scheduling, and selected function
+implementations were examined. The inventory is a map for further work, not
+a claim that every function and edge case has been exhaustively verified.
+Neither the help nor that external source checkout is included in this
+repository.
+
+For investigation on the author's machine, the inputs are
+`/home/wfire/Tap/Ingame_Documentation/mpihelp.txt` and
+`/home/wfire/Code/muck_source/`. References below use paths relative to the
+latter. Relevant code includes `include/mfunlist.h` (registry and evaluation
+flags), `include/msgparse.h` (limits), `src/msgparse.c` (parser, matching,
+properties and macros), and `src/mfuns.c` and `src/mfuns2.c` (functions).
+Source observations are specific to this checkout and should be confirmed
+against the actual migration source and representative world data.
+
+## How the language behaves
+
+### Text, calls, and evaluation
+
+MPI processes ordinary text and substitutes the results of calls such as
+`{add:2,3}`. A call without arguments may be written `{nl}`. Arguments are
+separated by commas at the current nesting level; nested calls can themselves
+contain commas. Function names are resolved through the registry before
+macro lookup.
+
+```text
+Result: {add:2,{mult:3,4}}
+{if:{eq:{&mood},happy},smiles.,looks thoughtful.}
+{with:who,Ada,Hello {&who}!}
+{lit:{add:2,3}}
+```
+
+These illustrate nested evaluation, a selected branch, a temporary variable,
+and returning an expression as text instead of immediately evaluating it.
+They are examples of legacy syntax, not a promise of current TinyMIRE
+behavior. `{v:who}` also reads a variable. `{&who}` is special parser syntax:
+it routes through `sublist`, so additional arguments select from a
+carriage-return-delimited variable value rather than being ignored.
+
+Backslash escapes the following character; `\r` in MPI source denotes a
+carriage return. Paired backticks toggle literal mode, and `{{` produces a
+literal opening brace. `{lit:...}` suppresses argument evaluation, while
+`{eval:...}` evaluates its input and parses the result again. Quoting,
+nesting, whitespace, and malformed input need tests against the source rather
+than assumptions from another language.
+
+Evaluation order is part of the language. The registry specifies per-function
+argument preparsing, whitespace stripping, result postparsing, and arity.
+For example, `if`, `and`, `or`, `default`, loops, and `with` control their
+own evaluation; `if` chooses a branch and `and`/`or` short-circuit. `null`
+evaluates its arguments but returns no text. `eval`, `index`, `index!`,
+`rand`, and `timesub` postparse their returned text. Do not model all
+functions as eager Java methods: doing so changes side effects and can turn
+data into executable code at the wrong time.
+
+The legacy truth test ignores leading whitespace and treats an empty value or
+a numeric value whose integer conversion is zero as false; other values are
+true. Comparisons use integer comparison when both values satisfy the legacy
+`number` predicate, otherwise case-insensitive `string_compare`. Arithmetic
+uses C integer conversion, including behavior for non-numeric inputs; division
+and modulo by zero return zero in the inspected implementation. Overflow,
+locale, encoding, and edge cases must be characterized rather than assumed
+to match Java.
+
+### Variables, macros, and lists
+
+An invocation supplies variables including `how`, `cmd`, and `arg`.
+`with` introduces temporary, shadowable variables; `set` changes an existing
+variable. `func` defines an invocation-local function through the macro
+mechanism. The old implementation uses global/static variable, function, and
+evaluation state; that is unsuitable as a concurrency model for TinyMIRE.
+
+Macros are text templates, not ordinary functions with already evaluated
+values. In a macro body, `{:1}` through `{:9}` are replaced with the
+corresponding raw argument text before the expansion is parsed. Consequently,
+evaluation can occur more than once, not at all, or in a different context.
+The inspected lookup order is invocation-local function, macro property on the
+trigger owner's object, a restricted trigger/ancestor lookup, then object
+`#0`. The ancestor lookup has ownership, wizard, and `~mpi_macros_ok` rules.
+See `msg_is_macro`, `msg_unparse_macro`, and `safegetprop_limited` in
+`src/msgparse.c`. This describes legacy behavior, not a proposed permission
+policy.
+
+Most MPI lists are strings separated by carriage returns, including the
+result of `{nl}`. Several operations accept another separator. Property lists
+can also be represented as numbered properties: lookup tries `name#/N`,
+`name/N`, and `nameN`; counts may come from `name#` or `name/#`, or be inferred
+from consecutive nonempty entries. `list`, `concat`, `lexec`, `rand`,
+`select`, and `timesub` do not all join, select, or evaluate their entries in
+the same way. In particular, `select` searches downward for a nonempty
+entry and `rand`/`timesub` have registry-level result postparsing.
+
+`prop`, `exec`, and `index` use inherited property lookup, whereas their
+`!` variants use strict lookup. Legacy inherited lookup can skip empty values;
+integer and object-reference properties are converted to strings. `index`
+performs a second property lookup using the first value and postparses the
+result. Read, execute, write, and property privacy checks are not equivalent.
+This needs an explicit mapping to TinyMIRE's typed properties and future
+authorization, not a raw database shortcut.
+
+## Registered function inventory
+
+The names in this section cover the complete registry in the inspected
+checkout, grouped by their main role. Arity, stripping, and parse flags are
+defined in `include/mfunlist.h`; descriptions here are intentionally concise.
+Some functions fit more than one group. Presence in the registry does **not**
+mean the function exists in TinyMIRE or should be enabled without policy.
+`default` and `fox` are registered but absent from the help index. Help topic
+aliases should not be assumed to be callable aliases.
+
+### Control, variables, and evaluation
+
+| Functions | Purpose and considerations |
+|---|---|
+| `if`, `default` | Conditional choice and lazy fallback. |
+| `and`, `or`, `not`, `xor` | Truth operations; `and` and `or` short-circuit. |
+| `eq`, `ne`, `lt`, `le`, `gt`, `ge` | Comparisons using legacy numeric/string rules. |
+| `with`, `set`, `v` | Create temporary variables, update an existing variable, and read one. |
+| `func` | Define an invocation-local macro-like function. |
+| `eval`, `lit`, `null` | Evaluate again, preserve literal input, or evaluate for side effects and return empty text. |
+| `for`, `while` | Numeric and conditional iteration with locally scoped variables where applicable. |
+| `debug`, `debugif` | Evaluate with diagnostic tracing; tracing can disclose sensitive content and needs its own policy. |
+
+### Numbers, text, and ordinary lists
+
+| Functions | Purpose and considerations |
+|---|---|
+| `abs`, `sign`, `inc`, `dec` | Absolute value, sign, increment, decrement. |
+| `add`, `subt`, `mult`, `div`, `mod` | Integer arithmetic; preserve or explicitly report legacy conversion and zero-divisor differences. |
+| `min`, `max`, `dist`, `dice` | Numeric extrema, distance, and random dice. Randomness should be injectable for tests. |
+| `center`, `left`, `right`, `midstr` | Text alignment and slicing. |
+| `instr`, `strlen`, `strip`, `subst` | Search, length, whitespace removal, and substitution. |
+| `tolower`, `toupper`, `smatch`, `pronouns`, `nl` | Case conversion, pattern matching, pronoun substitution, and carriage return. Locale, privacy, and character model need decisions. |
+| `mklist`, `count`, `sublist` | Construct, count, and extract list items. |
+| `lmember`, `lrand`, `lremove`, `lcommon`, `lunion`, `lunique` | Membership, random selection, difference, intersection, union, and uniqueness. |
+| `lsort`, `commas` | Sort or format a list; optional expressions can run during processing. |
+| `foreach`, `filter`, `fold`, `parse` | Evaluate expressions across list items, filtering, combining, or transforming them. Their evaluation order and scoped variables matter. |
+
+### Properties and property lists
+
+| Functions | Purpose and considerations |
+|---|---|
+| `prop`, `prop!`, `propdir`, `listprops` | Read inherited or strict properties, test a property directory, and enumerate properties. Enumeration and reads can disclose private data. |
+| `store`, `delprop` | Write a property or remove property data; their effects and permissions differ and must not be conflated. |
+| `exec`, `exec!` | Read and execute an inherited or strict property value. |
+| `index`, `index!` | Indirect inherited or strict property lookup followed by parsing the result. |
+| `list`, `concat`, `lexec` | Read a numbered property list with different joining/evaluation behavior; `lexec` executes it. |
+| `select`, `rand`, `timesub` | Select a numbered property-list entry by index, randomly, or by time; result evaluation differs. |
+
+### World objects, identity, and permissions
+
+| Functions | Purpose and considerations |
+|---|---|
+| `ref`, `isdbref`, `dbeq` | Resolve/test/compare legacy object references. Matching and reference visibility require explicit policy. |
+| `name`, `fullname`, `type`, `istype`, `flags` | Object names, types, and flags; their visibility is not necessarily uniform. |
+| `owner`, `controls`, `nearby` | Ownership, control, and proximity queries. Do not equate any one of these with general authority. |
+| `loc`, `links`, `contents`, `exits`, `contains`, `holds` | Location, links, contents, exits, and containment relationships; results can reveal private location or inventory. |
+| `created`, `modified`, `lastused`, `usecount`, `money` | Object metadata and legacy currency; availability and privacy differ in TinyMIRE. |
+| `locked`, `testlock` | Distinct lock checks with different return semantics; see the discrepancy table. |
+| `force` | Execute commands as another object; high-risk delegation, not an ordinary convenience API. |
+
+### Output, presence, time, and external execution
+
+| Functions | Purpose and considerations |
+|---|---|
+| `tell`, `otell` | Send notifications as side effects and return text; identity, audience, CR splitting, and permissions matter. |
+| `online`, `awake`, `idle`, `ontime` | Presence and connection metadata; access must respect persona privacy. |
+| `secs`, `time`, `date`, `ftime`, `tzoffset` | Current time, formatted date/time, and server time-zone information. |
+| `convsecs`, `convtime`, `timestr`, `ltimestr`, `stimestr` | Parse, convert, or format times and durations; legacy format and timezone quirks need fixtures. |
+| `delay`, `kill` | Schedule work and cancel queued processes; require a scheduler, quotas, lifecycle, and authority rules. |
+| `muf` | Call a legacy MUF program under legacy checks. TinyMIRE does not run MUF. |
+| `muckname`, `version`, `fox`, `isnum` | Server name, version, novelty output, and a numeric predicate. |
+
+## Verified help/code differences and compatibility hazards
+
+| Topic | What the inspected code shows | Implication |
+|---|---|---|
+| Truth | `truestr` also treats numeric zero representations and leading whitespace as described above; help simplifies false values to empty or `0`. `src/msgparse.c:651`. | Test values such as `00`, `-0`, and whitespace. |
+| Lock polarity | Help describes `testlock` as true when locked; `mfn_testlock` returns `1` when `eval_boolexp` succeeds, while `locked` negates `could_doit`. A supplied default applies to the true/default lock case. `src/mfuns2.c:119`. | Verify actual locks and caller expectations with fixtures before choosing migration semantics. |
+| List and loop limits | Help describes 256; `MAX_MFUN_LIST_LEN` is 512, and `while` explicitly errors at its limit. Other operations have their own bounds. `include/msgparse.h`, `src/mfuns.c`. | Do not assume one universal bound or silently truncate. |
+| Depth and work | Recursion beyond 26 returns input literally; the default instruction limit is 2048 and configurable. Legacy buffers and truncation vary by path. `src/msgparse.c`, `include/defaults.h`, `include/db.h`. | A bounded implementation needs deliberate error and partial-output semantics, not an accidental copy of C buffers. |
+| Result evaluation | The registry postparses `rand` and `timesub` as well as `eval` and `index` variants. | A list item can execute MPI even where a casual reading suggests data retrieval. |
+| Reference matching | The inspected raw matcher starts with player-relative matching and then trigger-relative remote matching; help gives a different simplified order. `mesg_dbref_raw` in `src/msgparse.c`. | Record ambiguous and remote matches in differential tests rather than assuming either description covers all cases. |
+| Reference display | `ref` produces `#number`, but functions using `ref2str` render players as `*name`. `src/mfuns2.c:282`, `src/msgparse.c:634`. | Reference representations vary by operation; map legacy numbers and names explicitly. |
+| Time offsets | Help describes offsets in seconds. `time` and `date` multiply their optional integer offset by 3600; `ftime` applies its offset only in the two-argument path in this checkout. `src/mfuns.c:1191`. | Check deployed usage before specifying units or reproducing the three-argument behavior. |
+| Scheduling | `delay` preparses its expression before scheduling, and the scheduled result is evaluated again; literal quoting can defer code. `include/mfunlist.h`, `src/mfuns2.c:1240`, `src/timequeue.c`. | Scheduling is not simply “evaluate this expression later”; authority and side effects can occur at both stages. |
+
+The source's number predicate and C conversions have unusual corner cases;
+the above is not a complete numeric specification. Similarly, raw object
+matching is wrapped by different read, write, proximity, and execution
+checks. A successful match does not imply permission to use an object.
+
+## Proposed TinyMIRE architecture
+
+### Compatibility layer and execution
+
+Build a reentrant parser and evaluator with a per-invocation frame: parsed
+input, variables and local functions, source location, deterministic
+dependencies, error reporting, and shared resource budgets. Represent each
+built-in with explicit arity, argument evaluation strategy, whitespace rules,
+and result evaluation strategy. Keep compatibility conversions and legacy
+quirks at the MPI boundary, separate from the server's typed object model.
+Parsing a string as data must not accidentally evaluate it.
+
+The server creates a trusted execution context; scripts cannot choose or
+forge its invoker, effective principal, trigger, receiver, script identity,
+or request relationship. The context crosses nested MPI/JavaScript calls
+without silently increasing authority. See [security](security.md) and
+[execution](execution.md). Define how contexts are narrowed or delegated,
+how callbacks and queued work retain them, and how authorization is
+rechecked against changed world state.
+
+Expose world operations through the same authorized domain APIs used by
+commands and other languages: property read/write/execute and enumeration,
+object matching and relationships, presence, locks, messaging, and scheduling
+are separate actions. Deny operations whose policy or backing service is not
+implemented; report unsupported features and permission failures explicitly.
+Do not grant extra authority just because a script defines a command.
+Ordinary scripts should be able to implement custom `say` formatting using
+the same permitted messaging API available to ordinary commands.
+
+### Returned output versus notifications
+
+Treat an invocation's evaluated text and a bounded response stream as
+request-scoped output. A possible future `{print:...}` could write to that
+stream while the evaluator also has a defined returned value and ordering;
+its exact contract is still open. This is separate from messaging another
+persona or a room. `ResponseBuffer` currently buffers command responses;
+it is not an MPI output API.
+
+Route `tell`/`otell`-style side effects through authorized messaging services,
+not directly to sockets. Preserve structured message metadata to connection
+outputs where supported. The existing [messaging prototype](messaging.md)
+provides single-line room messages and internal direct notifications, not a
+general MPI notification API. Legacy notifications split CR-delimited text
+into multiple lines, so an adapter must explicitly define splitting, limits,
+identity, recipient selection, ordering, and failures. Do not accidentally
+reclassify all legacy `tell` calls as response output: some really notify
+other people.
+
+Room speech remains single-line. An ordinary script may supply cooked
+sender-facing and other-recipient text; the messaging API, not the script,
+must enforce the relevant authorization and identity rules. All connections
+of the sending persona receive the sender-facing variant. Spoofing requires a
+separate permission and room/owner policy, not an unrestricted formatting
+escape. Multi-line DMs, whispers, events, and their privacy rules are future
+design work.
+
+### Resource and operational boundaries
+
+Share budgets across nested evaluation, macro expansion, property execution,
+and MPI/JavaScript calls: instruction/work count, recursion, memory,
+intermediate and final output, list sizes, side-effect counts, and elapsed
+time. Bound queues and concurrent/scheduled processes separately. Budget
+exhaustion, cancellation, malformed input, denied access, and unsupported
+functions should produce explicit, appropriately visible errors; avoid
+logging private message or property contents by default.
+
+Specify whether effects happen immediately, which effects survive a later
+error, and how database transactions, notifications, and partial response
+output interact. Prevent unbounded reentrancy, lock contention, and scheduler
+amplification. Limits and failure semantics should be configurable only
+where operationally justified and tested as actual boundaries.
+
+### Migration and interoperability
+
+Preserve original MPI text and identify its source object/property during
+import. Report unknown functions, legacy dbrefs and special references,
+type conversions, unsupported MUF calls, property privacy assumptions,
+indirect evaluation, side effects, and potentially ambiguous `tell` calls.
+Maintain an explicit old-to-new identity map; do not assume legacy players
+map directly to TinyMIRE USER accounts, or expose account/persona links.
+Support inherited versus strict reads only with well-defined current-world
+semantics and authorization.
+
+Existing MUF programs require rewriting in JavaScript. A future MPI/JavaScript
+bridge should use explicit calls, typed conversions, the shared context and
+budget, and the same authorized APIs; it is not an automatic implementation
+of `{muf}`. Keep the existing description-migration proposal for
+`{print:...}` and uncertain `{tell}` conversions in
+[design](design.md#descriptions-and-mpi-migration). Never silently rewrite
+ambiguous side effects.
+
+## Suggested implementation sequence
+
+1. **Characterize before promising compatibility.** Collect representative
+   sanitized MPI snippets and world fixtures; run them against the actual
+   source server and record values, side effects, errors, identities, and
+   evaluation order. Inventory use of each built-in and macro.
+2. **Implement a bounded pure core.** Parser, literals, escapes, nested calls,
+   variables, local functions, conditionals, numeric/text/list primitives,
+   and explicit errors; no world side effects. Add per-invocation state and
+   shared budgets from the start.
+3. **Add authorized read-only world access.** Introduce typed reference and
+   property adapters and strict/inherited lookup under real policies. Mark
+   incompatible or unavailable functions explicitly.
+4. **Add response output and messaging.** Define the response-stream contract
+   and approved notification adapters; test ordering and all sender
+   connections. Defer privacy-sensitive or spoof capabilities until policy
+   and messaging support exist.
+5. **Add controlled effects and integration.** Only after their services and
+   security rules exist, consider property mutation, events, scheduling,
+   cross-language calls, and individually justified legacy operations.
+   `force` and automatic MUF compatibility are not prerequisites for a
+   useful initial MPI slice.
+
+For each supported subset, combine unit and golden tests with differential
+tests against the relevant legacy server. Include escaping and nesting,
+eager/lazy/postparse side effects, variable shadowing, numbered lists,
+numeric edge cases, matcher ambiguity, lock polarity, inherited properties,
+limits at and beyond their thresholds, concurrent isolation, notification
+ordering, recipient privacy, denied access, cancellation, and partial
+failure. Record intentional divergences and unsupported features in migration
+reports rather than labeling the whole language compatible.
+
+## Decisions still needed
+
+- Which legacy quirks must be preserved, and which should be migration
+  warnings or explicit errors? How will versions or compatibility modes be
+  selected without changing existing content unexpectedly?
+- What should `{print}` return, how do returned text and writes interleave,
+  and what happens to partial output and side effects on failure?
+- Which description or event contexts may mutate state or notify anyone, and
+  what narrowly scoped requester information is available?
+- How should CR-delimited legacy data and multiline notifications map to
+  typed properties, single-line room messages, and future client protocols?
+- Which property inheritance, macro lookup, object-reference, lock, presence,
+  and privacy semantics are appropriate for the new model?
+- How are scheduled authority, revocation, retries, quotas, and lifecycle
+  handled? Which cross-language calls and dangerous operations are allowed?
+
+This document does not specify a finished sandbox, event system, scheduler,
+MUF interpreter, import converter, or all future conversation types. Those
+remain separate design and implementation work.
