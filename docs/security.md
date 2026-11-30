@@ -37,9 +37,10 @@ absence of a rule.
 **Evaluation dependency:** [jCasbin](https://github.com/apache/casbin-jcasbin)
 is included in the Maven build for evaluation of flexible role-,
 relationship-, and attribute-based policy. The local world prototype calls it
-through a TinyMIRE interface for room look and exit movement, but its policy
-permits those actions for everyone and is not a security policy. Retaining
-jCasbin is not a final architectural decision. The
+through a TinyMIRE interface for room look, exit movement, and examine, but
+its policy permits those actions for everyone and is not a security policy.
+The experimental examine command has no property-level privacy checks.
+Retaining jCasbin is not a final architectural decision. The
 current Apache jCasbin project is incubating, and the dependency brings
 additional runtime libraries; both should be considered during the
 long-term-maintenance evaluation. An adapter

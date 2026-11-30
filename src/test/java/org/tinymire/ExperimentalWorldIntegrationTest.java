@@ -13,6 +13,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
@@ -118,6 +119,7 @@ public class ExperimentalWorldIntegrationTest {
             COMMIT;
             """);
         assertEquals(ExperimentalWorld.MoveResult.AMBIGUOUS, world.move("north"));
+        assertEquals(List.of("I don't know which one you mean."), world.examine("north", ""));
         assertEquals("Start/Limbo", world.look().name());
     }
 
@@ -143,6 +145,11 @@ public class ExperimentalWorldIntegrationTest {
                 assertTrue(initial.contains("Room: Start/Limbo"));
                 assertTrue(initial.contains("A quiet starting room with a path north."));
                 assertTrue(initial.contains("Exits: north"));
+                assertTrue(command(client, "examine here").contains("Start/Limbo(#1RAL)"));
+                assertTrue(command(client, "examine north").contains("Destination: Garden(#5R)"));
+                assertTrue(command(client, "@examine #1=/_/**").contains(
+                        "str /_/desc:A quiet starting room with a path north."));
+                assertTrue(command(client, "examine here=/[abc").contains("Invalid property pattern"));
                 String garden = command(client, "go north");
                 assertTrue(garden.contains("Room: Garden"));
                 assertTrue(garden.contains("A small garden."));
@@ -176,6 +183,99 @@ public class ExperimentalWorldIntegrationTest {
         } catch (IOException expected) {
             assertTrue(expected.getMessage().contains("loopback"));
         }
+    }
+
+    @Test
+    public void examineShowsObjectAndLegacyStylePropertyListings() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        execute(admin, """
+            UPDATE objects SET flags=ARRAY['LINK_OK','ABODE']::object_flag_enum[] WHERE name='Garden';
+            UPDATE objects SET flags=ARRAY['WIZARD','DARK']::object_flag_enum[] WHERE name='north';
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+              SELECT id, '/_prefs/color', 'STRING', 'blue' FROM objects WHERE dbref=1;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_integer)
+              SELECT id, '/_prefs/deep/count', 'INTEGER', 3 FROM objects WHERE dbref=1;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_reference_id)
+              SELECT id, '/target', 'REFERENCE', (SELECT id FROM objects WHERE name='Garden')
+              FROM objects WHERE dbref=1;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+              SELECT id, '/both', 'STRING', 'parent value' FROM objects WHERE dbref=1;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+              SELECT id, '/both/child', 'STRING', 'child value' FROM objects WHERE dbref=1;
+            """);
+        List<String> details = world.examine("here", "");
+        assertTrue(details.get(0).contains("Start/Limbo(#1RAL)"));
+        assertTrue(details.get(0).contains("Parent: Global Environment(#0R)"));
+        assertTrue(details.contains("A quiet starting room with a path north."));
+        assertTrue(details.contains("Exits:"));
+        assertTrue(details.contains("north(#8EDW)"));
+        assertTrue(details.contains("Explorer(#7P)"));
+        assertTrue(details.stream().anyMatch(line -> line.startsWith("UUID: ")));
+        assertEquals(details, world.examine("#1", ""));
+        String roomId;
+        try (Statement query = admin.createStatement();
+                ResultSet rows = query.executeQuery("SELECT id FROM objects WHERE dbref=1")) {
+            assertTrue(rows.next());
+            roomId = rows.getString(1);
+        }
+        assertEquals(details, world.examine(roomId, ""));
+        assertTrue(world.examine("me", "").get(0).contains("Owner: (account hidden)"));
+        assertTrue(world.examine("me", "").contains("Home: Start/Limbo(#1RAL)"));
+        assertEquals(List.of("I don't see that here."), world.examine("#3", ""));
+        assertEquals(List.of("I don't see that here."), world.examine("#99999", ""));
+        assertTrue(world.examine("north", "").contains("Destination: Garden(#5RAL)"));
+
+        List<String> root = world.examine("here", "/");
+        assertTrue(root.contains("dir /_/:(no value)"));
+        assertTrue(root.contains("dir /_prefs/:(no value)"));
+        assertTrue(root.contains("ref /target:Garden(#5RAL)"));
+        assertFalse(root.stream().anyMatch(line -> line.contains("color")));
+        assertTrue(root.contains("str /both/:parent value"));
+        assertEquals("4 properties listed.", root.getLast());
+
+        assertEquals(List.of("str /_/desc:A quiet starting room with a path north.", "1 property listed."),
+                world.examine("#1", "/_/"));
+        assertEquals(List.of("dir /_prefs/:(no value)", "1 property listed."),
+                world.examine("#1", "/_pref*"));
+        assertEquals(List.of("str /_prefs/color:blue", "dir /_prefs/deep/:(no value)",
+                "int /_prefs/deep/count:3", "3 properties listed."), world.examine("#1", "/_prefs/**"));
+        assertEquals(List.of("str /both/:parent value", "1 property listed."),
+                world.examine("#1", "/both"));
+        assertEquals(List.of("0 properties listed."), world.examine("#1", "/nope/**"));
+        ExperimentalWorld denied = new ExperimentalWorld(database, (actor, target, action) -> false);
+        assertEquals(List.of("Permission denied."), denied.examine("#1", "/**"));
+    }
+
+    @Test
+    public void examineShowsTypedAndDanglingPropertiesWithoutExposingAccounts() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        String oldExit;
+        try (Statement query = admin.createStatement();
+                ResultSet rows = query.executeQuery("SELECT id FROM objects WHERE name='north'")) {
+            assertTrue(rows.next());
+            oldExit = rows.getString(1);
+        }
+        execute(admin, """
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_float)
+              SELECT id, '/types/float', 'FLOAT', 1.5 FROM objects WHERE dbref=1;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_boolean)
+              SELECT id, '/types/boolean', 'BOOLEAN', false FROM objects WHERE dbref=1;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
+              SELECT id, '/types/array', 'ARRAY', '[1, 2]'::jsonb FROM objects WHERE dbref=1;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
+              SELECT id, '/types/map', 'DICTIONARY', '{"a": 1}'::jsonb FROM objects WHERE dbref=1;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_reference_id)
+              SELECT id, '/types/old', 'REFERENCE', (SELECT id FROM objects WHERE name='north')
+              FROM objects WHERE dbref=1;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_reference_id)
+              SELECT id, '/types/account', 'REFERENCE', (SELECT id FROM objects WHERE dbref=3)
+              FROM objects WHERE dbref=1;
+            SELECT recycle_world_object((SELECT id FROM objects WHERE name='north'));
+            """);
+        assertEquals(List.of("ref /types/account:(account hidden)", "arr /types/array:[1, 2]",
+                "bool /types/boolean:false", "flt /types/float:1.5", "dict /types/map:{\"a\": 1}",
+                "ref /types/old:" + oldExit + " (missing)", "6 properties listed."),
+                world.examine("here", "/types/**"));
     }
 
     private static Socket connect(MudServer server) throws IOException {

@@ -128,12 +128,45 @@ persona's location. `help` lists the available commands. Chat and `who` are
 disabled in this mode rather than pretending the existing global chat is
 room-scoped. The normal starter remains unchanged when the option is absent.
 
+The read-only `examine` command shows object details, or lists properties
+using TinyMUCK-style patterns:
+
+```text
+examine here
+examine me
+examine north
+examine #1
+examine here=/
+examine here=/_/desc
+examine here=/_/*
+examine here=/_/**
+```
+
+An object can be selected by `here`, `me`, an exact local name, `#dbref`, or
+its full UUID. A bare `examine` selects the current room. `@examine` and
+`@ex` also work. Displayed object identifiers include the type initial and
+alphabetically ordered flag initials, for example `Start/Limbo(#1RAL)`.
+A slash at the end of a pattern lists that directory, as
+does `*`; `**` as the final path component lists all descendants. A node may
+have both a value and children, or be a directory without a value. Matching
+is case-insensitive and also supports `?`, character classes such as
+`[a-z]` and `[^a-z]`, word alternatives such as `{red|blue}`, and backslash
+escaping. Listings use legacy-style type prefixes and counts; newer property
+types have prototype-specific prefixes.
+
+This is not a full implementation of legacy matching or examine output:
+local names must match exactly, and registered names, inherited exits, locks,
+and several legacy object fields are not implemented. Account objects and
+account ownership are hidden, but there are **no property-level privacy
+checks**. All properties on an examinable object can be displayed, including
+data embedded in JSON. Use synthetic data only.
+
 Only exact, case-insensitive exit names in the current room are matched.
 Single links to rooms and `HOME` links to the persona's home room work.
 Unlinked, multiple-destination, non-room, and ambiguous exits are rejected.
 Descriptions are read as `STRING` properties from `/_/desc`; MPI and scripts
 are not evaluated. jCasbin is called through a small server interface, but
-the prototype policy permits every `look` and `move`: it does **not** enforce
+the prototype policy permits every `look`, `move`, and `examine`: it does **not** enforce
 locks, flags, zone restrictions, blocking, events, arrival/departure messages,
 or the acceptance scenarios. Do not rely on it to protect data or users.
 

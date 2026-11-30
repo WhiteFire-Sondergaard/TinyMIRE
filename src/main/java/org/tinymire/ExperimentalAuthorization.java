@@ -21,6 +21,7 @@ final class ExperimentalAuthorization implements WorldAuthorization {
         enforcer = new Enforcer(model);
         enforcer.addPolicy("look");
         enforcer.addPolicy("move");
+        enforcer.addPolicy("examine");
     }
 
     @Override

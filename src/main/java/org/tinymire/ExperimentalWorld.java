@@ -24,6 +24,12 @@ final class ExperimentalWorld {
         look();
     }
 
+    List<String> examine(String target, String pattern) throws SQLException {
+        try (Connection connection = database.connect()) {
+            return ExperimentalExamine.examine(connection, persona(connection, false), target, pattern, authorization);
+        }
+    }
+
     private UUID persona(Connection connection, boolean lock) throws SQLException {
         String sql = """
             SELECT o.id FROM experimental_world e

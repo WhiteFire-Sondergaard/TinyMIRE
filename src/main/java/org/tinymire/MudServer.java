@@ -222,7 +222,7 @@ final class MudServer implements Closeable {
             case "help":
                 player.connection.sendLine(world == null
                         ? "Commands: help, look, who, say <message>, quit"
-                        : "Commands: help, look, go <exit>, quit");
+                        : "Commands: help, look, go <exit>, examine <object>[=<properties>], quit");
                 break;
             case "look":
                 if (world == null) {
@@ -238,6 +238,15 @@ final class MudServer implements Closeable {
                     player.connection.sendLine("Go where?");
                 } else {
                     move(player, argument);
+                }
+                break;
+            case "examine":
+            case "@examine":
+            case "@ex":
+                if (world == null) {
+                    player.connection.sendLine("Unknown command. Type help for commands.");
+                } else {
+                    examine(player, argument);
                 }
                 break;
             case "who":
@@ -288,6 +297,22 @@ final class MudServer implements Closeable {
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to look in experimental world", e);
             player.connection.sendLine("Unable to load the room; see server log.");
+        }
+    }
+
+    private void examine(Player player, String argument) throws IOException {
+        int separator = argument.indexOf('=');
+        String target = (separator < 0 ? argument : argument.substring(0, separator)).trim();
+        String pattern = separator < 0 ? "" : argument.substring(separator + 1).trim();
+        try {
+            for (String line : world.examine(target, pattern)) {
+                player.connection.sendLine(safeText(line));
+            }
+        } catch (SQLException e) {
+            LOG.log(Level.WARNING, "Unable to examine experimental world object", e);
+            player.connection.sendLine("Unable to examine object; see server log.");
+        } catch (IllegalArgumentException e) {
+            player.connection.sendLine("Invalid property pattern: " + e.getMessage());
         }
     }
 

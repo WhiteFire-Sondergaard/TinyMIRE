@@ -1,0 +1,52 @@
+package org.tinymire;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+
+import java.util.List;
+import org.junit.Test;
+
+public class PropertyTreeTest {
+    @Test
+    public void matchesDirectoryLevelsAndRecursiveTrees() throws Exception {
+        PropertyTree tree = new PropertyTree();
+        tree.add("/alpha", new PropertyTree.Value("STRING", "root"));
+        tree.add("/alpha/child", new PropertyTree.Value("STRING", "child"));
+        tree.add("/alpha/deep/leaf", new PropertyTree.Value("STRING", "leaf"));
+        tree.add("/beta/child", new PropertyTree.Value("STRING", "other"));
+
+        assertEquals(List.of("/alpha", "/beta"), paths(tree, "/"));
+        assertEquals(List.of("/alpha", "/beta"), paths(tree, "*"));
+        assertEquals(List.of("/alpha"), paths(tree, "ALP*"));
+        assertEquals(List.of("/alpha/child", "/alpha/deep"), paths(tree, "/alpha/"));
+        assertEquals(List.of("/alpha/child", "/alpha/deep", "/alpha/deep/leaf"),
+                paths(tree, "/alpha/**"));
+        assertEquals(List.of("/alpha", "/alpha/child", "/alpha/deep", "/alpha/deep/leaf",
+                "/beta", "/beta/child"), paths(tree, "/**"));
+        assertEquals(List.of("/alpha/child", "/beta/child"), paths(tree, "*/child"));
+        assertEquals(List.of(), paths(tree, "/missing/**"));
+    }
+
+    @Test
+    public void matchesLegacySegmentWildcardsAndReportsInvalidPatterns() throws Exception {
+        PropertyTree tree = new PropertyTree();
+        tree.add("/a1", new PropertyTree.Value("STRING", ""));
+        tree.add("/b2", new PropertyTree.Value("STRING", ""));
+        tree.add("/c3", new PropertyTree.Value("STRING", ""));
+        tree.add("/star*", new PropertyTree.Value("STRING", ""));
+        tree.add("/red fox", new PropertyTree.Value("STRING", ""));
+        tree.add("/blue fox", new PropertyTree.Value("STRING", ""));
+        assertEquals(List.of("/a1", "/b2"), paths(tree, "[a-b]?"));
+        assertEquals(List.of("/c3"), paths(tree, "[^a-b]?"));
+        assertEquals(List.of("/star*"), paths(tree, "star\\*"));
+        assertEquals(List.of("/blue fox", "/red fox"), paths(tree, "{red|blue} fox"));
+        assertEquals(List.of("/blue fox"), paths(tree, "{^red} fox"));
+        assertThrows(IllegalArgumentException.class, () -> tree.match("[abc"));
+        assertThrows(IllegalArgumentException.class, () -> tree.match("missing/[abc"));
+        assertThrows(IllegalArgumentException.class, () -> tree.match("foo\\"));
+    }
+
+    private static List<String> paths(PropertyTree tree, String pattern) {
+        return tree.match(pattern).stream().map(PropertyTree.Entry::path).toList();
+    }
+}

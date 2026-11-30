@@ -18,8 +18,8 @@ implementation.
 
 The Java 25+ starter accepts Telnet connections, optionally wrapped in TLS,
 and offers a temporary shared room with basic chat. An opt-in, local-only
-prototype can also look at and move through rooms in a synthetic PostgreSQL
-world. It has no authentication and uses an explicitly permissive jCasbin
+prototype can also look at and move through rooms and examine objects in a
+synthetic PostgreSQL world. It has no authentication and uses an explicitly permissive jCasbin
 policy; it is **not security**. Scripting, an importer, and production-ready
 messaging services are not implemented. Do not expose this starter to
 untrusted networks or use its experimental database operations on a real world.

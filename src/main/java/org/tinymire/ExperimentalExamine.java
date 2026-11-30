@@ -1,0 +1,319 @@
+package org.tinymire;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+
+final class ExperimentalExamine {
+    private static final DateTimeFormatter TIMESTAMP =
+            DateTimeFormatter.ofPattern("EEE MMM d HH:mm:ss z yyyy", Locale.US);
+
+    private ExperimentalExamine() { }
+
+    private record Target(UUID id, boolean ambiguous) { }
+
+    static List<String> examine(Connection connection, UUID actor, String target, String pattern,
+            WorldAuthorization authorization) throws SQLException {
+        Target resolved = resolve(connection, actor, target);
+        if (resolved.ambiguous()) {
+            return List.of("I don't know which one you mean.");
+        }
+        UUID object = resolved.id();
+        if (object == null) {
+            return List.of("I don't see that here.");
+        }
+        if (!authorization.allows(actor, object, "examine")) {
+            return List.of("Permission denied.");
+        }
+        if (!pattern.isEmpty()) {
+            PropertyTree tree = properties(connection, object);
+            List<PropertyTree.Entry> entries = tree.match(pattern);
+            List<String> output = new ArrayList<>();
+            for (PropertyTree.Entry entry : entries) {
+                output.add(formatProperty(entry));
+            }
+            int count = entries.size();
+            output.add(count + (count == 1 ? " property listed." : " properties listed."));
+            return output;
+        }
+        return objectDetails(connection, object);
+    }
+
+    private static Target resolve(Connection connection, UUID actor, String target) throws SQLException {
+        String expression;
+        Object value;
+        if (target.isEmpty() || target.equalsIgnoreCase("here")) {
+            expression = "(SELECT location_id FROM objects WHERE id=?)";
+            value = actor;
+        } else if (target.equalsIgnoreCase("me")) {
+            expression = "?";
+            value = actor;
+        } else if (target.matches("#[0-9]+")) {
+            try {
+                value = Long.parseLong(target.substring(1));
+            } catch (NumberFormatException e) {
+                return new Target(null, false);
+            }
+            expression = "?";
+            try (PreparedStatement query = connection.prepareStatement(
+                    "SELECT id FROM objects WHERE object_type <> 'USER' AND dbref = ?")) {
+                query.setObject(1, value);
+                try (ResultSet rows = query.executeQuery()) {
+                    return new Target(rows.next() ? rows.getObject(1, UUID.class) : null, false);
+                }
+            }
+        } else {
+            try {
+                UUID uuid = UUID.fromString(target);
+                if (!uuid.toString().equalsIgnoreCase(target)) {
+                    return localName(connection, actor, target);
+                }
+                value = uuid;
+            } catch (IllegalArgumentException e) {
+                return localName(connection, actor, target);
+            }
+            expression = "?";
+        }
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT id FROM objects WHERE object_type <> 'USER' AND id = " + expression)) {
+            query.setObject(1, value);
+            try (ResultSet rows = query.executeQuery()) {
+                return new Target(rows.next() ? rows.getObject(1, UUID.class) : null, false);
+            }
+        }
+    }
+
+    private static Target localName(Connection connection, UUID actor, String name) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT o.id FROM objects o JOIN objects actor ON actor.id=?
+                WHERE o.object_type NOT IN ('ROOM', 'USER')
+                    AND o.location_id IN (actor.id, actor.location_id)
+                    AND lower(o.name)=lower(?)
+                ORDER BY o.location_order DESC, o.id
+                """)) {
+            query.setObject(1, actor);
+            query.setString(2, name);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) {
+                    return new Target(null, false);
+                }
+                UUID id = rows.getObject(1, UUID.class);
+                return new Target(id, rows.next());
+            }
+        }
+    }
+
+    private static PropertyTree properties(Connection connection, UUID object) throws SQLException {
+        PropertyTree tree = new PropertyTree();
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT p.prop_path, p.prop_type,
+                       CASE p.prop_type
+                         WHEN 'STRING' THEN p.prop_text
+                         WHEN 'INTEGER' THEN p.prop_integer::text
+                         WHEN 'FLOAT' THEN p.prop_float::text
+                         WHEN 'BOOLEAN' THEN p.prop_boolean::text
+                         WHEN 'ARRAY' THEN p.prop_json::text
+                         WHEN 'DICTIONARY' THEN p.prop_json::text
+                       END,
+                       ref.name, ref.dbref, ref.object_type, array_to_string(ref.flags, ' '),
+                       p.prop_reference_id
+                FROM object_properties p
+                LEFT JOIN objects ref ON ref.id = p.prop_reference_id
+                WHERE p.object_id = ?
+                """)) {
+            query.setObject(1, object);
+            try (ResultSet rows = query.executeQuery()) {
+                while (rows.next()) {
+                    String type = rows.getString(2);
+                    String value = rows.getString(3);
+                    if (type.equals("REFERENCE")) {
+                        value = relatedObject(rows, 4, 7);
+                        if (value == null) {
+                            value = rows.getString(8) + " (missing)";
+                        }
+                    }
+                    tree.add(rows.getString(1), new PropertyTree.Value(type, value));
+                }
+            }
+        }
+        return tree;
+    }
+
+    private static String formatProperty(PropertyTree.Entry entry) {
+        String path = entry.path() + (entry.directory() ? "/" : "");
+        if (entry.value() == null) {
+            return "dir " + path + ":(no value)";
+        }
+        String type = switch (entry.value().type()) {
+            case "STRING" -> "str";
+            case "INTEGER" -> "int";
+            case "FLOAT" -> "flt";
+            case "BOOLEAN" -> "bool";
+            case "REFERENCE" -> "ref";
+            case "ARRAY" -> "arr";
+            case "DICTIONARY" -> "dict";
+            default -> throw new IllegalStateException("Unknown property type: " + entry.value().type());
+        };
+        return type + " " + path + ":" + entry.value().text();
+    }
+
+    private static List<String> objectDetails(Connection connection, UUID object) throws SQLException {
+        List<String> output = new ArrayList<>();
+        String type;
+        String location;
+        String home;
+        String dropTo;
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT o.name, o.dbref, o.object_type, array_to_string(o.flags, ' '),
+                       owner.name, owner.object_type,
+                       location.name, location.dbref,
+                       o.created_at, o.updated_at, o.last_used_at, o.use_count,
+                       d.prop_type, d.prop_text,
+                       home.name, home.dbref, home.object_type,
+                       dropto.name, dropto.dbref, dropto.object_type, location.object_type,
+                       array_to_string(location.flags, ' '),
+                       array_to_string(home.flags, ' '), array_to_string(dropto.flags, ' ')
+                FROM objects o
+                LEFT JOIN objects owner ON owner.id=o.owner_id
+                LEFT JOIN objects location ON location.id=o.location_id
+                LEFT JOIN object_properties d ON d.object_id=o.id AND d.prop_path='/_/desc'
+                LEFT JOIN personas p ON p.object_id=o.id
+                LEFT JOIN things t ON t.object_id=o.id
+                LEFT JOIN rooms r ON r.object_id=o.id
+                LEFT JOIN objects home ON home.id=COALESCE(p.home_id, t.home_id)
+                LEFT JOIN objects dropto ON dropto.id=r.drop_to_id
+                WHERE o.id=?
+                """)) {
+            query.setObject(1, object);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) {
+                    throw new SQLException("Examined object no longer exists");
+                }
+                type = rows.getString(3);
+                String owner = "USER".equals(rows.getString(6)) ? "(account hidden)" : rows.getString(5);
+                location = rows.getString(7) == null ? "(none)" : "USER".equals(rows.getString(21))
+                        ? "(account hidden)" : unparse(rows.getString(7), rows.getLong(8),
+                                rows.getString(21), rows.getString(22));
+                home = relatedObject(rows, 15, 23);
+                dropTo = relatedObject(rows, 18, 24);
+                String header = unparse(rows.getString(1), rows.getLong(2), type, rows.getString(4));
+                if (owner != null) {
+                    header += "  Owner: " + owner;
+                }
+                if (type.equals("ROOM")) {
+                    header += "  Parent: " + location;
+                }
+                output.add(header);
+                output.add("Type: " + type + "  Flags: " + rows.getString(4));
+                output.add("UUID: " + object);
+                if ("STRING".equals(rows.getString(13))) {
+                    output.add(rows.getString(14));
+                } else if (rows.getString(13) != null) {
+                    output.add("Description property is not a string.");
+                }
+                output.add("Created:  " + time(rows, 9));
+                output.add("Modified: " + time(rows, 10));
+                output.add("Lastused: " + time(rows, 11));
+                output.add("Usecount: " + rows.getLong(12));
+                output.add("[ Use 'examine <object>=/' to list root properties. ]");
+            }
+        }
+        appendContents(connection, object, type, output);
+        if (type.equals("ROOM") && dropTo != null) {
+            output.add("Dropped objects go to: " + dropTo);
+        }
+        if ((type.equals("PERSONA") || type.equals("THING")) && home != null) {
+            output.add("Home: " + home);
+        }
+        if (!type.equals("ROOM") && !type.equals("GROUP")) {
+            output.add((type.equals("EXIT") ? "Source: " : "Location: ") + location);
+        }
+        if (type.equals("EXIT")) {
+            appendDestinations(connection, object, output);
+        }
+        return output;
+    }
+
+    private static String relatedObject(ResultSet rows, int column, int flagsColumn) throws SQLException {
+        String name = rows.getString(column);
+        if (name == null) {
+            return null;
+        }
+        if ("USER".equals(rows.getString(column + 2))) {
+            return "(account hidden)";
+        }
+        return unparse(name, rows.getLong(column + 1), rows.getString(column + 2), rows.getString(flagsColumn));
+    }
+
+    private static String unparse(String name, long dbref, String type, String flags) {
+        StringBuilder result = new StringBuilder(name).append("(#").append(dbref).append(type.charAt(0));
+        String[] parts = flags.split(" ");
+        Arrays.sort(parts);
+        for (String flag : parts) {
+            if (!flag.isEmpty()) {
+                result.append(flag.charAt(0));
+            }
+        }
+        return result.append(')').toString();
+    }
+
+    private static String time(ResultSet rows, int column) throws SQLException {
+        return TIMESTAMP.format(rows.getTimestamp(column).toInstant().atZone(ZoneId.systemDefault()));
+    }
+
+    private static void appendContents(Connection connection, UUID object, String type, List<String> output)
+            throws SQLException {
+        List<String> contents = new ArrayList<>();
+        List<String> exits = new ArrayList<>();
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT name, dbref, object_type, array_to_string(flags, ' ') FROM objects
+                WHERE location_id=? AND object_type NOT IN ('ROOM', 'USER')
+                ORDER BY location_order DESC, id
+                """)) {
+            query.setObject(1, object);
+            try (ResultSet rows = query.executeQuery()) {
+                while (rows.next()) {
+                    String item = relatedObject(rows, 1, 4);
+                    (rows.getString(3).equals("EXIT") ? exits : contents).add(item);
+                }
+            }
+        }
+        if (!contents.isEmpty()) {
+            output.add(type.equals("PERSONA") ? "Carrying:" : "Contents:");
+            output.addAll(contents);
+        }
+        if (!exits.isEmpty()) {
+            output.add(type.equals("ROOM") ? "Exits:" : "Actions/exits:");
+            output.addAll(exits);
+        } else if (type.equals("ROOM")) {
+            output.add("No exits.");
+        } else if (type.equals("PERSONA") || type.equals("THING")) {
+            output.add("No actions attached.");
+        }
+    }
+
+    private static void appendDestinations(Connection connection, UUID object, List<String> output)
+            throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT l.destination_kind, d.name, d.dbref, d.object_type, array_to_string(d.flags, ' ')
+                FROM exit_links l LEFT JOIN objects d ON d.id=l.destination_id
+                WHERE l.exit_id=? ORDER BY l.link_order
+                """)) {
+            query.setObject(1, object);
+            try (ResultSet rows = query.executeQuery()) {
+                while (rows.next()) {
+                    output.add("Destination: " + (rows.getString(1).equals("HOME")
+                            ? "*HOME*" : relatedObject(rows, 2, 5)));
+                }
+            }
+        }
+    }
+}
