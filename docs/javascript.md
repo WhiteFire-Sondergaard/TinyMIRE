@@ -82,7 +82,7 @@ listing does not mean every legacy behavior has been independently verified.
 | `+`, `-`, `*`, `/`, `%`, `<`, `>`, `=`, `<=`, `>=`, `AND`, `OR`, `NOT`, `BITOR`, `BITXOR`, `BITAND`, `BITSHIFT`, `RANDOM` | Use JavaScript operators and a documented random source; legacy integer division, overflow, truth and comparison differ. Provide testable random behavior and a separate secure random facility only if justified. |
 | `NUMBER?`, `STRINGCMP`, `STRCMP`, `STRNCMP`, `STRCUT`, `STRLEN`, `STRCAT`, `ATOI`, `INTOSTR`, `EXPLODE`, `SUBST`, `INSTR`, `RINSTR`, `TOUPPER`, `TOLOWER`, `STRIPLEAD`, `STRIPTAIL`, `STRINGPFX`, `SMATCH` | Most uses map to JavaScript string, array and pattern facilities. Decide text encoding, Unicode, case and indexing semantics; identify legacy wildcard or case-matching behavior that needs a migration helper. |
 | `TIME`, `DATE`, `GMTOFFSET`, `SYSTIME`, `TIMESPLIT`, `TIMEFMT`, `TIMESTAMPS` | Standard JavaScript date/formatting facilities plus authorized world timestamps where needed. Define clocks, time zones, precision and testability; standard features available depend on the selected runtime. |
-| `STRENCRYPT`, `STRDECRYPT` | Identify actual uses and data migration needs. Legacy reversible string routines are not a basis for a security guarantee. If cryptography is needed, design a vetted, purpose-specific host service and key management rather than exposing secrets to scripts. |
+| `STRENCRYPT`, `STRDECRYPT` | No JavaScript encryption API is planned for these legacy words. Their main use is page `#mail`; decrypt existing mail during import if needed, rather than carrying the primitives into scripts. |
 
 JavaScript `Number` cannot exactly represent every PostgreSQL `bigint`.
 Define integer range and conversion, likely including `BigInt` or an explicit
@@ -160,7 +160,7 @@ notification slice; it is not yet a general script API.
 | `CALL`, `INTERP`, `PROG`, `TRIG`, `CALLER` | Explicit invocation of authorized script exports or methods and server-supplied call/trigger context. Define typed arguments, result, errors, reentrancy, delegation and shared budgets. |
 | `SLEEP`, `QUEUE`, `FORK`, `KILL`, `PID`, `ISPID?` | Cancellable waits, explicit child jobs, queued/scheduled jobs and process inspection where authorized. Do not clone an executing JavaScript stack as MUF `FORK` does; pass explicit serializable job inputs and context. |
 | `MODE`, `SETMODE`, `PREEMPT`, `FOREGROUND`, `BACKGROUND` | Preserve useful interaction, fairness and atomicity requirements through explicit runtime and interaction contracts, not necessarily identical scheduling modes. A critical section is not permission to monopolize the server. |
-| `ABORT`, `FORCE`, `SYSPARM` | Structured cancellation and errors; narrowly authorized administrative actions and a curated settings API if needed. Do not expose unrestricted force-as-another-persona or arbitrary configuration/secrets as a convenience. |
+| `ABORT`, `FORCE`, `SYSPARM` | Structured cancellation and errors, and a curated settings API if needed. Consider `FORCE` only in the future if no alternative meets a demonstrated need; first investigate whether the need reveals a permissions or scripting gap. Do not expose arbitrary configuration or secrets. |
 | `_listen`, `_arrive`, `_depart`, `_connect`, `_disconnect`, action success/failure messages and `AUTOSTART` | Event subscriptions and lifecycle/scheduler services with defined payload, discovery, authority, ordering, delivery, failure and privacy. Model startup and recurring services explicitly; avoid relying on an unsupervised forever-loop. |
 
 The manual describes foreground input blocking, background write-only work,
@@ -201,10 +201,27 @@ TinyMIRE recycling.
 Provide a documented entry-point contract for commands, methods and event
 handlers: structured arguments, a server-created context, an explicit result
 or response stream, and typed errors. Allow reusable libraries with named
-exports and documented versions. Decide how world-owned scripts are
-published, discovered, updated and pinned, and how calls are authorized.
-Use scoped logging, diagnostics and source locations without exposing
-private input or other users' data.
+exports and documented versions. ES module `import`/`export` is a promising
+fit, using a TinyMIRE-controlled resolver rather than unrestricted filesystem
+or package access. Decide how world-owned scripts are published, discovered,
+updated and pinned, and how calls are authorized. Use scoped logging,
+diagnostics and source locations without exposing private input or other
+users' data.
+
+**Initial direction:** Do not share mutable module-instance state between
+independent script executions. A fresh module graph per execution is one
+straightforward way to do this; imports of the same module within that graph
+would still share its instance. Module initialization would run again for
+each execution, so persistent shared data must use authorized world services,
+not module globals. Running executions can finish with the module versions
+they loaded; new executions should resolve the appropriate current or
+explicitly pinned versions. Exact update and pinning rules remain open.
+
+Isolation avoids coordinating live module state when a library changes, but
+does not eliminate the need to identify the right source version. Any future
+cache of parsed or compiled code must be version-aware and must not share
+mutable module state accidentally. Consider such optimizations only if
+needed, preserving the observable isolation contract.
 
 Illustrative only, omitting unresolved method names and return types:
 
@@ -324,7 +341,7 @@ intercepts ordinary commands remains a design decision.
   exist, and what execution context survives scheduling or restart?
 - How should interactive input, response streams and notifications interact
   with multiple connections, cancellation and private data?
-- Which legacy administrative, presence, encryption and economy use cases
+- Which legacy administrative, presence and economy use cases
   justify new narrowly scoped services, and which should be retired?
 - How will scripts be authored, debugged, deployed, audited and recovered
   without exposing credentials, private messages or unrestricted host access?

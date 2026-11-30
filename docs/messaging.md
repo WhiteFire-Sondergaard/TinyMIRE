@@ -35,9 +35,16 @@ overloading the existing `page` command for all purposes.
 The current page program began as a way to summon someone and evolved into
 cross-world IM/DM, private roleplay, and in-character phone or chat-app
 communication. Pages are currently not persistent and cannot be sent to
-offline users. Group paging requires entering recipient names repeatedly,
-except for the last recipient set, which is awkward and can lead to sending
-messages to the wrong people.
+offline users. The separate page `#mail` feature provides offline messages.
+Group paging requires entering recipient names repeatedly, except for the
+last recipient set, which is awkward and can lead to sending messages to the
+wrong people.
+
+Legacy page `#mail` uses MUF string encryption for social privacy concerns
+inherited from another MUCK. The intended replacement is the new messaging
+system, not a script encryption API. Existing mail may need to be decrypted
+during import. Message privacy requires trusted administrators as well as
+considered access controls and handling of imported data.
 
 **Proposal:** Give multi-person conversations explicit identities and a
 visible active context, so participants do not have to re-enter every name.

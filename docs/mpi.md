@@ -178,7 +178,7 @@ aliases should not be assumed to be callable aliases.
 | `loc`, `links`, `contents`, `exits`, `contains`, `holds` | Location, links, contents, exits, and containment relationships; results can reveal private location or inventory. |
 | `created`, `modified`, `lastused`, `usecount`, `money` | Object metadata and legacy currency; availability and privacy differ in TinyMIRE. |
 | `locked`, `testlock` | Distinct lock checks with different return semantics; see the discrepancy table. |
-| `force` | Execute commands as another object; high-risk delegation, not an ordinary convenience API. |
+| `force` | Execute commands as another object. Do not implement unless no alternative can satisfy a demonstrated need; investigate any such need as a possible permissions or scripting gap first. |
 
 ### Output, presence, time, and external execution
 
@@ -322,8 +322,9 @@ ambiguous side effects.
 5. **Add controlled effects and integration.** Only after their services and
    security rules exist, consider property mutation, events, scheduling,
    cross-language calls, and individually justified legacy operations.
-   `force` and automatic MUF compatibility are not prerequisites for a
-   useful initial MPI slice.
+   Automatic MUF compatibility is not a prerequisite for a useful initial
+   MPI slice. Consider `force` in the future only if no alternative meets a
+   demonstrated need, after investigating gaps in permissions or scripting.
 
 For each supported subset, combine unit and golden tests with differential
 tests against the relevant legacy server. Include escaping and nesting,
