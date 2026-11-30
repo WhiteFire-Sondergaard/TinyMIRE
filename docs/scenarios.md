@@ -116,9 +116,9 @@ movement, or destination-message steps occur.
 
 **Legacy:** Preventing a character from leaving a room is currently
 convoluted and error-prone, and is reserved for special wizard-configured
-purposes. Legacy locks and their uses need separate discussion. Current zone
-blocking is performed by a program *after* movement: a zone-parent property
-identifies blocked personas by dbref and creation date, and the program
+purposes. See [lock expressions](locks.md) for legacy lock behavior. Current
+zone blocking is performed by a program *after* movement: a zone-parent
+property identifies blocked personas by dbref and creation date, and the program
 sends a blocked persona home if they are not already there. The expected
 sequence above instead checks zone access before movement.
 

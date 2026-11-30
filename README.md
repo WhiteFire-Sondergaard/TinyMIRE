@@ -47,6 +47,8 @@ an importer, and production-ready messaging services are not implemented.
   compatibility concerns, and a proposed implementation.
 - [JavaScript scripting plan](docs/javascript.md) — MUF capability research
   and proposed runtime and server APIs for rewritten programs.
+- [Lock expressions](docs/locks.md) — legacy behavior and a plan for
+  player-controlled game conditions.
 - [Acceptance scenarios](docs/scenarios.md) — example behaviors and open
   questions for future tests.
 - [Database](docs/database.md) — current schema, triggers, stored functions,

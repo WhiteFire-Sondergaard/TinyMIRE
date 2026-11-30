@@ -141,11 +141,12 @@ flag enum, but which legacy flags and behaviors should survive, and how they
 interact with the new policy model, are not decided. A flag by itself is not
 a complete authorization grant.
 
-Legacy lock expressions are a small language of their own. The intended
-direction is to use locks primarily for game and roleplay restrictions
-rather than as a replacement for core security policy. Grammar,
-compatibility, evaluation context, composability, and the precise boundary
-between locks and authorization remain open; the starter implements neither.
+Lock expressions are intended to be reimplemented primarily for game and
+roleplay restrictions rather than as a replacement for core security policy.
+Their legacy behavior and proposed implementation are described in
+[lock expressions](locks.md). Compatibility, evaluation context and the
+precise boundary between locks and authorization remain open; the starter
+implements neither.
 
 Blocking and banning need a coherent design rather than separate MUF-managed
 lists for each function. Desired cases include preventing a persona from
