@@ -21,9 +21,7 @@ final class ExperimentalWorld {
     }
 
     void verify() throws SQLException {
-        try (Connection connection = database.connect()) {
-            persona(connection, false);
-        }
+        look();
     }
 
     private UUID persona(Connection connection, boolean lock) throws SQLException {
@@ -48,7 +46,7 @@ final class ExperimentalWorld {
             UUID actor = persona(connection, false);
             try (PreparedStatement statement = connection.prepareStatement("""
                     SELECT room.id, room.name, player.name,
-                           jsonb_typeof(description.prop_value), description.prop_value #>> '{}'
+                           description.prop_type, description.prop_text
                     FROM objects player
                     JOIN objects room ON room.id = player.location_id AND room.object_type = 'ROOM'
                     LEFT JOIN object_properties description
@@ -66,8 +64,8 @@ final class ExperimentalWorld {
                     }
                     String name = result.getString(2);
                     String descriptionType = result.getString(4);
-                    if (descriptionType != null && !descriptionType.equals("string")) {
-                        throw new SQLException("Room description must be a JSON string");
+                    if (descriptionType != null && !descriptionType.equals("STRING")) {
+                        throw new SQLException("Room description must be a STRING property");
                     }
                     List<String> exits = new ArrayList<>();
                     try (PreparedStatement exitQuery = connection.prepareStatement("""

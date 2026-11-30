@@ -71,6 +71,16 @@ public class ExperimentalWorldIntegrationTest {
         UUID id = UUID.randomUUID();
         assertTrue(authorization.allows(id, id, "move"));
         assertFalse(authorization.allows(id, id, "delete"));
+        execute(admin, """
+            UPDATE object_properties SET prop_type='INTEGER', prop_text=NULL, prop_integer=1
+            WHERE prop_path='/_/desc' AND object_id=(SELECT id FROM objects WHERE dbref=1)
+            """);
+        try {
+            world.look();
+            fail("A non-string description must be rejected");
+        } catch (SQLException expected) {
+            assertTrue(expected.getMessage().contains("STRING"));
+        }
     }
 
     @Test

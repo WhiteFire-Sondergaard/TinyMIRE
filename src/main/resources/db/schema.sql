@@ -17,8 +17,9 @@
 --      - Type-specific tables (`users`, `personas`, `groups`, `rooms`, `exits`,
 --        `things`, `scripts`) share a 1-to-1 `object_id` PK/FK with `objects`.
 --   3. Zero Garbage Objects:
---      - An explicitly authorized recycle operation must resolve references
---        before deleting an object. Successful deletes release its dbref.
+--      - An explicitly authorized recycle operation resolves structural
+--        references before deletion. Property references may remain dangling.
+--        Successful deletes release the object's dbref.
 --      - When a new object is inserted with `dbref IS NULL`, a `BEFORE INSERT`
 --        trigger atomically pops the lowest available `#dbref` from
 --        `recycled_dbrefs` (or advances `object_dbref_seq` if empty).
@@ -79,6 +80,14 @@ DO $$ BEGIN
         'JS',       -- Primary modern TinyMIRE JavaScript engine
         'MUF',      -- Legacy Multi-User Forth (compatibility/migration support)
         'MPI'       -- Legacy Message Parsing Interpreter (compatibility/migration support)
+    );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+    CREATE TYPE property_type_enum AS ENUM (
+        'STRING', 'INTEGER', 'FLOAT', 'BOOLEAN', 'REFERENCE', 'ARRAY', 'DICTIONARY'
     );
 EXCEPTION
     WHEN duplicate_object THEN NULL;
@@ -366,28 +375,73 @@ COMMENT ON TABLE scripts IS
     'Executable scripts (type SCRIPT), defaulting to JavaScript with optional legacy MUF/MPI tagging.';
 
 -- ============================================================================
--- 6. Normalized Property Tree (JSONB Values)
+-- 6. Normalized Property Tree
 -- ============================================================================
 
 -- Stores hierarchical MUCK properties (e.g., '/_/desc', '/_prefs/color', '/_/lock/basic').
 -- Normalized rows allow atomic single-property updates and fast cross-object property
--- searches without rewriting large JSON documents, while JSONB values preserve native
--- types (strings, numbers, booleans, arrays, structured objects).
+-- searches without rewriting large JSON documents.
 CREATE TABLE IF NOT EXISTS object_properties (
     object_id UUID NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
     prop_path TEXT NOT NULL,
-    prop_value JSONB NOT NULL,
+    prop_type property_type_enum NOT NULL,
+    prop_text TEXT,
+    prop_integer BIGINT,
+    prop_float DOUBLE PRECISION,
+    prop_boolean BOOLEAN,
+    prop_reference_id UUID,
+    prop_json JSONB,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY (object_id, prop_path)
+    PRIMARY KEY (object_id, prop_path),
+    CHECK (num_nonnulls(prop_text, prop_integer, prop_float, prop_boolean,
+                        prop_reference_id, prop_json) = 1),
+    CHECK (
+        (prop_type = 'STRING' AND prop_text IS NOT NULL) OR
+        (prop_type = 'INTEGER' AND prop_integer IS NOT NULL) OR
+        (prop_type = 'FLOAT' AND prop_float IS NOT NULL) OR
+        (prop_type = 'BOOLEAN' AND prop_boolean IS NOT NULL) OR
+        (prop_type = 'REFERENCE' AND prop_reference_id IS NOT NULL) OR
+        (prop_type = 'ARRAY' AND prop_json IS NOT NULL AND jsonb_typeof(prop_json) = 'array') OR
+        (prop_type = 'DICTIONARY' AND prop_json IS NOT NULL AND jsonb_typeof(prop_json) = 'object')
+    )
 );
 
 COMMENT ON TABLE object_properties IS
-    'Normalized per-object property directory with strongly typed JSONB values.';
+    'Normalized per-object property directory with typed scalar and structured values.';
+COMMENT ON COLUMN object_properties.prop_reference_id IS
+    'UUID of an object that existed when assigned; may become dangling after recycling.';
 
 CREATE INDEX IF NOT EXISTS idx_object_properties_path
     ON object_properties(prop_path, object_id);
-CREATE INDEX IF NOT EXISTS idx_object_properties_value
-    ON object_properties USING GIN (prop_value);
+CREATE INDEX IF NOT EXISTS idx_object_properties_json
+    ON object_properties USING GIN (prop_json);
+CREATE INDEX IF NOT EXISTS idx_object_properties_reference
+    ON object_properties(prop_reference_id) WHERE prop_reference_id IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION trg_check_property_reference()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.prop_type <> 'REFERENCE' OR NEW.prop_reference_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.prop_type = 'REFERENCE'
+        AND OLD.prop_reference_id IS NOT DISTINCT FROM NEW.prop_reference_id
+        AND OLD.object_id IS NOT DISTINCT FROM NEW.object_id
+        AND OLD.prop_path IS NOT DISTINCT FROM NEW.prop_path THEN
+        RETURN NEW;
+    END IF;
+    PERFORM 1 FROM objects WHERE id = NEW.prop_reference_id FOR KEY SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Property reference target % does not exist', NEW.prop_reference_id
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER before_write_property_reference
+    BEFORE INSERT OR UPDATE ON object_properties
+    FOR EACH ROW EXECUTE FUNCTION trg_check_property_reference();
 
 -- ============================================================================
 -- 7. Deferred object/detail table consistency

@@ -92,6 +92,10 @@ do not protect against other users on the same machine. There is no login.
 Create an empty disposable PostgreSQL 18 database and a separate account with
 the required privileges. Configure a separate database properties file for
 it as described above; do not overwrite the configuration for a real world.
+The typed-property schema replaces the earlier JSON-only schema and there is
+no migration yet. An older experimental database must be recreated or
+replaced with a new empty disposable database before using this version;
+do not apply `schema.sql` over it.
 With `psql` connected to that disposable database, run from the project root:
 
 ```sh
@@ -127,7 +131,7 @@ room-scoped. The normal starter remains unchanged when the option is absent.
 Only exact, case-insensitive exit names in the current room are matched.
 Single links to rooms and `HOME` links to the persona's home room work.
 Unlinked, multiple-destination, non-room, and ambiguous exits are rejected.
-Descriptions are read as plain JSON strings from `/_/desc`; MPI and scripts
+Descriptions are read as `STRING` properties from `/_/desc`; MPI and scripts
 are not evaluated. jCasbin is called through a small server interface, but
 the prototype policy permits every `look` and `move`: it does **not** enforce
 locks, flags, zone restrictions, blocking, events, arrival/departure messages,

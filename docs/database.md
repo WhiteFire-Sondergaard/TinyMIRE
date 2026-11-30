@@ -97,12 +97,40 @@ direction under consideration, not a supported link kind or reserved UUID.
 See [design](design.md). `scripts` stores a language tag, source, and enabled flag;
 the presence of JS, MPI, and MUF enum values does not implement any runtime.
 
-`object_properties` stores one JSONB value per object and property path,
-with path and value indexes. Detailed property types, legacy locks, embedded
-object references, and language interoperability are undecided. JSON does not
-have a foreign key to embedded references. In particular, storing reusable
-numeric dbrefs as internal references could cause stale references to point
-to a new object; this remains a design problem, not an enforced guarantee.
+`object_properties` stores one typed value per object and property path:
+
+| Property type | Value column | PostgreSQL type |
+|---|---|---|
+| `STRING` | `prop_text` | `text` |
+| `INTEGER` | `prop_integer` | `bigint` |
+| `FLOAT` | `prop_float` | `double precision` |
+| `BOOLEAN` | `prop_boolean` | `boolean` |
+| `REFERENCE` | `prop_reference_id` | `uuid` |
+| `ARRAY` | `prop_json` | JSONB array |
+| `DICTIONARY` | `prop_json` | JSONB object |
+
+Exactly one value column must be non-null and match `prop_type`; JSON values
+must have the indicated top-level shape. Empty strings, zero, and false are
+valid values. A missing row means an absent property; there is no top-level
+null property value. JSON arrays and dictionaries may contain JSON nulls.
+There are path, JSONB, and reference indexes; scalar values do not currently
+have dedicated indexes.
+
+A `REFERENCE` stores a target UUID, not a reusable dbref. A trigger checks
+that a newly assigned target exists and locks it until the transaction ends.
+Writing a reference therefore requires the database privileges needed to
+lock the target object row.
+It is intentionally not a foreign key: recycling the target preserves the
+UUID as a dangling reference. Reading code must check whether the target
+still exists; unchanged dangling references may remain when the property is
+updated. Reusing the old dbref does not redirect the reference. UUIDs must
+not be deliberately reused for different objects, although the schema does
+not keep a history to enforce that after deletion.
+
+References embedded in JSON are not checked or tracked, and numeric dbrefs
+inside JSON must not be treated as stable internal identities. Legacy
+property conversion, locks, special references such as `NOTHING`, and
+language interoperability remain undecided.
 
 ## Dbref allocation and movement order
 
@@ -194,8 +222,8 @@ them; no such protection is currently wired into the starter.
 - Deactivation is only a database marker; it does not yet revoke access,
   stop work, or notify users. Authorization of transfer and recycling is
   not implemented.
-- Stored functions do not inspect or repair references inside JSON; typed
-  properties and their lifecycle remain unresolved.
+- Stored functions do not inspect or repair references inside JSON.
+  Dedicated reference properties remain dangling when their target is recycled.
 - Foreign keys do not provide all desired locality, home, type, cycle, or
   protected-object rules; direct SQL is not a safe replacement for a complete
   world service.

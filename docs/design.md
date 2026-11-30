@@ -177,8 +177,9 @@ Questions for review include:
 - How should account creation and claiming work for imported personas?
 - What should zones, environment inheritance, locks, and object methods mean
   in the new model?
-- How should complex JSON properties be typed and object references recorded
-  so recycling cannot create stale references?
+- How should references embedded in structured JSON properties be represented
+  and handled during recycling? Dedicated reference properties retain their
+  target UUID even when the target is recycled.
 - Which MPI constructs can be supported or converted safely, and how should
   descriptions behave when migration is ambiguous?
 - What migration, backup, rollback, and verification processes are needed

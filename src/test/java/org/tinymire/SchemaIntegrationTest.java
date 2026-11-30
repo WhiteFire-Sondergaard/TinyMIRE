@@ -76,6 +76,141 @@ public class SchemaIntegrationTest {
     }
 
     @Test
+    public void propertiesEnforceTheirTypeAndExactlyOneValue() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute("""
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+              SELECT id, '/text', 'STRING', '' FROM objects WHERE dbref=1;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_integer)
+              SELECT id, '/integer', 'INTEGER', 0 FROM objects WHERE dbref=1;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_float)
+              SELECT id, '/float', 'FLOAT', 1.5 FROM objects WHERE dbref=1;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_boolean)
+              SELECT id, '/boolean', 'BOOLEAN', false FROM objects WHERE dbref=1;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
+              SELECT id, '/array', 'ARRAY', '[1, "two"]'::jsonb FROM objects WHERE dbref=1;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
+              SELECT id, '/dictionary', 'DICTIONARY', '{"key": "value"}'::jsonb FROM objects WHERE dbref=1;
+            """);
+        assertEquals(6, scalar("SELECT count(*) FROM object_properties"));
+        assertTransactionFails("""
+            INSERT INTO object_properties (object_id, prop_path, prop_type)
+              SELECT id, '/empty', 'STRING' FROM objects WHERE dbref=1
+            """);
+        assertTransactionFails("""
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text, prop_integer)
+              SELECT id, '/multiple', 'STRING', 'x', 1 FROM objects WHERE dbref=1
+            """);
+        assertTransactionFails("""
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_integer)
+              SELECT id, '/wrong', 'STRING', 1 FROM objects WHERE dbref=1
+            """);
+        assertTransactionFails("""
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
+              SELECT id, '/wrong-json', 'ARRAY', '{}'::jsonb FROM objects WHERE dbref=1
+            """);
+        assertTransactionFails("""
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
+              SELECT id, '/null-json', 'DICTIONARY', 'null'::jsonb FROM objects WHERE dbref=1
+            """);
+    }
+
+    @Test
+    public void referencePropertiesRetainUuidAfterRecyclingAndDbrefReuse() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute("""
+            BEGIN;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 5, 'EXIT', 'old', id, (SELECT id FROM objects WHERE dbref=1)
+              FROM objects WHERE dbref=2;
+            INSERT INTO exits (object_id) SELECT id FROM objects WHERE dbref=5;
+            COMMIT;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_reference_id)
+              SELECT id, '/reference', 'REFERENCE', (SELECT id FROM objects WHERE dbref=5)
+              FROM objects WHERE dbref=1;
+            """);
+        assertTransactionFails("""
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_reference_id)
+              SELECT id, '/invalid', 'REFERENCE', uuidv7() FROM objects WHERE dbref=1
+            """);
+        execute("SELECT recycle_world_object((SELECT id FROM objects WHERE dbref=5))");
+        assertEquals(1, scalar("""
+            SELECT count(*) FROM object_properties p
+            LEFT JOIN objects o ON o.id=p.prop_reference_id
+            WHERE p.prop_path='/reference' AND o.id IS NULL
+            """));
+        execute("UPDATE object_properties SET updated_at=clock_timestamp() WHERE prop_path='/reference'");
+        assertTransactionFails("""
+            UPDATE object_properties SET prop_reference_id=uuidv7() WHERE prop_path='/reference'
+            """);
+        assertTransactionFails("""
+            UPDATE object_properties SET prop_path='/other' WHERE prop_path='/reference'
+            """);
+        execute("""
+            BEGIN;
+            INSERT INTO objects (object_type, name, owner_id, location_id)
+              SELECT 'EXIT', 'new', id, (SELECT id FROM objects WHERE dbref=1)
+              FROM objects WHERE dbref=2;
+            INSERT INTO exits (object_id) SELECT id FROM objects WHERE name='new';
+            COMMIT;
+            """);
+        assertEquals(1, scalar("""
+            SELECT count(*) FROM object_properties p JOIN objects o ON o.dbref=5
+            WHERE p.prop_path='/reference' AND p.prop_reference_id<>o.id
+            """));
+    }
+
+    @Test(timeout = 15000)
+    public void assigningReferenceAndRecyclingTargetAreSerialized() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute("""
+            BEGIN;
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 5, 'EXIT', 'target', id, (SELECT id FROM objects WHERE dbref=1)
+              FROM objects WHERE dbref=2;
+            INSERT INTO exits (object_id) SELECT id FROM objects WHERE dbref=5;
+            COMMIT
+            """);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        CountDownLatch attemptingRecycle = new CountDownLatch(1);
+        connection.setAutoCommit(false);
+        try {
+            execute("""
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_reference_id)
+                  SELECT id, '/reference', 'REFERENCE', (SELECT id FROM objects WHERE dbref=5)
+                  FROM objects WHERE dbref=1
+                """);
+            Future<?> recycling = executor.submit(() -> {
+                try (Connection other = database.connect(); Statement statement = other.createStatement()) {
+                    statement.execute("SET search_path TO " + schema + ", public");
+                    attemptingRecycle.countDown();
+                    statement.execute("SELECT recycle_world_object((SELECT id FROM objects WHERE dbref=5))");
+                }
+                return null;
+            });
+            assertTrue(attemptingRecycle.await(5, TimeUnit.SECONDS));
+            try {
+                recycling.get(300, TimeUnit.MILLISECONDS);
+                fail("Recycling should wait for the reference assignment");
+            } catch (TimeoutException expected) {
+                // The reference assignment holds a lock on the target.
+            }
+            connection.commit();
+            recycling.get(5, TimeUnit.SECONDS);
+            assertEquals(1, scalar("""
+                SELECT count(*) FROM object_properties p
+                LEFT JOIN objects o ON o.id=p.prop_reference_id
+                WHERE p.prop_path='/reference' AND o.id IS NULL
+                """));
+        } finally {
+            connection.rollback();
+            connection.setAutoCommit(true);
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
     public void explicitAndRecycledDbrefsDoNotCollide() throws Exception {
         execute(resource("/db/seed-new-world.sql"));
         execute("BEGIN; INSERT INTO objects (dbref, object_type, name, owner_id) "

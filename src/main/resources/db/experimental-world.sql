@@ -26,9 +26,9 @@ BEGIN
         (north_exit, 'EXIT', 'north', owner, start_room),
         (south_exit, 'EXIT', 'south', owner, garden);
     INSERT INTO rooms (object_id) VALUES (garden);
-    INSERT INTO object_properties (object_id, prop_path, prop_value) VALUES
-        (start_room, '/_/desc', to_jsonb('A quiet starting room with a path north.'::text)),
-        (garden, '/_/desc', to_jsonb('A small garden. The path leads south.'::text));
+    INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+        (start_room, '/_/desc', 'STRING', 'A quiet starting room with a path north.'),
+        (garden, '/_/desc', 'STRING', 'A small garden. The path leads south.');
     INSERT INTO users (object_id, login_name, password_hash) VALUES (account, 'test', '!UNSET_LOCKED_ACCOUNT!');
     INSERT INTO personas (object_id, home_id) VALUES (explorer, start_room);
     INSERT INTO exits (object_id) VALUES (north_exit), (south_exit);
