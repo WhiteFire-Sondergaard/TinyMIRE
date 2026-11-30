@@ -25,9 +25,13 @@ final class TelnetConnection {
         this.output = output;
     }
 
-    record InputLine(String text, boolean truncated, boolean rejected) {
+    record InputLine(String text, boolean truncated, boolean rejected, boolean loginTransformed) {
         InputLine(String text, boolean truncated) {
-            this(text, truncated, false);
+            this(text, truncated, false, false);
+        }
+
+        InputLine(String text, boolean truncated, boolean rejected) {
+            this(text, truncated, rejected, false);
         }
     }
 
@@ -37,6 +41,7 @@ final class TelnetConnection {
         boolean pendingCr = false;
         boolean truncated = false;
         boolean rejected = false;
+        boolean loginTransformed = false;
         while (true) {
             int value = readDataByte();
             if (value == -1) {
@@ -45,9 +50,11 @@ final class TelnetConnection {
             if (pendingCr) {
                 pendingCr = false;
                 if (value == '\n') {
-                    return new InputLine(new String(line, 0, length, StandardCharsets.US_ASCII), truncated, rejected);
+                    return new InputLine(new String(line, 0, length, StandardCharsets.US_ASCII), truncated, rejected,
+                            loginTransformed);
                 }
                 if (value == 0) {
+                    loginTransformed = true;
                     continue;
                 }
                 rejected = true;
@@ -55,12 +62,14 @@ final class TelnetConnection {
             if (value == '\r') {
                 pendingCr = true;
             } else if (value == '\n') {
-                return new InputLine(new String(line, 0, length, StandardCharsets.US_ASCII), truncated, rejected);
+                return new InputLine(new String(line, 0, length, StandardCharsets.US_ASCII), truncated, rejected,
+                        loginTransformed);
             } else if (value == '\b' || value == 127) {
                 if (length > 0) {
                     length--;
                 }
             } else if (value == '\t') {
+                loginTransformed = true;
                 int spaces = TAB_WIDTH - length % TAB_WIDTH;
                 for (int i = 0; i < spaces; i++) {
                     if (length < MAX_LINE_BYTES) {

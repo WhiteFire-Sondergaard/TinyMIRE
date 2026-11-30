@@ -1,6 +1,7 @@
 package org.tinymire;
 
 import java.sql.SQLException;
+import java.net.InetAddress;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -12,7 +13,8 @@ interface World {
     record ScriptDraft(UUID id, String name, ScriptLanguage language, String source) { }
     enum MoveResult { MOVED, NOT_FOUND, AMBIGUOUS, UNAVAILABLE, DENIED }
 
-    Optional<UUID> findPersona(String name) throws SQLException;
+    boolean isAddressBlocked(InetAddress address) throws SQLException;
+    Optional<UUID> authenticate(String name, String password, InetAddress address) throws SQLException;
     Room look(UUID actor) throws SQLException;
     MoveResult move(UUID actor, String name) throws SQLException;
     List<String> examine(UUID actor, String target, String pattern) throws SQLException;

@@ -9,6 +9,7 @@ import static org.junit.Assume.assumeTrue;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
@@ -71,9 +72,10 @@ public class ExperimentalWorldIntegrationTest {
     @Test
     public void seedWorldIsUsableAndDeniesUnsupportedActions() throws Exception {
         world.verify();
+        assertTrue(world.authenticate("Wizard", "anything", InetAddress.getByName("192.0.2.1")).isEmpty());
         assertTrue(world.findPersona("Wizard").isPresent());
         assertTrue(world.findPersona("Explorer").isEmpty());
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         world.verify();
         ExperimentalAuthorization authorization = new ExperimentalAuthorization();
         UUID id = UUID.randomUUID();
@@ -92,8 +94,191 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test
+    public void loginChecksUserThenLegacyAndMigratesOnlyTheMatchingHash() throws Exception {
+        loadFixture();
+        String userHash = testHash("userpass");
+        String personaHash = testHash("legacypass");
+        setHash("UPDATE users SET password_hash=? WHERE login_name='test'", userHash);
+        setHash("UPDATE personas SET legacy_password_hash=? WHERE object_id=(SELECT id FROM objects WHERE name='Explorer')",
+                personaHash);
+        InetAddress ip = InetAddress.getByName("192.0.2.10");
+        LoginService login = new LoginService(database, new ServerConfig.AuthenticationConfig(100, 600, 900, 2, false));
+        assertTrue(login.authenticate("explorer", "userpass", ip).isPresent());
+        assertTrue(login.authenticate("Explorer", "legacypass", ip).isPresent());
+        assertTrue(login.authenticate("Explorer", "wrong", ip).isEmpty());
+        assertTrue(login.authenticate("missing", "userpass", ip).isEmpty());
+        assertEquals(userHash, storedHash("SELECT password_hash FROM users WHERE login_name='test'"));
+        assertEquals(personaHash, storedHash("SELECT legacy_password_hash FROM personas WHERE object_id="
+                + "(SELECT id FROM objects WHERE name='Explorer')"));
+
+        execute(admin, "UPDATE personas SET is_active=false WHERE object_id=(SELECT id FROM objects WHERE name='Explorer')");
+        assertTrue(login.authenticate("Explorer", "userpass", ip).isEmpty());
+        execute(admin, "UPDATE personas SET is_active=true WHERE object_id=(SELECT id FROM objects WHERE name='Explorer')");
+        execute(admin, "UPDATE users SET is_active=false WHERE login_name='test'");
+        assertTrue(login.authenticate("Explorer", "legacypass", ip).isEmpty());
+        execute(admin, "UPDATE users SET is_active=true WHERE login_name='test'");
+        execute(admin, """
+            BEGIN;
+            INSERT INTO objects (object_type, name, owner_id, location_id)
+              SELECT 'PERSONA', 'explorer', owner_id, location_id FROM objects WHERE name='Explorer';
+            INSERT INTO personas (object_id, home_id)
+              SELECT id, location_id FROM objects WHERE name='explorer';
+            COMMIT
+            """);
+        assertTrue(login.authenticate("Explorer", "userpass", ip).isEmpty());
+        execute(admin, """
+            UPDATE personas SET is_active=false WHERE object_id=(SELECT id FROM objects WHERE name='explorer');
+            SELECT recycle_world_object((SELECT id FROM objects WHERE name='explorer'));
+            """);
+
+        LoginService migrating = new LoginService(database,
+                new ServerConfig.AuthenticationConfig(100, 600, 900, 2, true));
+        setHash("UPDATE personas SET legacy_password_hash=? WHERE object_id=(SELECT id FROM objects WHERE name='Explorer')",
+                testHash("userpass"));
+        String matchingPersonaHash = storedHash("SELECT legacy_password_hash FROM personas WHERE object_id="
+                + "(SELECT id FROM objects WHERE name='Explorer')");
+        assertTrue(migrating.authenticate("Explorer", "userpass", ip).isPresent());
+        assertTrue(storedHash("SELECT password_hash FROM users WHERE login_name='test'").startsWith("$argon2id$"));
+        assertEquals(matchingPersonaHash, storedHash("SELECT legacy_password_hash FROM personas WHERE object_id="
+                + "(SELECT id FROM objects WHERE name='Explorer')"));
+        setHash("UPDATE users SET password_hash=? WHERE login_name='test'", userHash);
+        setHash("UPDATE personas SET legacy_password_hash=? WHERE object_id=(SELECT id FROM objects WHERE name='Explorer')",
+                personaHash);
+        assertTrue(migrating.authenticate("Explorer", "legacypass", ip).isPresent());
+        assertEquals(userHash, storedHash("SELECT password_hash FROM users WHERE login_name='test'"));
+        assertTrue(storedHash("SELECT legacy_password_hash FROM personas WHERE object_id="
+                + "(SELECT id FROM objects WHERE name='Explorer')").startsWith("$argon2id$"));
+        assertTrue(migrating.authenticate("Explorer", "legacypass", ip).isPresent());
+
+        String longHash = "$2a$04$abcdefghijklmnopqrstuusBdtCq5VHp1ZWh/QwIMafig7GoIpK9C";
+        setHash("UPDATE users SET password_hash=? WHERE login_name='test'", longHash);
+        assertTrue(migrating.authenticate("Explorer", "A".repeat(72) + "B", ip).isPresent());
+        assertEquals(longHash, storedHash("SELECT password_hash FROM users WHERE login_name='test'"));
+        setHash("UPDATE users SET password_hash=? WHERE login_name='test'", "malformed");
+        try {
+            login.authenticate("Explorer", "userpass", ip);
+            fail("Invalid stored hashes must be reported");
+        } catch (SQLException expected) {
+            assertTrue(expected.getMessage().contains("password hash"));
+        }
+    }
+
+    @Test
+    public void loginLimitsPersistPerIpAndLockOnlyAttemptedPersonas() throws Exception {
+        loadFixture();
+        execute(admin, """
+            BEGIN;
+            INSERT INTO objects (object_type, name, owner_id, location_id)
+              SELECT 'PERSONA', 'Sibling', owner_id, location_id FROM objects WHERE name='Explorer';
+            INSERT INTO personas (object_id, home_id)
+              SELECT id, location_id FROM objects WHERE name='Sibling';
+            COMMIT
+            """);
+        InetAddress ip = InetAddress.getByName("192.0.2.20");
+        InetAddress otherIp = InetAddress.getByName("192.0.2.21");
+        ServerConfig.AuthenticationConfig config = new ServerConfig.AuthenticationConfig(3, 600, 900, 4, false);
+        LoginService login = new LoginService(database, config);
+        assertTrue(login.authenticate("Explorer", "wrong", ip).isEmpty());
+        assertTrue(login.authenticate("Wizard", "wrong", ip).isEmpty());
+        assertFalse(login.blocked(ip));
+        assertTrue(login.authenticate("nobody", "wrong", ip).isEmpty());
+        LoginService restarted = new LoginService(database, config);
+        assertTrue(restarted.blocked(ip));
+        assertTrue(restarted.authenticate("Sibling", "ignored", ip).isEmpty());
+        assertTrue(restarted.authenticate("Explorer", "ignored", otherIp).isEmpty());
+        assertTrue(restarted.authenticate("Wizard", "ignored", otherIp).isEmpty());
+        assertTrue(restarted.authenticate("Sibling", "ignored", otherIp).isPresent());
+        assertEquals("2", storedHash("SELECT count(*)::text FROM login_persona_locks"));
+        String expiry = storedHash("SELECT expires_at::text FROM login_persona_locks"
+                + " WHERE persona_id=(SELECT id FROM objects WHERE name='Explorer')");
+        assertTrue(restarted.authenticate("Explorer", "wrong", otherIp).isEmpty());
+        assertEquals(expiry, storedHash("SELECT expires_at::text FROM login_persona_locks"
+                + " WHERE persona_id=(SELECT id FROM objects WHERE name='Explorer')"));
+        execute(admin, """
+            UPDATE login_ip_blocks SET expires_at=clock_timestamp()-interval '1 second';
+            UPDATE login_persona_locks SET expires_at=clock_timestamp()-interval '1 second';
+            UPDATE login_failures SET failed_at=clock_timestamp()-interval '601 seconds';
+            """);
+        assertFalse(restarted.blocked(ip));
+        assertTrue(restarted.authenticate("Explorer", "ignored", ip).isPresent());
+    }
+
+    @Test
+    public void concurrentFailuresCannotExceedThresholdWithoutBlocking() throws Exception {
+        loadFixture();
+        InetAddress ip = InetAddress.getByName("192.0.2.30");
+        LoginService login = new LoginService(database, new ServerConfig.AuthenticationConfig(3, 600, 900, 4, false));
+        CountDownLatch start = new CountDownLatch(1);
+        try (var workers = Executors.newFixedThreadPool(5)) {
+            List<Future<?>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < 5; i++) {
+                futures.add(workers.submit(() -> {
+                    start.await();
+                    assertTrue(login.authenticate("Explorer", "wrong", ip).isEmpty());
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (Future<?> future : futures) {
+                future.get();
+            }
+        }
+        assertTrue(login.blocked(ip));
+        assertEquals("3", storedHash("SELECT count(*)::text FROM login_failures"));
+    }
+
+    @Test
+    public void startupRequiresLockoutTablesAndMigrationRestoresThem() throws Exception {
+        execute(admin, "DROP TABLE login_failures, login_ip_blocks, login_persona_locks");
+        try {
+            world.verify();
+            fail("Missing login tables must prevent startup");
+        } catch (SQLException expected) {
+            assertTrue(expected.getMessage().contains("login_"));
+        }
+        execute(admin, resource("/db/login-lockouts-migration.sql"));
+        world.verify();
+    }
+
+    @Test(timeout = 15000)
+    public void ipBlockRejectsNewAndExistingLoginAttemptsButKeepsAuthenticatedSessions() throws Exception {
+        loadFixture();
+        ServerConfig.AuthenticationConfig auth = new ServerConfig.AuthenticationConfig(2, 600, 900, 2, false);
+        ExperimentalWorld authenticatedWorld = new ExperimentalWorld(database, new ExperimentalAuthorization(), auth);
+        MudServer server = new MudServer(new ServerConfig(List.of(
+                new ServerConfig.ListenerConfig("local", "127.0.0.1", 0, null)), 4, auth), authenticatedWorld);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket loggedIn = connect(server); Socket attempts = connect(server); Socket waiting = connect(server)) {
+            for (Socket socket : List.of(loggedIn, attempts, waiting)) {
+                readUntil(socket, "Connect with: connect <persona> <password>\r\n");
+            }
+            assertTrue(command(loggedIn, "connect Explorer ignored").contains("Persona: Explorer"));
+            assertTrue(command(attempts, "connect Explorer wrong").contains("Invalid persona or password"));
+            assertTrue(command(attempts, "connect Wizard wrong").contains("Invalid persona or password"));
+            assertTrue(command(waiting, "connect Explorer ignored").contains("Invalid persona or password"));
+            assertTrue(command(loggedIn, "look").contains("Room: Start/Limbo"));
+            try (Socket blocked = connect(server)) {
+                assertEquals(-1, blocked.getInputStream().read());
+            }
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
+    @Test
     public void capabilityScopesManagementAndGroupVisibilityFollowCurrentState() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         UUID explorer = actor();
         execute(admin, """
@@ -182,7 +367,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test(timeout = 10000)
     public void capabilityCommandsWorkOverTelnet() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), world);
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread serverThread = new Thread(() -> {
@@ -218,7 +403,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void capabilityDecisionsFollowCasbinPolicyRatherThanDirectGrantChecks() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         UUID explorer = actor();
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         Enforcer enforcer = new Enforcer(Model.newModelFromString("""
@@ -252,7 +437,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test(timeout = 10000)
     public void grantManagementIsSerializedWithRevocation() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         UUID explorer = actor();
         world.capabilityCommand(wizard, "grant", "Explorer", "grant.manage global");
@@ -290,7 +475,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void scriptDraftsAndVersionsCanBePublishedRestoredAndDropped() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         UUID actor = actor();
         assertTrue(world.scriptCommand(actor, "create", "demo", "").getFirst().contains("Script created"));
         World.ScriptDraft first = world.openScript(actor, "demo");
@@ -326,7 +511,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test(timeout = 15000)
     public void editorRetainsPersonaSessionUntilLastConnectionDisconnects() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         world.scriptCommand(actor(), "create", "demo", "");
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 3), world);
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -405,7 +590,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void refusesInvalidAmbiguousAndDeniedMovesWithoutChangingLocation() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         assertEquals(ExperimentalWorld.MoveResult.NOT_FOUND, world.move(actor(), "unknown"));
         ExperimentalWorld denied = new ExperimentalWorld(database, (actor, target, action) -> false);
         assertEquals(ExperimentalWorld.MoveResult.DENIED, denied.move(actor(), "north"));
@@ -444,7 +629,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test(timeout = 15000)
     public void socketLookAndMovementPersistAcrossConnections() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         execute(admin, "UPDATE objects SET name='Explorer Test' WHERE name='Explorer'");
         String roomId;
         try (Statement query = admin.createStatement();
@@ -468,19 +653,19 @@ public class ExperimentalWorldIntegrationTest {
             try (Socket client = connect(server); Socket other = connect(server);
                     Socket wizard = connect(server)) {
                 String initial = readUntil(client, "Connect with: connect <persona> <password>\r\n");
-                assertTrue(initial.contains("passwords are ignored"));
+                assertTrue(initial.contains("authorization is permissive"));
                 readUntil(other, "Connect with: connect <persona> <password>\r\n");
                 readUntil(wizard, "Connect with: connect <persona> <password>\r\n");
                 assertTrue(command(client, "look").contains("Connect first"));
                 assertTrue(command(client, "connect").contains("Usage:"));
                 assertTrue(command(client, "connect Explorer").contains("Usage:"));
-                assertTrue(command(client, "connect missing ignored").contains("Persona not found"));
-                String connected = command(client, "connect explorer test arbitrary");
+                assertTrue(command(client, "connect missing ignored").contains("Invalid persona or password"));
+                String connected = command(client, "connect explorer test ignored");
                 assertTrue(connected.contains("Persona: Explorer Test"));
                 assertTrue(connected.contains("Room: Start/Limbo"));
                 assertTrue(connected.contains("A quiet starting room with a path north."));
                 assertTrue(connected.contains("Exits: north"));
-                assertTrue(command(other, "connect Explorer Test different").contains("Room: Start/Limbo"));
+                assertTrue(command(other, "connect Explorer Test ignored").contains("Room: Start/Limbo"));
                 assertTrue(command(wizard, "connect Wizard ignored").contains("Persona: Wizard"));
                 assertTrue(command(client, "connect Wizard ignored").contains("Already connected"));
                 assertTrue(command(client, "examine here").contains("Start/Limbo(#1RAL)"));
@@ -524,7 +709,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test(timeout = 15000)
     public void socketPropertyCommandsPreserveTypesValuesAndTreeBoundaries() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), world);
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread serverThread = new Thread(() -> {
@@ -604,7 +789,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test(timeout = 15000)
     public void socketRoomMessagesReachAllPersonaConnectionsAndStayInRoom() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 4), world);
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread serverThread = new Thread(() -> {
@@ -646,7 +831,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void messagingValidatesFormattingAndAppliesAuthorization() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         UUID actor = actor();
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         List<OutboundMessage> sender = new java.util.ArrayList<>();
@@ -715,7 +900,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void propertyAuthorizationReceivesThePathAndOperation() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         UUID actor = actor();
         List<String> requests = new java.util.ArrayList<>();
         WorldAuthorization policy = new WorldAuthorization() {
@@ -743,7 +928,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void buildingCreatesLinksMovesAndAttachesObjects() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         UUID actor = actor();
         assertTrue(world.build(actor, "@dig", "Workshop").contains("Room created: Workshop("));
         String room = reference("Workshop");
@@ -780,7 +965,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void buildingStoresUnsupportedLinksAndRejectsLoopsAtomically() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         UUID actor = actor();
         world.build(actor, "@create", "Container");
         String box = reference("Container");
@@ -811,7 +996,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void buildingUsesAbodeAncestorAndTraversesHomeLinks() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         execute(admin, "UPDATE objects SET flags=ARRAY['ABODE']::object_flag_enum[] WHERE dbref=5");
         UUID actor = actor();
         world.build(actor, "@dig", "Inside=#5");
@@ -828,7 +1013,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void buildingChecksAuthorizationAndRollsBackNewExit() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         UUID actor = actor();
         ExperimentalWorld denied = new ExperimentalWorld(database,
                 (subject, target, action) -> !action.equals("link"));
@@ -843,7 +1028,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test(timeout = 15000)
     public void concurrentRoomReparentingCannotCreateCycle() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         UUID actor = actor();
         world.build(actor, "@dig", "First");
         world.build(actor, "@dig", "Second");
@@ -860,7 +1045,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test(timeout = 15000)
     public void socketBuildingCommandsDispatchAndReportErrors() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), world);
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread serverThread = new Thread(() -> {
@@ -930,7 +1115,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void personaLookupRejectsInactiveAndAmbiguousNames() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         assertEquals(actor(), world.findPersona("eXpLoReR").orElseThrow());
         execute(admin, "UPDATE personas SET is_active=false WHERE object_id=(SELECT id FROM objects WHERE name='Explorer')");
         assertTrue(world.findPersona("Explorer").isEmpty());
@@ -963,7 +1148,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void concurrentMovesFromSharedPersonaUseCurrentLocation() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         UUID actor = actor();
         CountDownLatch start = new CountDownLatch(1);
         try (var workers = Executors.newFixedThreadPool(2)) {
@@ -985,7 +1170,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void experimentalListenerRejectsNonLoopback() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         ServerConfig config = new ServerConfig(List.of(
                 new ServerConfig.ListenerConfig("public", "0.0.0.0", 0, null)), 1);
         try {
@@ -998,7 +1183,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void examineShowsObjectAndLegacyStylePropertyListings() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         execute(admin, """
             UPDATE objects SET flags=ARRAY['LINK_OK','ABODE']::object_flag_enum[] WHERE name='Garden';
             UPDATE objects SET flags=ARRAY['WIZARD','DARK']::object_flag_enum[] WHERE name='north';
@@ -1060,7 +1245,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void examineDistinguishesPrefixedReferencesFromUuidShapedNames() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         String exitId;
         try (Statement query = admin.createStatement();
                 ResultSet rows = query.executeQuery("SELECT id FROM objects WHERE name='north'")) {
@@ -1100,7 +1285,7 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void examineShowsTypedAndDanglingPropertiesWithoutExposingAccounts() throws Exception {
-        execute(admin, resource("/db/experimental-world.sql"));
+        loadFixture();
         String oldExit;
         try (Statement query = admin.createStatement();
                 ResultSet rows = query.executeQuery("SELECT id FROM objects WHERE name='north'")) {
@@ -1128,6 +1313,34 @@ public class ExperimentalWorldIntegrationTest {
                 "bool /types/boolean:false", "flt /types/float:1.5", "dict /types/map:{\"a\": 1}",
                 "ref /types/old:" + oldExit + " (missing)", "6 properties listed."),
                 world.examine(actor(), "here", "/types/**"));
+    }
+
+    private void loadFixture() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        String hash = testHash("ignored");
+        try (PreparedStatement update = admin.prepareStatement("UPDATE users SET password_hash=?")) {
+            update.setString(1, hash);
+            update.executeUpdate();
+        }
+    }
+
+    private static String testHash(String password) {
+        return com.password4j.BcryptFunction.getInstance(com.password4j.types.Bcrypt.A, 4)
+                .hash(password).getResult();
+    }
+
+    private void setHash(String sql, String hash) throws SQLException {
+        try (PreparedStatement update = admin.prepareStatement(sql)) {
+            update.setString(1, hash);
+            assertEquals(1, update.executeUpdate());
+        }
+    }
+
+    private String storedHash(String sql) throws SQLException {
+        try (Statement query = admin.createStatement(); ResultSet rows = query.executeQuery(sql)) {
+            assertTrue(rows.next());
+            return rows.getString(1);
+        }
     }
 
     private static Socket connect(MudServer server) throws IOException {

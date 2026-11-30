@@ -25,6 +25,39 @@ untrusted scripts are separate boundaries. A SQL function or an object flag
 does not itself establish that an actor is authorized. The current schema's
 removal functions are database primitives only; see [database](database.md).
 
+## Authentication and login abuse
+
+`connect <persona> <password>` checks the owning USER's
+password first and, if it does not match, the PERSONA's legacy password.
+Imported `$2a$` bcrypt hashes are supported, as are `$2b$` and `$2y$` hashes
+with cost 4–16. New locally provisioned passwords use bcrypt cost 12.
+Optional migration to Argon2id is disabled by default; it upgrades only the
+matched hash and never claims ownership or replaces a USER hash after a
+PERSONA match. Argon2id hashes use version 19, 19,456 KiB, two iterations,
+one lane and 32 output bytes; only that profile is accepted to bound the
+password library's cached memory. Integrations such as a future web portal
+must support this profile before enabling migration. Existing hashes are not
+reverted by disabling migration; rollback requires a compatible verifier or a
+password reset. Bcrypt accepts only the first 72 bytes: successful logins
+with longer inputs are not migrated, because the verified prefix does not
+establish the remainder of the password.
+
+Plain Telnet remains available for clients without TLS support, despite
+exposing passwords in transit. Verified TLS is preferable. Clients may also
+echo or retain commands locally. Use only synthetic credentials with this
+prototype; its other authorization remains permissive.
+
+By default, five failed attempts from one IP within ten minutes block that
+IP for 15 minutes and lock only the personas unsuccessfully attempted by that
+IP within the window. Unknown names count toward the IP limit. An existing
+persona lock is not extended. The owning USER and its other personas are not
+locked. Blocks and locks persist across restarts, and authenticated sessions
+remain connected. Existing unauthenticated sessions cannot log in from a
+blocked IP. This still permits denial of service against targeted personas
+and affects users sharing an IP. Database errors fail closed. Use the actual
+client IP directly; no proxy-forwarded address is trusted. Thresholds and
+verification concurrency are configurable; see [usage](usage.md).
+
 ## Authorization service
 
 **Direction:** Centralize permission decisions rather than letting each
@@ -115,7 +148,7 @@ than granting access.
 
 The system-wide `grant.manage` capability is independent of the capability
 being granted. As a temporary bootstrap, an active persona with the legacy
-WIZARD flag also manages grants; this does not provide authentication.
+WIZARD flag also manages grants.
 `grant.view` grants visibility to current members of a specified group for
 that group's owned objects. Group role strings do not confer this permission.
 Other group authorization, grant-history visibility, and future
@@ -279,6 +312,11 @@ relationships, and presence data are sensitive: access controls, purpose,
 retention, redaction, audit of access, and safeguards against unauthorized
 disclosure must be designed before implementation. Logging should not be
 assumed to mean blanket recording of every private message.
+
+A newly committed IP block emits the `AUTH_IP_BLOCK ip=<address>` Java logging
+message for possible fail2ban integration. It contains neither passwords nor
+untrusted text. OS-level blocking is not configured by the server; log
+retention, access controls, and a complete audit design remain open.
 
 ## Initial review scenarios
 

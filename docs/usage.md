@@ -2,9 +2,9 @@
 
 This document describes the **current proof of concept**, not the planned
 MUCK. **Do not expose it to untrusted connection sources or use real or
-private world data.** Passwords are ignored and there is no real
-authentication, scripting, or security policy. Listeners are loopback-only,
-but other users on the same machine may still connect as any eligible persona.
+private world data.** Password authentication exists, but scripting and a
+complete security policy do not. Listeners are loopback-only, but other users
+on the same machine may still reach them.
 
 ## Requirements
 
@@ -76,11 +76,11 @@ telnet 127.0.0.1 4000
 ```
 
 Each connection must select an existing active persona before interacting
-with the world. The password argument is required but **not checked**; use a
-dummy value, never a real password:
+with the world. Set a synthetic test password as described below, then enter
+it in place of `<password>`:
 
 ```text
-connect Explorer ignored
+connect Explorer <password>
 look
 go north
 ```
@@ -116,8 +116,7 @@ configuration must exist. Without a second argument, the database path is
 This is a small, deliberately unsafe prototype, not a way to host a real
 world. **Use a separate disposable PostgreSQL database and synthetic data
 only. Never apply the following scripts to an imported or existing world.**
-Anyone who can reach a listener can select any eligible persona, including
-the seeded Wizard. Even a locked placeholder password is ignored.
+The seed and fixture accounts have locked placeholder passwords.
 
 Create an empty disposable PostgreSQL 18 database and a separate account with
 the required privileges. Configure a separate database properties file for
@@ -139,6 +138,20 @@ not read Java properties files. The final script checks for five objects and
 the expected seed room and Wizard, then creates a synthetic Explorer and two
 connected rooms. These checks do not prove a database is disposable. The
 final script is optional if the seeded world is sufficient for testing.
+
+After `mvn package`, set a synthetic password for the fixture's `test` user
+(or `root` for the seeded Wizard) using a local terminal:
+
+```sh
+java -cp 'target/tinymire-0.1.0-SNAPSHOT.jar:target/lib/*' \
+  org.tinymire.PasswordTool test /path/to/disposable-database.properties
+```
+
+The utility prompts twice without echo and writes a bcrypt hash; it does not
+accept passwords as command-line arguments. Passwords must be 1–72 printable
+ASCII characters without spaces. Use separate synthetic passwords only.
+Existing imported bcrypt passwords may be longer, but bcrypt verifies only
+their first 72 bytes. The local console utility sets USER passwords only.
 
 Run the packaged application with the chosen server and disposable database
 properties files as arguments, then connect as above. Selecting Explorer
@@ -195,6 +208,14 @@ psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/capability-grants-migration.
 This adds the capability catalog and active-grant tables; it does not run
 automatically. Do not apply it to a real world or shared database.
 See [`@capability`](builtin-commands.md#capability) for administration.
+
+Earlier typed-property test databases also need the login-lockout tables:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/login-lockouts-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+This migration does not set passwords and does not run automatically.
 
 The read-only `examine` command shows object details, or lists properties
 using TinyMUCK-style patterns:
@@ -308,8 +329,30 @@ message; TLS connections are closed without a handshake. If any listener
 cannot initialize or bind, startup fails and the other listeners are closed.
 
 Plain Telnet is unencrypted. TLS protects transport only when the client
-verifies the server certificate and hostname. Neither listener type currently
-authenticates players.
+verifies the server certificate and hostname. Plain connections receive a
+warning that traffic, including passwords, can be monitored. Neither listener
+type changes the authentication procedure.
+
+## Authentication configuration
+
+These optional `server.properties` settings show the defaults:
+
+```properties
+auth.failureLimit=5
+auth.windowSeconds=600
+auth.lockSeconds=900
+auth.maxConcurrentChecks=4
+auth.migrateToArgon2id=false
+```
+
+The threshold, window, lock duration, and maximum concurrent password checks
+must be positive integers. The migration setting must be `true` or `false`.
+At capacity, a login fails with an operational error rather than queueing an
+unbounded number of expensive checks. The limits are per IP across
+connections; block and persona-lock state is shared in PostgreSQL. All server
+instances sharing a database should use the same settings. See
+[security](security.md#authentication-and-login-abuse) before enabling
+Argon2id migration or integrating an external account manager.
 
 ## Telnet input
 
@@ -326,7 +369,9 @@ CR NUL is ignored. Output is UTF-8. A command may contain at most 4096
 accepted characters after editing, including spaces produced by tabs.
 Additional characters are discarded until editing makes space; the completed
 line is executed and the client receives a truncation warning if any characters
-were discarded. The connection remains open.
+were discarded. For `connect`, a truncated line, an ignored input byte, or a
+tab rejects the entire login instead of authenticating transformed input.
+The connection remains open.
 
 ## Tests
 

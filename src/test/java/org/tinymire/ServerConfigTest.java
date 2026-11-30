@@ -1,6 +1,7 @@
 package org.tinymire;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.io.IOException;
@@ -23,6 +24,27 @@ public class ServerConfigTest {
         assertEquals("127.0.0.1", result.listeners.get(0).host);
         assertEquals(4567, result.listeners.get(0).port);
         assertEquals(2, result.maxClients);
+        assertEquals(ServerConfig.AuthenticationConfig.defaults(), result.authentication);
+    }
+
+    @Test
+    public void readsAndValidatesAuthenticationSettings() throws IOException {
+        Path config = temp.newFile().toPath();
+        Files.writeString(config, "auth.failureLimit=3\nauth.windowSeconds=20\nauth.lockSeconds=30\n"
+                + "auth.maxConcurrentChecks=2\nauth.migrateToArgon2id=true\n");
+        assertEquals(new ServerConfig.AuthenticationConfig(3, 20, 30, 2, true),
+                ServerConfig.load(new String[] {config.toString()}).authentication);
+        for (String invalid : new String[] {"auth.failureLimit=0", "auth.windowSeconds=-1",
+                "auth.lockSeconds=abc", "auth.maxConcurrentChecks=0", "auth.migrateToArgon2id=yes",
+                "auth.failuresLimit=4"}) {
+            Files.writeString(config, invalid);
+            try {
+                ServerConfig.load(new String[] {config.toString()});
+                fail("Expected invalid authentication setting");
+            } catch (IllegalArgumentException expected) {
+                assertTrue(expected.getMessage().contains("auth."));
+            }
+        }
     }
 
     @Test

@@ -17,10 +17,8 @@ implementation.
 ## Current status
 
 **Testing only: do not expose TinyMIRE to untrusted connection sources or
-use real or private world data.** There is no authentication: `connect`
-ignores the supplied password, including for accounts with locked placeholder
-passwords. Anyone who can reach a listener can act as any eligible persona.
-The permissive jCasbin policy and lack of property privacy are **not
+use real or private world data.** `connect` checks passwords, but the
+permissive jCasbin policy and lack of property privacy are **not
 security**. Property and building commands can modify or delete data without
 ownership checks, including protected-looking properties. Loopback-only
 listeners do not protect against other users on the same machine.

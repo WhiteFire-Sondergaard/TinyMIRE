@@ -4,6 +4,7 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.InetAddress;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -175,6 +176,14 @@ final class MudServer implements Closeable {
     private void handle(Socket socket) {
         Player player = null;
         try (Socket client = socket) {
+            try {
+                if (world.isAddressBlocked(client.getInetAddress())) {
+                    return;
+                }
+            } catch (SQLException e) {
+                LOG.log(Level.WARNING, "Unable to check connection block", e);
+                return;
+            }
             if (client instanceof SSLSocket) {
                 client.setSoTimeout(10000);
                 ((SSLSocket) client).startHandshake();
@@ -186,7 +195,11 @@ final class MudServer implements Closeable {
                     return;
                 }
             }
-            player.sendLine("Testing only: passwords are ignored. No authentication or real security.");
+            if (!(client instanceof SSLSocket)) {
+                player.sendLine("WARNING: This connection is unencrypted. People outside the server's control");
+                player.sendLine("may monitor your traffic and see your password in plaintext. Use TLS if possible.");
+            }
+            player.sendLine("Testing only: authorization is permissive. No real security.");
             player.sendLine("Connect with: connect <persona> <password>");
             player.flush(false);
             while (true) {
@@ -203,7 +216,7 @@ final class MudServer implements Closeable {
                         editorInput(player, line);
                         keepOpen = true;
                     } else {
-                        keepOpen = command(player, line.text());
+                        keepOpen = command(player, line);
                     }
                 } catch (ResponseBuffer.LimitExceededException e) {
                     LOG.log(Level.WARNING, "Client response exceeded its output limit", e);
@@ -246,8 +259,8 @@ final class MudServer implements Closeable {
         }
     }
 
-    private boolean command(Player player, String input) throws IOException {
-        String line = input.stripLeading();
+    private boolean command(Player player, TelnetConnection.InputLine input) throws IOException {
+        String line = input.text().stripLeading();
         if (line.startsWith(":")) {
             line = "pose " + line.substring(1);
         } else if (line.startsWith("\"")) {
@@ -275,6 +288,10 @@ final class MudServer implements Closeable {
                 return true;
             }
             case MATCH -> { }
+        }
+        if (match.command().equals("connect") && (input.truncated() || input.rejected() || input.loginTransformed())) {
+            player.sendLine("Invalid persona or password.");
+            return true;
         }
         if (player.actor == null && !match.command().equals("connect")
                 && !match.command().equals("help") && !match.command().equals("quit")) {
@@ -389,9 +406,9 @@ final class MudServer implements Closeable {
         }
         String name = argument.substring(0, separator).trim();
         try {
-            Optional<UUID> actor = world.findPersona(name);
+            Optional<UUID> actor = world.authenticate(name, argument.substring(separator + 1), player.address);
             if (actor.isEmpty()) {
-                player.sendLine("Persona not found, inactive, or ambiguous.");
+                player.sendLine("Invalid persona or password.");
                 return;
             }
             player.actor = actor.get();
@@ -401,8 +418,8 @@ final class MudServer implements Closeable {
             messaging.register(player.actor, player.output);
             showRoom(player);
         } catch (SQLException e) {
-            LOG.log(Level.WARNING, "Unable to select persona", e);
-            player.sendLine("Unable to select persona; see server log.");
+            LOG.log(Level.WARNING, "Unable to authenticate", e);
+            player.sendLine("Unable to authenticate; see server log.");
         }
     }
 
@@ -629,11 +646,13 @@ final class MudServer implements Closeable {
     private static final class Player {
         final TelnetConnection connection;
         final ClientOutput output;
+        final InetAddress address;
         final ResponseBuffer response = new ResponseBuffer(ClientOutput.MAX_QUEUED_CHARS);
         UUID actor;
         EditorSession editor;
 
         Player(Socket socket) throws IOException {
+            this.address = socket.getInetAddress();
             this.connection = new TelnetConnection(socket.getInputStream(), socket.getOutputStream());
             this.output = new ClientOutput(connection, socket);
         }

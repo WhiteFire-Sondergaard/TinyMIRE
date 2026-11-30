@@ -1,5 +1,5 @@
 -- Optional new-world seed. Never apply this to a legacy import.
--- The account has a locked placeholder password, but the prototype ignores passwords.
+-- The account has a locked placeholder password until provisioned locally.
 BEGIN;
 
 DO $seed$

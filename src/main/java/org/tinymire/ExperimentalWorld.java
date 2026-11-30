@@ -1,5 +1,6 @@
 package org.tinymire;
 
+import java.net.InetAddress;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -12,22 +13,35 @@ import java.util.UUID;
 final class ExperimentalWorld implements World {
     private final Database database;
     private final WorldAuthorization authorization;
+    private final LoginService login;
 
     ExperimentalWorld(Database database, WorldAuthorization authorization) {
+        this(database, authorization, ServerConfig.AuthenticationConfig.defaults());
+    }
+
+    ExperimentalWorld(Database database, WorldAuthorization authorization, ServerConfig.AuthenticationConfig config) {
         this.database = database;
         this.authorization = authorization;
+        this.login = new LoginService(database, config);
     }
 
     void verify() throws SQLException {
         try (Connection connection = database.connect();
                 PreparedStatement statement = connection.prepareStatement("""
-                        SELECT o.id FROM objects o
+                        SELECT o.id, p.legacy_password_hash, u.password_hash FROM objects o
                         JOIN personas p ON p.object_id = o.id
                         JOIN users u ON u.object_id = o.owner_id
                         JOIN rooms r ON r.object_id = o.location_id
                         LIMIT 0
                         """)) {
             statement.executeQuery().close();
+            try (PreparedStatement auth = connection.prepareStatement("""
+                    SELECT f.address, f.persona_id, f.failed_at, b.address, b.expires_at,
+                           l.persona_id, l.expires_at
+                    FROM login_failures f, login_ip_blocks b, login_persona_locks l LIMIT 0
+                    """)) {
+                auth.executeQuery().close();
+            }
         }
     }
 
@@ -144,7 +158,16 @@ final class ExperimentalWorld implements World {
     }
 
     @Override
-    public Optional<UUID> findPersona(String name) throws SQLException {
+    public boolean isAddressBlocked(InetAddress address) throws SQLException {
+        return login.blocked(address);
+    }
+
+    @Override
+    public Optional<UUID> authenticate(String name, String password, InetAddress address) throws SQLException {
+        return login.authenticate(name, password, address);
+    }
+
+    Optional<UUID> findPersona(String name) throws SQLException {
         try (Connection connection = database.connect();
                 PreparedStatement statement = connection.prepareStatement("""
                         SELECT o.id FROM objects o

@@ -16,14 +16,20 @@ import java.util.Set;
 final class ServerConfig {
     final List<ListenerConfig> listeners;
     final int maxClients;
+    final AuthenticationConfig authentication;
 
     ServerConfig(String host, int port, int maxClients) {
         this(Collections.singletonList(new ListenerConfig("default", host, port, null)), maxClients);
     }
 
     ServerConfig(List<ListenerConfig> listeners, int maxClients) {
+        this(listeners, maxClients, AuthenticationConfig.defaults());
+    }
+
+    ServerConfig(List<ListenerConfig> listeners, int maxClients, AuthenticationConfig authentication) {
         this.listeners = Collections.unmodifiableList(new ArrayList<>(listeners));
         this.maxClients = maxClients;
+        this.authentication = authentication;
     }
 
     static ServerConfig load(String[] args) throws IOException {
@@ -39,6 +45,19 @@ final class ServerConfig {
             }
         }
         int maxClients = positiveInt(properties, "maxClients", 100);
+        AuthenticationConfig authentication = new AuthenticationConfig(
+                positiveInt(properties, "auth.failureLimit", 5),
+                positiveInt(properties, "auth.windowSeconds", 600),
+                positiveInt(properties, "auth.lockSeconds", 900),
+                positiveInt(properties, "auth.maxConcurrentChecks", 4),
+                booleanValue(properties, "auth.migrateToArgon2id", false));
+        Set<String> authKeys = Set.of("auth.failureLimit", "auth.windowSeconds", "auth.lockSeconds",
+                "auth.maxConcurrentChecks", "auth.migrateToArgon2id");
+        for (String key : properties.stringPropertyNames()) {
+            if (key.startsWith("auth.") && !authKeys.contains(key)) {
+                throw new IllegalArgumentException("Unknown authentication setting: " + key);
+            }
+        }
         if (properties.containsKey("experimentalWorld")) {
             throw new IllegalArgumentException("experimentalWorld is no longer used; remove it from the configuration");
         }
@@ -51,7 +70,7 @@ final class ServerConfig {
             }
             return new ServerConfig(Collections.singletonList(new ListenerConfig("default",
                     host(properties, "host"), port(properties, "port", 4000), null)),
-                    maxClients);
+                    maxClients, authentication);
         }
         if (properties.containsKey("host") || properties.containsKey("port")) {
             throw new IllegalArgumentException("Use either listeners or the legacy host/port settings, not both");
@@ -106,7 +125,15 @@ final class ServerConfig {
                 throw new IllegalArgumentException("Unknown listener setting: " + key);
             }
         }
-        return new ServerConfig(listeners, maxClients);
+        return new ServerConfig(listeners, maxClients, authentication);
+    }
+
+    private static boolean booleanValue(Properties properties, String name, boolean defaultValue) {
+        String value = properties.getProperty(name, Boolean.toString(defaultValue)).trim();
+        if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
+            throw new IllegalArgumentException(name + " must be true or false");
+        }
+        return Boolean.parseBoolean(value);
     }
 
     private static String required(Properties properties, String name) {
@@ -157,6 +184,13 @@ final class ServerConfig {
             this.host = host;
             this.port = port;
             this.tls = tls;
+        }
+    }
+
+    record AuthenticationConfig(int failureLimit, int windowSeconds, int lockSeconds,
+            int maxConcurrentChecks, boolean migrateToArgon2id) {
+        static AuthenticationConfig defaults() {
+            return new AuthenticationConfig(5, 600, 900, 4, false);
         }
     }
 

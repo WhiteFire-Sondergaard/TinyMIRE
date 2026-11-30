@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.InetAddress;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -46,8 +47,8 @@ public class MudServerTest {
         });
         serverThread.start();
         try (Socket first = connect(server); Socket second = connect(server)) {
-            assertTrue(readUntil(first, "Connect with: connect <persona> <password>\r\n").contains("passwords are ignored"));
-            assertTrue(readUntil(second, "Connect with: connect <persona> <password>\r\n").contains("passwords are ignored"));
+            assertTrue(readUntil(first, "Connect with: connect <persona> <password>\r\n").contains("authorization is permissive"));
+            assertTrue(readUntil(second, "Connect with: connect <persona> <password>\r\n").contains("authorization is permissive"));
             try (Socket rejected = connect(server)) {
                 assertTrue(readUntil(rejected, "\r\n").contains("Server is full"));
             }
@@ -178,8 +179,14 @@ public class MudServerTest {
         try (Socket plain = connect(server.getPort(0));
              Socket other = connect(server.getPort(1));
              Socket stalledHandshake = connect(server.getPort(2))) {
-            assertTrue(readUntil(plain, "Connect with: connect <persona> <password>\r\n").contains("passwords are ignored"));
-            assertTrue(readUntil(other, "Connect with: connect <persona> <password>\r\n").contains("passwords are ignored"));
+            String warning = "WARNING: This connection is unencrypted. People outside the server's control\r\n"
+                    + "may monitor your traffic and see your password in plaintext. Use TLS if possible.\r\n";
+            String plainWelcome = readUntil(plain, "Connect with: connect <persona> <password>\r\n");
+            String otherWelcome = readUntil(other, "Connect with: connect <persona> <password>\r\n");
+            assertTrue(plainWelcome.contains(warning));
+            assertTrue(otherWelcome.contains(warning));
+            assertTrue(plainWelcome.contains("authorization is permissive"));
+            assertTrue(otherWelcome.contains("authorization is permissive"));
             stalledHandshake.setSoTimeout(300);
             try {
                 stalledHandshake.getInputStream().read();
@@ -203,7 +210,9 @@ public class MudServerTest {
                 secure.setSSLParameters(parameters);
                 secure.startHandshake();
                 assertTrue(secure.getSession().getProtocol().startsWith("TLSv1."));
-                assertTrue(readUntil(secure, "Connect with: connect <persona> <password>\r\n").contains("passwords are ignored"));
+                String secureWelcome = readUntil(secure, "Connect with: connect <persona> <password>\r\n");
+                assertTrue(secureWelcome.contains("authorization is permissive"));
+                assertFalse(secureWelcome.contains("WARNING: This connection is unencrypted."));
                 try (Socket rejected = connect(server.getPort(1))) {
                     assertTrue(readUntil(rejected, "\r\n").contains("Server is full"));
                 }
@@ -266,7 +275,7 @@ public class MudServerTest {
     }
 
     @Test
-    public void oversizedLineWarnsAndRunsTruncatedCommandWithoutDisconnecting() throws Exception {
+    public void rejectsTransformedLoginAndKeepsConnection() throws Exception {
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), new TestWorld());
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread serverThread = new Thread(() -> {
@@ -281,16 +290,25 @@ public class MudServerTest {
             readUntil(oversized, "Connect with: connect <persona> <password>\r\n");
             readUntil(idle, "Connect with: connect <persona> <password>\r\n");
             String prefix = "connect Test ignored";
-            String line = prefix + " ".repeat(4096 - prefix.length()) + "discarded\r\nlook\r\n";
+            String line = prefix + " ".repeat(4096 - prefix.length()) + "discarded\r\n";
             oversized.getOutputStream().write(line.getBytes(StandardCharsets.US_ASCII));
             oversized.getOutputStream().flush();
-            String response = readUntil(oversized, "Exits: (none)\r\n");
+            String response = readUntil(oversized, "Invalid persona or password.\r\n");
             assertTrue(response.contains("Warning: input line was truncated"));
-            assertTrue(response.contains("Room: Test room"));
-            assertTrue(response.indexOf("Warning:") < response.indexOf("Room: Test room"));
+            oversized.getOutputStream().write("connect Test\tignored\r\n".getBytes(StandardCharsets.US_ASCII));
+            assertTrue(readUntil(oversized, "Invalid persona or password.\r\n").contains("Invalid persona"));
+            oversized.getOutputStream().write("connect Test ignored\u00e9\r\n".getBytes(StandardCharsets.UTF_8));
+            assertTrue(readUntil(oversized, "Invalid persona or password.\r\n").contains("Invalid persona"));
+            oversized.getOutputStream().write("connect Test ign\r\0ored\r\n".getBytes(StandardCharsets.US_ASCII));
+            assertTrue(readUntil(oversized, "Invalid persona or password.\r\n").contains("Invalid persona"));
+            oversized.getOutputStream().write("connect Test ignored\r\n".getBytes(StandardCharsets.US_ASCII));
             response = readUntil(oversized, "Exits: (none)\r\n");
             assertTrue(response.contains("Room: Test room"));
-            assertFalse(response.contains("truncated"));
+            oversized.getOutputStream().write(("look" + " ".repeat(4092) + "discarded\r\n")
+                    .getBytes(StandardCharsets.US_ASCII));
+            response = readUntil(oversized, "Exits: (none)\r\n");
+            assertTrue(response.contains("Warning: input line was truncated"));
+            assertTrue(response.contains("Room: Test room"));
             server.close();
             while (idle.getInputStream().read() != -1) {
                 // Drain pending output before EOF.
@@ -333,7 +351,12 @@ public class MudServerTest {
         private final UUID persona = UUID.randomUUID();
 
         @Override
-        public Optional<UUID> findPersona(String name) {
+        public boolean isAddressBlocked(InetAddress address) {
+            return false;
+        }
+
+        @Override
+        public Optional<UUID> authenticate(String name, String password, InetAddress address) {
             return name.equalsIgnoreCase("Test") ? Optional.of(persona) : Optional.empty();
         }
 

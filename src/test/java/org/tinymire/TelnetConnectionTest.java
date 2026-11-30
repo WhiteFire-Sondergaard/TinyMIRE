@@ -39,7 +39,7 @@ public class TelnetConnectionTest {
                 (byte) 255, (byte) 255, '\r', '\n'};
         TelnetConnection connection = new TelnetConnection(
                 new ByteArrayInputStream(input), new ByteArrayOutputStream());
-        assertEquals(new TelnetConnection.InputLine("ab", false), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("ab", false, false, true), connection.readLine());
         assertEquals(new TelnetConnection.InputLine("", false, true), connection.readLine());
         assertNull(connection.readLine());
     }
@@ -70,7 +70,7 @@ public class TelnetConnectionTest {
             printable.append((char) value);
         }
         assertEquals(new TelnetConnection.InputLine(printable.toString(), false, true), connection.readLine());
-        assertEquals(new TelnetConnection.InputLine("ab  e", false), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("ab  e", false, false, true), connection.readLine());
         assertNull(connection.readLine());
     }
 
@@ -79,9 +79,9 @@ public class TelnetConnectionTest {
         String input = "\tA\tB  \n  a\tb\t\nabcd\t!\n";
         TelnetConnection connection = new TelnetConnection(
                 new ByteArrayInputStream(input.getBytes(StandardCharsets.US_ASCII)), new ByteArrayOutputStream());
-        assertEquals(new TelnetConnection.InputLine("    A   B  ", false), connection.readLine());
-        assertEquals(new TelnetConnection.InputLine("  a b   ", false), connection.readLine());
-        assertEquals(new TelnetConnection.InputLine("abcd    !", false), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("    A   B  ", false, false, true), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("  a b   ", false, false, true), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("abcd    !", false, false, true), connection.readLine());
     }
 
     @Test
@@ -89,8 +89,8 @@ public class TelnetConnectionTest {
         String input = "a".repeat(4095) + "\t\n" + "a".repeat(4096) + "\t\nnext\n";
         TelnetConnection connection = new TelnetConnection(
                 new ByteArrayInputStream(input.getBytes(StandardCharsets.US_ASCII)), new ByteArrayOutputStream());
-        assertEquals(new TelnetConnection.InputLine("a".repeat(4095) + " ", false), connection.readLine());
-        assertEquals(new TelnetConnection.InputLine("a".repeat(4096), true), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("a".repeat(4095) + " ", false, false, true), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("a".repeat(4096), true, false, true), connection.readLine());
         assertEquals(new TelnetConnection.InputLine("next", false), connection.readLine());
     }
 

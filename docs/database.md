@@ -37,7 +37,7 @@ before importing a legacy world:
 | #4 | Lost and Found room |
 
 The seed requires empty `objects` and `recycled_dbrefs` tables and populates
-`world_settings`. There is no authentication setup for the seeded account.
+`world_settings`. The seeded account must be provisioned locally before login.
 The seed dbrefs are not a mapping for an imported world.
 
 The separate `experimental-world.sql` fixture adds a synthetic account,
@@ -78,6 +78,12 @@ last-active time; the associated user is the base object's owner.
 description; `group_members` associates personas and free-text roles with
 groups. The schema does not define the meaning or authorization powers of
 those roles.
+
+`login_failures` stores recent source addresses and any resolved failed
+personas; `login_ip_blocks` and `login_persona_locks` persist temporary
+expirations. The server removes expired records periodically during login
+attempts. These tables contain sensitive operational data; restrict access
+and backups. See [authentication](security.md#authentication-and-login-abuse).
 
 ### Capability grants
 
@@ -269,8 +275,8 @@ them; no such protection is currently wired into the starter.
 
 ## Known gaps and review topics
 
-- No application object repository, importer, schema migration runner,
-  authentication, authorization, event system, or script lifecycle exists.
+- No complete application object repository, importer, schema migration runner,
+  authorization policy, event system, or script lifecycle exists.
 - The prototype checks persona and owner activity during selection and world
   commands, but deactivation does not disconnect sessions, stop work, or
   notify users. Authorization of transfer and recycling is not implemented.

@@ -1,5 +1,5 @@
 -- Synthetic local-only fixture. Apply ONLY to a disposable database after
--- schema.sql and seed-new-world.sql. There is deliberately no authentication.
+-- schema.sql and seed-new-world.sql. Seeded passwords are locked.
 BEGIN;
 
 DO $fixture$

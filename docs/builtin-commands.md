@@ -4,8 +4,7 @@ This is a reference for commands implemented by the current proof of concept,
 not a list of planned MUCK commands. See [usage and testing](usage.md) for
 setup and connection instructions.
 
-The server is a local-only prototype with no authentication. Passwords are
-ignored; anyone who can reach a listener can select any eligible persona.
+The server is a local-only prototype with password authentication.
 It is unsafe for real or private data: its authorization policy is
 permissive, `examine` has no property-level privacy checks, and property and
 building commands can modify objects without ownership or protected-path
@@ -54,7 +53,7 @@ Lists commands available before or after selecting a persona.
 
 ```text
 connect <persona> <password>
-connect Explorer ignored
+connect Explorer <password>
 ```
 
 Selects an existing persona by exact, case-insensitive name. Both the persona
@@ -63,10 +62,13 @@ Ambiguous names are rejected. The final space-separated word is the required
 password argument; the preceding text is the persona name, which may contain
 spaces.
 
-**The password is ignored, even for an account with a locked placeholder
-password. This is not authentication.** Use a dummy value, not a real
-password. Multiple connections may select the same persona and share its
-location. To select a different persona, disconnect and reconnect.
+The owner's password is checked first, followed by the persona's legacy
+password on mismatch. Locked placeholders cannot authenticate. Passwords
+must use printable ASCII without spaces; malformed or truncated input is
+rejected. Failed attempts can temporarily block the IP and lock the attempted
+personas. See [authentication](security.md#authentication-and-login-abuse).
+Multiple connections may select the same persona and share its location.
+To select a different persona, disconnect and reconnect.
 
 ## `look`
 
@@ -425,8 +427,8 @@ grants and the prototype WIZARD/ownership rules. Without a target it checks
 only global authority. Revoking one grant does not remove access supplied by
 another.
 
-This prototype does not authenticate users or enforce delegated script
-publishing or execution. Grant history and zone semantics are not implemented;
+This prototype does not enforce delegated script publishing or execution.
+Grant history and zone semantics are not implemented;
 these commands do not make the server safe for untrusted connections.
 
 ## `quit`
