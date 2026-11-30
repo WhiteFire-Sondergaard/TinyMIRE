@@ -363,6 +363,19 @@ public class MudServerTest {
         }
 
         @Override
+        public List<String> scriptCommand(UUID actor, String option, String target, String argument) {
+            return List.of("Done.");
+        }
+
+        @Override
+        public ScriptDraft openScript(UUID actor, String target) {
+            return new ScriptDraft(UUID.randomUUID(), target, ScriptLanguage.JS, "");
+        }
+
+        @Override
+        public void saveScript(UUID actor, UUID script, ScriptLanguage language, String source) { }
+
+        @Override
         public RoomAudience roomAudience(UUID actor) {
             return new RoomAudience(persona, "Test", List.of(persona));
         }

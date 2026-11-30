@@ -6,8 +6,11 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -43,6 +46,7 @@ final class MudServer implements Closeable {
             new CommandMatcher.Command("@unlink", false, List.of()),
             new CommandMatcher.Command("@teleport", false, List.of()),
             new CommandMatcher.Command("@attach", false, List.of()),
+            new CommandMatcher.Command("@program", false, List.of()),
             new CommandMatcher.Command("quit", false, List.of())));
     private final List<ServerSocket> listeners = new ArrayList<>();
     private final ExecutorService workers = Executors.newCachedThreadPool();
@@ -50,6 +54,8 @@ final class MudServer implements Closeable {
     private final World world;
     private final MessagingService messaging;
     private final Set<Socket> connections = new HashSet<>();
+    private final Map<UUID, Integer> personaConnections = new HashMap<>();
+    private final Map<UUID, EditorSession> editors = new HashMap<>();
     private final AtomicBoolean closed = new AtomicBoolean();
     private final AtomicBoolean serving = new AtomicBoolean();
     private final AtomicReference<IOException> failure = new AtomicReference<>();
@@ -187,12 +193,17 @@ final class MudServer implements Closeable {
                 if (line == null) {
                     break;
                 }
-                if (line.truncated()) {
+                if (line.truncated() && player.editor == null) {
                     player.sendLine("Warning: input line was truncated; part of your command was discarded.");
                 }
                 boolean keepOpen;
                 try {
-                    keepOpen = command(player, line.text());
+                    if (player.editor != null) {
+                        editorInput(player, line);
+                        keepOpen = true;
+                    } else {
+                        keepOpen = command(player, line.text());
+                    }
                 } catch (ResponseBuffer.LimitExceededException e) {
                     LOG.log(Level.WARNING, "Client response exceeded its output limit", e);
                     player.response.take();
@@ -223,6 +234,7 @@ final class MudServer implements Closeable {
             if (player != null) {
                 if (player.actor != null) {
                     messaging.unregister(player.actor, player.output);
+                    disconnectEditor(player);
                 }
                 player.output.close();
             }
@@ -273,7 +285,7 @@ final class MudServer implements Closeable {
                 player.sendLine(player.actor == null
                         ? "Commands: help, connect <persona> <password>, quit"
                         : "Commands: help, look, go, say, pose, examine, @set, @propset, @action, @create, @dig, "
-                                + "@open, @link, @unlink, @teleport, @attach, quit");
+                                + "@open, @link, @unlink, @teleport, @attach, @program, quit");
                 break;
             case "connect":
                 connect(player, argument);
@@ -308,6 +320,9 @@ final class MudServer implements Closeable {
             case "@teleport":
             case "@attach":
                 build(player, match.command(), argument);
+                break;
+            case "@program":
+                program(player, argument);
                 break;
             case "quit":
                 player.sendLine("Goodbye!");
@@ -376,11 +391,132 @@ final class MudServer implements Closeable {
                 return;
             }
             player.actor = actor.get();
+            synchronized (editors) {
+                personaConnections.merge(player.actor, 1, Integer::sum);
+            }
             messaging.register(player.actor, player.output);
             showRoom(player);
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to select persona", e);
             player.sendLine("Unable to select persona; see server log.");
+        }
+    }
+
+    private void program(Player player, String argument) throws IOException {
+        int space = argument.indexOf(' ');
+        String option = (space < 0 ? argument : argument.substring(0, space)).toLowerCase(Locale.ROOT);
+        String body = space < 0 ? "" : argument.substring(space + 1).trim();
+        if (!option.startsWith("#")) {
+            player.sendLine("Use @program #create, #edit, #resume, #list, #versions, #show, #publish, #restore, or #drop.");
+            return;
+        }
+        option = option.substring(1);
+        try {
+            if (option.equals("resume")) {
+                if (!body.isEmpty()) {
+                    throw new IllegalArgumentException("Use @program #resume.");
+                }
+                resumeEditor(player);
+            } else if (option.equals("edit")) {
+                if (body.isEmpty() || body.indexOf('=') >= 0) {
+                    throw new IllegalArgumentException("Use @program #edit <script>.");
+                }
+                World.ScriptDraft draft = world.openScript(player.actor, body);
+                synchronized (editors) {
+                    if (editors.containsKey(player.actor)) {
+                        throw new IllegalArgumentException("This persona already has an editor; use #resume if detached.");
+                    }
+                    EditorSession session = new EditorSession(new ScriptEditor(draft), player);
+                    editors.put(player.actor, session);
+                    player.editor = session;
+                }
+                player.sendLine("Editing " + safeText(draft.name()) + ". Use .h for help.");
+            } else {
+                int equals = body.indexOf('=');
+                if (option.equals("create") && equals >= 0) {
+                    throw new IllegalArgumentException("Use @program #create <name>.");
+                }
+                String target = (equals < 0 ? body : body.substring(0, equals)).trim();
+                String value = equals < 0 ? "" : body.substring(equals + 1).trim();
+                for (String line : world.scriptCommand(player.actor, option, target, value)) {
+                    player.sendLine(safeText(line));
+                }
+            }
+        } catch (IllegalArgumentException e) {
+            player.sendLine("Unable to use @program: " + safeText(e.getMessage()));
+        } catch (SQLException e) {
+            LOG.log(Level.WARNING, "Unable to operate on script", e);
+            player.sendLine("Unable to operate on script; see server log.");
+        }
+    }
+
+    private void resumeEditor(Player player) throws SQLException, IOException {
+        EditorSession session;
+        synchronized (editors) {
+            session = editors.get(player.actor);
+            if (session == null) {
+                throw new IllegalArgumentException("This persona has no editor to resume.");
+            }
+            if (session.attached != null) {
+                throw new IllegalArgumentException("The editor is already attached to another connection.");
+            }
+        }
+        world.openScript(player.actor, "#" + session.editor.script);
+        synchronized (editors) {
+            if (editors.get(player.actor) != session || session.attached != null) {
+                throw new IllegalArgumentException("The editor is no longer available.");
+            }
+            session.attached = player;
+            player.editor = session;
+        }
+        player.sendLine("Resumed editing " + safeText(session.editor.name) + ". Use .h for help.");
+    }
+
+    private void editorInput(Player player, TelnetConnection.InputLine line) throws IOException {
+        if (line.truncated() || line.rejected()) {
+            player.sendLine("Editor input rejected: line was truncated or contained unsupported characters.");
+            return;
+        }
+        EditorSession session = player.editor;
+        try {
+            ScriptEditor.Result result = session.editor.input(line.text());
+            for (String output : result.lines()) {
+                player.sendLine(output);
+            }
+            if (result.action() == ScriptEditor.Action.SAVE || result.action() == ScriptEditor.Action.END) {
+                world.saveScript(player.actor, session.editor.script, session.editor.language, session.editor.source());
+                player.sendLine(result.action() == ScriptEditor.Action.SAVE ? "Draft saved." : "Draft saved; editor closed.");
+            } else if (result.action() == ScriptEditor.Action.ABORT) {
+                player.sendLine("Editor aborted; changes since the last save were discarded.");
+            }
+            if (result.action() == ScriptEditor.Action.END || result.action() == ScriptEditor.Action.ABORT) {
+                synchronized (editors) {
+                    editors.remove(player.actor, session);
+                    player.editor = null;
+                }
+            }
+        } catch (IllegalArgumentException e) {
+            player.sendLine("Editor: " + safeText(e.getMessage()));
+        } catch (SQLException e) {
+            LOG.log(Level.WARNING, "Unable to save script draft", e);
+            player.sendLine("Unable to save draft; editor remains open. See server log.");
+        }
+    }
+
+    private void disconnectEditor(Player player) {
+        synchronized (editors) {
+            int remaining = personaConnections.get(player.actor) - 1;
+            EditorSession session = editors.get(player.actor);
+            if (remaining == 0) {
+                personaConnections.remove(player.actor);
+                editors.remove(player.actor);
+            } else {
+                personaConnections.put(player.actor, remaining);
+                if (session != null && session.attached == player) {
+                    session.attached = null;
+                }
+            }
+            player.editor = null;
         }
     }
 
@@ -468,6 +604,7 @@ final class MudServer implements Closeable {
         final ClientOutput output;
         final ResponseBuffer response = new ResponseBuffer(ClientOutput.MAX_QUEUED_CHARS);
         UUID actor;
+        EditorSession editor;
 
         Player(Socket socket) throws IOException {
             this.connection = new TelnetConnection(socket.getInputStream(), socket.getOutputStream());
@@ -480,6 +617,16 @@ final class MudServer implements Closeable {
 
         void flush(boolean finish) throws IOException {
             output.response(response.take(), finish);
+        }
+    }
+
+    private static final class EditorSession {
+        final ScriptEditor editor;
+        Player attached;
+
+        EditorSession(ScriptEditor editor, Player attached) {
+            this.editor = editor;
+            this.attached = attached;
         }
     }
 }

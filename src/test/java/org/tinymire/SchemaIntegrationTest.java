@@ -115,6 +115,9 @@ public class SchemaIntegrationTest {
             SELECT count(*) FROM script_revisions
             WHERE source_code='first draft' AND language='JS' AND version_label='v1'
             """));
+        execute("DELETE FROM script_revisions WHERE version_label='v1'");
+        assertEquals(1, scalar("SELECT count(*) FROM script_revisions"));
+        assertTransactionFails("DELETE FROM script_revisions");
         execute("SELECT recycle_world_object((SELECT id FROM objects WHERE dbref=10))");
         assertEquals(0, scalar("SELECT count(*) FROM script_revisions"));
     }
@@ -179,6 +182,12 @@ public class SchemaIntegrationTest {
             UPDATE scripts SET published_revision_id=(SELECT revision_id FROM script_revisions)
             WHERE object_id=(SELECT id FROM objects WHERE dbref=11)
             """);
+        execute(resource("/db/script-revision-deletion-migration.sql"));
+        execute("SELECT publish_script((SELECT id FROM objects WHERE dbref=10), 'v2')");
+        execute("DELETE FROM script_revisions WHERE version_label='v1'");
+        assertEquals(1, scalar("SELECT count(*) FROM script_revisions"));
+        assertTransactionFails("UPDATE script_revisions SET source_code='changed'");
+        assertTransactionFails("DELETE FROM script_revisions");
     }
 
     private void createScripts() throws Exception {

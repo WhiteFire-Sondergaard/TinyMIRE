@@ -343,7 +343,7 @@ final class ExperimentalBuilding {
         }
     }
 
-    private static UUID create(Connection connection, UUID actor, String type, String name, UUID location)
+    static UUID create(Connection connection, UUID actor, String type, String name, UUID location)
             throws SQLException {
         try (PreparedStatement insert = connection.prepareStatement("""
                 INSERT INTO objects (object_type, name, owner_id, location_id)
@@ -360,7 +360,7 @@ final class ExperimentalBuilding {
         }
     }
 
-    private static void insertDetail(Connection connection, String table, UUID id, UUID home) throws SQLException {
+    static void insertDetail(Connection connection, String table, UUID id, UUID home) throws SQLException {
         String columns = home == null ? "(object_id) VALUES (?)" : "(object_id, home_id) VALUES (?, ?)";
         try (PreparedStatement insert = connection.prepareStatement("INSERT INTO " + table + " " + columns)) {
             insert.setObject(1, id);
@@ -446,7 +446,7 @@ final class ExperimentalBuilding {
         return value;
     }
 
-    private static String validName(String name, boolean aliases) {
+    static String validName(String name, boolean aliases) {
         required(name, "Specify an object name.");
         String[] parts = aliases ? name.split(";", -1) : new String[] {name};
         for (String part : parts) {

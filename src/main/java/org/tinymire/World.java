@@ -8,6 +8,8 @@ import java.util.UUID;
 interface World {
     record Room(String persona, String name, String description, List<String> exits) { }
     record RoomAudience(UUID room, String speaker, List<UUID> recipients) { }
+    enum ScriptLanguage { JS, MUF, MPI }
+    record ScriptDraft(UUID id, String name, ScriptLanguage language, String source) { }
     enum MoveResult { MOVED, NOT_FOUND, AMBIGUOUS, UNAVAILABLE, DENIED }
 
     Optional<UUID> findPersona(String name) throws SQLException;
@@ -16,6 +18,9 @@ interface World {
     List<String> examine(UUID actor, String target, String pattern) throws SQLException;
     String changeProperty(UUID actor, PropertyCommand command) throws SQLException;
     String build(UUID actor, String command, String argument) throws SQLException;
+    List<String> scriptCommand(UUID actor, String option, String target, String argument) throws SQLException;
+    ScriptDraft openScript(UUID actor, String target) throws SQLException;
+    void saveScript(UUID actor, UUID script, ScriptLanguage language, String source) throws SQLException;
     RoomAudience roomAudience(UUID actor) throws SQLException;
     void authorizeNotification(UUID actor, UUID target) throws SQLException;
 }

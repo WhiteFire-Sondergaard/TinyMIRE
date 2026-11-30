@@ -36,6 +36,7 @@ commands may do so.
 | `@unlink <object>` | After connecting |
 | `@teleport [<object>=]<destination>` | After connecting |
 | `@attach <action>=<source>` | After connecting |
+| `@program #<option> ...` | After connecting |
 | `quit` | Before and after connecting |
 
 ## `help`
@@ -320,6 +321,67 @@ a room, or the owner for a script). Containment cycles are rejected.
 `@attach` moves an exit or action to a room, thing, or persona. Use it rather
 than `@teleport` for exits. Inherited exits and actions attached to non-room
 objects do not execute yet.
+
+## `@program`
+
+```text
+@program #create <name>
+@program #edit <script>
+@program #resume
+@program #list <script>[=<start> [<end>]]
+@program #versions <script>[=<offset>]
+@program #show <script>=<label-or-#uuid>[=<start> [<end>]]
+@program #publish <script>[=<label>]
+@program #restore <script>=<label-or-#uuid>
+@program #drop <script>=<label-or-#uuid>
+```
+
+Creation makes an unpublished JavaScript script carried by the persona; it
+does not enter the editor. Object matching is the same as `examine`. Edit opens
+the saved draft in a persona-owned in-memory buffer; other connected clients
+remain in normal command mode. If the editing connection disconnects, another
+connection for that persona can use `#resume`. When the last connection
+disconnects, unsaved changes are discarded. Only one connection at a time can
+use a persona's editor. Different personas can edit the same script: **the
+last save wins**, including after a restore.
+
+In the editor, ordinary input is inserted at the current position. Leading
+spaces and trailing spaces are preserved, tabs expand as described in
+[usage](usage.md#telnet-input), and leading `"` and `:` are literal.
+Enter `..` to insert a literal leading `.`. Commands are:
+
+| Editor command | Effect |
+| --- | --- |
+| `.h` | Show editor help. |
+| `.i [line]` | Set insertion position before a line; `$` appends. |
+| `.p [start [end]]` | List numbered lines; no arguments lists the first 100. |
+| `.l [start [end]]` | List lines without numbers. |
+| `.del [start [end]]` | Delete a range, or the current line. |
+| `.save` | Save the draft and remain in the editor. |
+| `.end` | Save the draft and exit. |
+| `.abort` | Exit without saving changes since the last `.save`. |
+
+Line numbers start at 1; `^` is the first line, `$` is the last line when
+listing or deleting, and `.` is the current position. Listings are limited to
+100 lines per request. Blank lines and the existing final newline are
+preserved. Lines rejected for truncation or unsupported input do not change
+the buffer. A save error leaves the editor open.
+
+Draft source is limited to 1 MiB, counting line-feed separators, and 4096
+printable ASCII characters per line. Existing source outside those limits or
+containing unsupported characters cannot be edited or listed by this
+prototype; it is not silently rewritten. The database itself does not enforce
+these limits.
+
+`#list` shows the saved draft; `#versions` lists 50 revisions per page and
+accepts a zero-based offset. `#show` lists a revision's source using a label
+or the full revision UUID prefixed with `#`. Labels are case-sensitive,
+unique within a script, and optional; command-created labels cannot contain
+`=` or start with `#`. `#publish` snapshots the **saved** draft, without
+JavaScript syntax validation. `#restore` copies a revision's language and
+source to the draft without publishing. `#drop` permanently deletes a
+non-current revision; the published revision cannot be dropped. A deleted
+revision's label becomes available for reuse. No code executes yet.
 
 ## `quit`
 

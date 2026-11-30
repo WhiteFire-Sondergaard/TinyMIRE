@@ -394,15 +394,12 @@ ALTER TABLE scripts ADD CONSTRAINT scripts_published_revision_fk
 CREATE OR REPLACE FUNCTION trg_guard_script_revision()
 RETURNS TRIGGER AS $$
 BEGIN
-    IF TG_OP = 'UPDATE' OR EXISTS (SELECT 1 FROM scripts WHERE object_id = OLD.script_id) THEN
-        RAISE EXCEPTION 'Published script revisions are immutable';
-    END IF;
-    RETURN OLD;
+    RAISE EXCEPTION 'Published script revisions are immutable';
 END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER before_change_script_revision
-    BEFORE UPDATE OR DELETE ON script_revisions
+    BEFORE UPDATE ON script_revisions
     FOR EACH ROW EXECUTE FUNCTION trg_guard_script_revision();
 
 CREATE OR REPLACE FUNCTION publish_script(p_script_id UUID, p_version_label TEXT DEFAULT NULL)

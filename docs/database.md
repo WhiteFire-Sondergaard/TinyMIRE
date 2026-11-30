@@ -102,16 +102,19 @@ and draft edits serialize on that row. The optional label is case-sensitive,
 unique within the script, and must be nonempty without surrounding spaces; it
 is an opaque label, not a version-resolution policy. A foreign key prevents a
 script from selecting another script's revision. Revision rows cannot be
-changed or individually deleted while their script exists; recycling the
-script deletes its revision history. SQL callers can select an existing
+changed, but non-current revisions can be deleted; a foreign key prevents
+deleting the current revision. Recycling the script deletes its history.
+SQL callers can select an existing
 revision of the same script by updating the pointer; no rollback interface or
 authorization is implemented. Failed publication leaves the pointer and
 history unchanged when its transaction is rolled back.
 
-These are storage primitives, not an in-game editor, runtime, scheduler,
-permission system, or quota. Direct database access must be trusted; future
-server APIs must authorize publication and other changes. The JS, MPI, and MUF
-enum values do not implement any runtime.
+The prototype has an in-game editor and revision commands, described in
+[built-in commands](builtin-commands.md#program). Its permissions are
+permissive, its source size limit is enforced by the application rather than
+the database, and there is no runtime, scheduler, or version-history quota.
+Direct database access must be trusted. The JS, MPI, and MUF enum values do
+not implement any runtime.
 
 `object_properties` stores one typed value per object and property path:
 

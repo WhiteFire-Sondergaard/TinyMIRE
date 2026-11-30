@@ -81,6 +81,45 @@ final class ExperimentalWorld implements World {
     }
 
     @Override
+    public List<String> scriptCommand(UUID actor, String option, String target, String argument) throws SQLException {
+        try (Connection connection = database.connect()) {
+            connection.setAutoCommit(false);
+            try {
+                if (option.equals("create")) {
+                    ExperimentalBuilding.lockStructure(connection);
+                }
+                requirePersona(connection, actor, false);
+                List<String> result = ExperimentalScripts.command(connection, actor, option, target, argument, authorization);
+                connection.commit();
+                return result;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
+    @Override
+    public ScriptDraft openScript(UUID actor, String target) throws SQLException {
+        try (Connection connection = database.connect()) {
+            requirePersona(connection, actor, false);
+            return ExperimentalScripts.open(connection, actor, target, authorization);
+        }
+    }
+
+    @Override
+    public void saveScript(UUID actor, UUID script, ScriptLanguage language, String source) throws SQLException {
+        try (Connection connection = database.connect()) {
+            requirePersona(connection, actor, false);
+            ExperimentalScripts.save(connection, actor, script, language, source, authorization);
+        }
+    }
+
+    @Override
     public Optional<UUID> findPersona(String name) throws SQLException {
         try (Connection connection = database.connect();
                 PreparedStatement statement = connection.prepareStatement("""

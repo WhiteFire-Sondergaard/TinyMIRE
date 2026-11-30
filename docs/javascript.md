@@ -203,9 +203,9 @@ handlers: structured arguments, a server-created context, an explicit result
 or response stream, and typed errors. Allow reusable libraries with named
 exports and documented versions. ES module `import`/`export` is a promising
 fit, using a TinyMIRE-controlled resolver rather than unrestricted filesystem
-or package access. Script objects now have database storage for editable drafts
-and immutable published revisions (see [database](database.md)); there is no
-in-game publishing interface yet. Decide how scripts are discovered and pinned,
+or package access. Script objects now have database storage and prototype
+in-game commands for editable drafts and published revisions (see
+[built-in commands](builtin-commands.md#program)). Decide how scripts are discovered and pinned,
 and how publication and calls are authorized. Use scoped logging,
 diagnostics and source locations without exposing private input or other
 users' data.

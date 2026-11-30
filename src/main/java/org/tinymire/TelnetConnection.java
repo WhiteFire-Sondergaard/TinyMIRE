@@ -25,13 +25,18 @@ final class TelnetConnection {
         this.output = output;
     }
 
-    record InputLine(String text, boolean truncated) { }
+    record InputLine(String text, boolean truncated, boolean rejected) {
+        InputLine(String text, boolean truncated) {
+            this(text, truncated, false);
+        }
+    }
 
     InputLine readLine() throws IOException {
         byte[] line = new byte[MAX_LINE_BYTES];
         int length = 0;
         boolean pendingCr = false;
         boolean truncated = false;
+        boolean rejected = false;
         while (true) {
             int value = readDataByte();
             if (value == -1) {
@@ -40,13 +45,17 @@ final class TelnetConnection {
             if (pendingCr) {
                 pendingCr = false;
                 if (value == '\n') {
-                    return new InputLine(new String(line, 0, length, StandardCharsets.US_ASCII), truncated);
+                    return new InputLine(new String(line, 0, length, StandardCharsets.US_ASCII), truncated, rejected);
                 }
+                if (value == 0) {
+                    continue;
+                }
+                rejected = true;
             }
             if (value == '\r') {
                 pendingCr = true;
             } else if (value == '\n') {
-                return new InputLine(new String(line, 0, length, StandardCharsets.US_ASCII), truncated);
+                return new InputLine(new String(line, 0, length, StandardCharsets.US_ASCII), truncated, rejected);
             } else if (value == '\b' || value == 127) {
                 if (length > 0) {
                     length--;
@@ -66,6 +75,8 @@ final class TelnetConnection {
                 } else {
                     truncated = true;
                 }
+            } else {
+                rejected = true;
             }
         }
     }

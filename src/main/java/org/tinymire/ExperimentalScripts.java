@@ -1,0 +1,258 @@
+package org.tinymire;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+final class ExperimentalScripts {
+    private record Script(UUID id, String name, World.ScriptLanguage language, String source, UUID published) { }
+    private record Revision(UUID id, String source, String language) { }
+
+    private ExperimentalScripts() { }
+
+    static List<String> command(Connection connection, UUID actor, String option, String target,
+            String argument, WorldAuthorization authorization) throws SQLException {
+        if (option.equals("create")) {
+            if (!argument.isEmpty()) {
+                throw new IllegalArgumentException("Use @program #create <name>.");
+            }
+            String name = ExperimentalBuilding.validName(target, false);
+            authorize(authorization, actor, actor, "create_script");
+            UUID id = ExperimentalBuilding.create(connection, actor, "SCRIPT", name, actor);
+            ExperimentalBuilding.insertDetail(connection, "scripts", id, null);
+            try (PreparedStatement query = connection.prepareStatement("SELECT dbref FROM objects WHERE id=?")) {
+                query.setObject(1, id);
+                try (ResultSet rows = query.executeQuery()) {
+                    rows.next();
+                    return List.of("Script created: " + name + "(#" + rows.getLong(1) + ").");
+                }
+            }
+        }
+        boolean modifies = option.equals("publish") || option.equals("restore") || option.equals("drop");
+        Script script = resolve(connection, actor, target, modifies);
+        String action = switch (option) {
+            case "list", "show", "versions" -> "read_script";
+            case "restore" -> "edit_script";
+            case "publish" -> "publish_script";
+            case "drop" -> "drop_script_revision";
+            default -> throw new IllegalArgumentException("Unknown @program option.");
+        };
+        authorize(authorization, actor, script.id(), action);
+        if (option.equals("restore")) {
+            authorize(authorization, actor, script.id(), "read_script");
+        }
+        return switch (option) {
+            case "list" -> ScriptText.display(script.source(), argument, true);
+            case "versions" -> versions(connection, script, argument);
+            case "show" -> {
+                int equals = argument.indexOf('=');
+                String version = (equals < 0 ? argument : argument.substring(0, equals)).trim();
+                String range = equals < 0 ? "" : argument.substring(equals + 1).trim();
+                yield ScriptText.display(revision(connection, script.id(), version).source(), range, true);
+            }
+            case "publish" -> publish(connection, script, argument);
+            case "restore" -> restore(connection, script, argument);
+            case "drop" -> drop(connection, script, argument);
+            default -> throw new IllegalArgumentException("Unknown @program option.");
+        };
+    }
+
+    static World.ScriptDraft open(Connection connection, UUID actor, String target,
+            WorldAuthorization authorization) throws SQLException {
+        Script script = resolve(connection, actor, target, false);
+        authorize(authorization, actor, script.id(), "read_script");
+        authorize(authorization, actor, script.id(), "edit_script");
+        return new World.ScriptDraft(script.id(), script.name(), script.language(), script.source());
+    }
+
+    static void save(Connection connection, UUID actor, UUID id, World.ScriptLanguage language, String source,
+            WorldAuthorization authorization) throws SQLException {
+        ScriptText.validate(source);
+        authorize(authorization, actor, id, "edit_script");
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE scripts SET source_code=?, language=CAST(? AS script_language_enum) WHERE object_id=?")) {
+            update.setString(1, source);
+            update.setString(2, language.name());
+            update.setObject(3, id);
+            if (update.executeUpdate() != 1) {
+                throw new IllegalArgumentException("Script no longer exists.");
+            }
+        }
+    }
+
+    private static Script resolve(Connection connection, UUID actor, String target, boolean lock) throws SQLException {
+        if (target.isBlank()) {
+            throw new IllegalArgumentException("Specify a script.");
+        }
+        ExperimentalExamine.Target resolved = ExperimentalExamine.resolve(connection, actor, target);
+        if (resolved.error() != null) {
+            throw new IllegalArgumentException(resolved.error());
+        }
+        String sql = "SELECT o.name, s.language::text, s.source_code, s.published_revision_id FROM scripts s "
+                + "JOIN objects o ON o.id=s.object_id WHERE s.object_id=?" + (lock ? " FOR UPDATE OF s" : "");
+        try (PreparedStatement query = connection.prepareStatement(sql)) {
+            query.setObject(1, resolved.id());
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) {
+                    throw new IllegalArgumentException("That object is not a script.");
+                }
+                return new Script(resolved.id(), rows.getString(1), World.ScriptLanguage.valueOf(rows.getString(2)),
+                        rows.getString(3), rows.getObject(4, UUID.class));
+            }
+        }
+    }
+
+    private static List<String> publish(Connection connection, Script script, String label) throws SQLException {
+        ScriptText.validate(script.source());
+        if (label.indexOf('=') >= 0 || label.startsWith("#")) {
+            throw new IllegalArgumentException("A version label cannot contain '=' or start with '#'.");
+        }
+        for (int i = 0; i < label.length(); i++) {
+            if (label.charAt(i) < 32 || label.charAt(i) > 126) {
+                throw new IllegalArgumentException("A version label must use printable ASCII.");
+            }
+        }
+        if (!label.isEmpty()) {
+            try (PreparedStatement query = connection.prepareStatement(
+                    "SELECT 1 FROM script_revisions WHERE script_id=? AND version_label=?")) {
+                query.setObject(1, script.id());
+                query.setString(2, label);
+                try (ResultSet rows = query.executeQuery()) {
+                    if (rows.next()) {
+                        throw new IllegalArgumentException("That version label is already in use.");
+                    }
+                }
+            }
+        }
+        try (PreparedStatement query = connection.prepareStatement("SELECT publish_script(?, ?)")) {
+            query.setObject(1, script.id());
+            query.setString(2, label.isEmpty() ? null : label);
+            try (ResultSet rows = query.executeQuery()) {
+                rows.next();
+                return List.of("Published revision #" + rows.getObject(1, UUID.class) + ".");
+            }
+        }
+    }
+
+    private static List<String> versions(Connection connection, Script script, String offsetText) throws SQLException {
+        int offset = 0;
+        if (!offsetText.isEmpty()) {
+            try {
+                offset = Integer.parseInt(offsetText);
+                if (offset < 0) {
+                    throw new NumberFormatException();
+                }
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Version offset must be a nonnegative integer.");
+            }
+        }
+        List<String> output = new ArrayList<>();
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT revision_id, version_label, published_at FROM script_revisions
+                WHERE script_id=? ORDER BY published_at DESC, revision_id DESC LIMIT 51 OFFSET ?
+                """)) {
+            query.setObject(1, script.id());
+            query.setInt(2, offset);
+            try (ResultSet rows = query.executeQuery()) {
+                while (rows.next()) {
+                    if (output.size() == 50) {
+                        output.add("More versions: use offset " + ((long) offset + 50) + ".");
+                        return output;
+                    }
+                    UUID id = rows.getObject(1, UUID.class);
+                    String label = rows.getString(2);
+                    output.add("#" + id + (id.equals(script.published()) ? " [published]" : "")
+                            + (label == null ? "" : " label=" + safeLabel(label))
+                            + " " + rows.getObject(3));
+                }
+            }
+        }
+        output.add(output.isEmpty() ? "No versions." : "End of versions.");
+        return output;
+    }
+
+    private static String safeLabel(String label) {
+        StringBuilder safe = new StringBuilder();
+        for (int i = 0; i < label.length() && i < 120; i++) {
+            char c = label.charAt(i);
+            safe.append(c >= 32 && c <= 126 ? c : '?');
+        }
+        if (label.length() > 120) {
+            safe.append("...");
+        }
+        return safe.toString();
+    }
+
+    private static Revision revision(Connection connection, UUID script, String reference) throws SQLException {
+        if (reference.isEmpty()) {
+            throw new IllegalArgumentException("Specify a version label or #UUID.");
+        }
+        boolean uuid = reference.startsWith("#");
+        UUID id = null;
+        if (uuid) {
+            try {
+                id = UUID.fromString(reference.substring(1));
+                if (!id.toString().equalsIgnoreCase(reference.substring(1))) {
+                    throw new IllegalArgumentException("Invalid revision UUID.");
+                }
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Invalid revision UUID.");
+            }
+        }
+        String sql = "SELECT revision_id, source_code, language::text FROM script_revisions WHERE script_id=? AND "
+                + (uuid ? "revision_id=?" : "version_label=?");
+        try (PreparedStatement query = connection.prepareStatement(sql)) {
+            query.setObject(1, script);
+            if (uuid) {
+                query.setObject(2, id);
+            } else {
+                query.setString(2, reference);
+            }
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) {
+                    throw new IllegalArgumentException("Version not found.");
+                }
+                return new Revision(rows.getObject(1, UUID.class), rows.getString(2), rows.getString(3));
+            }
+        }
+    }
+
+    private static List<String> restore(Connection connection, Script script, String reference) throws SQLException {
+        Revision revision = revision(connection, script.id(), reference);
+        ScriptText.validate(revision.source());
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE scripts SET source_code=?, language=CAST(? AS script_language_enum) WHERE object_id=?")) {
+            update.setString(1, revision.source());
+            update.setString(2, revision.language());
+            update.setObject(3, script.id());
+            update.executeUpdate();
+        }
+        return List.of("Revision restored to draft; it has not been published.");
+    }
+
+    private static List<String> drop(Connection connection, Script script, String reference) throws SQLException {
+        Revision revision = revision(connection, script.id(), reference);
+        if (revision.id().equals(script.published())) {
+            throw new IllegalArgumentException("Cannot drop the currently published revision.");
+        }
+        try (PreparedStatement delete = connection.prepareStatement(
+                "DELETE FROM script_revisions WHERE script_id=? AND revision_id=?")) {
+            delete.setObject(1, script.id());
+            delete.setObject(2, revision.id());
+            if (delete.executeUpdate() != 1) {
+                throw new SQLException("Script revision no longer exists");
+            }
+        }
+        return List.of("Revision dropped.");
+    }
+
+    private static void authorize(WorldAuthorization authorization, UUID actor, UUID target, String action) {
+        if (!authorization.allows(actor, target, action)) {
+            throw new IllegalArgumentException("Permission denied.");
+        }
+    }
+}

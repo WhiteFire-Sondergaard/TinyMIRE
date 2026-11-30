@@ -40,7 +40,7 @@ public class TelnetConnectionTest {
         TelnetConnection connection = new TelnetConnection(
                 new ByteArrayInputStream(input), new ByteArrayOutputStream());
         assertEquals(new TelnetConnection.InputLine("ab", false), connection.readLine());
-        assertEquals(new TelnetConnection.InputLine("", false), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("", false, true), connection.readLine());
         assertNull(connection.readLine());
     }
 
@@ -69,7 +69,7 @@ public class TelnetConnectionTest {
         for (int value = 32; value <= 126; value++) {
             printable.append((char) value);
         }
-        assertEquals(new TelnetConnection.InputLine(printable.toString(), false), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine(printable.toString(), false, true), connection.readLine());
         assertEquals(new TelnetConnection.InputLine("ab  e", false), connection.readLine());
         assertNull(connection.readLine());
     }

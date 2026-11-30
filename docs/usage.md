@@ -175,8 +175,16 @@ psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/script-revisions-migration.s
 ```
 
 It preserves existing script source and language as drafts and leaves every
-script unpublished. It does not provide in-game publishing or script execution.
-Do not apply it to a real world or shared database.
+script unpublished. After applying it, or if your disposable database already
+has the earlier revision storage, apply this additional migration once:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/script-revision-deletion-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+The second migration permits deletion of non-current revisions while
+protecting the published revision. Neither migration runs automatically.
+Do not apply them to a real world or shared database.
 
 The read-only `examine` command shows object details, or lists properties
 using TinyMUCK-style patterns:

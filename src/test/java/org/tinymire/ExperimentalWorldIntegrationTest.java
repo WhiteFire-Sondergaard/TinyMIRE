@@ -87,6 +87,121 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test
+    public void scriptDraftsAndVersionsCanBePublishedRestoredAndDropped() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        UUID actor = actor();
+        assertTrue(world.scriptCommand(actor, "create", "demo", "").getFirst().contains("Script created"));
+        World.ScriptDraft first = world.openScript(actor, "demo");
+        World.ScriptDraft second = world.openScript(actor, "demo");
+        world.saveScript(actor, first.id(), first.language(), "one\n");
+        world.saveScript(actor, second.id(), World.ScriptLanguage.MPI, "two\n");
+        assertEquals("two\n", world.openScript(actor, "demo").source());
+        world.scriptCommand(actor, "publish", "demo", "v1");
+        world.saveScript(actor, first.id(), first.language(), "three\n");
+        world.scriptCommand(actor, "publish", "demo", "v2");
+        assertEquals(List.of("1: two", "Listed lines 1-1 of 1."),
+                world.scriptCommand(actor, "show", "demo", "v1"));
+        assertTrue(world.scriptCommand(actor, "versions", "demo", "").getFirst().contains("[published] label=v2"));
+        world.scriptCommand(actor, "restore", "demo", "v1");
+        assertEquals("two\n", world.openScript(actor, "demo").source());
+        assertEquals(World.ScriptLanguage.MPI, world.openScript(actor, "demo").language());
+        assertTrue(world.scriptCommand(actor, "versions", "demo", "").getFirst().contains("[published] label=v2"));
+        world.saveScript(actor, first.id(), first.language(), "stale editor\n");
+        assertEquals(World.ScriptLanguage.JS, world.openScript(actor, "demo").language());
+        assertThrowsScriptError(() -> world.scriptCommand(actor, "drop", "demo", "v2"), "currently published");
+        world.scriptCommand(actor, "drop", "demo", "v1");
+        assertThrowsScriptError(() -> world.scriptCommand(actor, "show", "demo", "v1"), "Version not found");
+        assertThrowsScriptError(() -> world.scriptCommand(actor, "publish", "demo", "v2"), "already in use");
+        String published = world.scriptCommand(actor, "publish", "demo", "").getFirst();
+        String reference = published.substring("Published revision ".length(), published.length() - 1);
+        assertEquals(List.of("1: stale editor", "Listed lines 1-1 of 1."),
+                world.scriptCommand(actor, "show", "demo", reference));
+        assertThrowsScriptError(() -> world.scriptCommand(actor, "drop", "demo", reference), "currently published");
+        world.scriptCommand(actor, "drop", "demo", "v2");
+        ExperimentalWorld denied = new ExperimentalWorld(database, (a, t, action) -> false);
+        assertThrowsScriptError(() -> denied.openScript(actor, "demo"), "Permission denied");
+    }
+
+    @Test(timeout = 15000)
+    public void editorRetainsPersonaSessionUntilLastConnectionDisconnects() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        world.scriptCommand(actor(), "create", "demo", "");
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 3), world);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket first = connect(server); Socket second = connect(server)) {
+            readUntil(first, "Connect with: connect <persona> <password>\r\n");
+            readUntil(second, "Connect with: connect <persona> <password>\r\n");
+            command(first, "connect Explorer ignored");
+            command(second, "connect Explorer ignored");
+            send(first, "@program #edit demo\n");
+            readUntil(first, "Editing demo. Use .h for help.\r\n");
+            send(first, "\t  text  \n..dot\n\"quote\n:colon\n.save\n");
+            readUntil(first, "Draft saved.\r\n");
+            assertEquals("      text  \n.dot\n\"quote\n:colon\n", world.openScript(actor(), "demo").source());
+            send(first, "not saved\n");
+            first.shutdownOutput();
+            while (first.getInputStream().read() != -1) { }
+            send(second, "@program #resume\n");
+            readUntil(second, "Resumed editing demo. Use .h for help.\r\n");
+            send(second, ".p 1 5\n");
+            assertTrue(readUntil(second, "Listed lines 1-5 of 5.\r\n").contains("5: not saved\r\n"));
+            second.getOutputStream().write(new byte[] {'b', 'a', 'd', 27, 'x', '\n'});
+            second.getOutputStream().flush();
+            readUntil(second, "Editor input rejected: line was truncated or contained unsupported characters.\r\n");
+            send(second, "x".repeat(4097) + "\n");
+            readUntil(second, "Editor input rejected: line was truncated or contained unsupported characters.\r\n");
+            send(second, ".abort\n");
+            readUntil(second, "Editor aborted; changes since the last save were discarded.\r\n");
+            assertEquals("      text  \n.dot\n\"quote\n:colon\n", world.openScript(actor(), "demo").source());
+            send(second, "@program #edit demo\n");
+            readUntil(second, "Editing demo. Use .h for help.\r\n");
+            send(second, "discard on disconnect\n");
+            second.shutdownOutput();
+            while (second.getInputStream().read() != -1) { }
+            try (Socket third = connect(server)) {
+                readUntil(third, "Connect with: connect <persona> <password>\r\n");
+                command(third, "connect Explorer ignored");
+                assertTrue(command(third, "@program #resume").contains("no editor to resume"));
+                assertTrue(command(third, "@program #publish demo=v1").contains("Published revision"));
+                assertTrue(command(third, "@program #show demo=v1=2 3").contains("2: .dot\r\n3: \"quote"));
+                assertTrue(command(third, "@program #drop demo=v1").contains("currently published"));
+            }
+            assertEquals("      text  \n.dot\n\"quote\n:colon\n", world.openScript(actor(), "demo").source());
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
+    private interface ScriptOperation {
+        void run() throws SQLException;
+    }
+
+    private static void assertThrowsScriptError(ScriptOperation operation, String message) throws SQLException {
+        try {
+            operation.run();
+            fail("Expected script operation to fail");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains(message));
+        }
+    }
+
+    private static void send(Socket socket, String text) throws IOException {
+        socket.getOutputStream().write(text.getBytes(StandardCharsets.US_ASCII));
+        socket.getOutputStream().flush();
+    }
+
+    @Test
     public void refusesInvalidAmbiguousAndDeniedMovesWithoutChangingLocation() throws Exception {
         execute(admin, resource("/db/experimental-world.sql"));
         assertEquals(ExperimentalWorld.MoveResult.NOT_FOUND, world.move(actor(), "unknown"));

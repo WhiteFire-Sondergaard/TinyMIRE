@@ -18,19 +18,20 @@ the appropriate invoker, effective principal, trigger, and request context
 according to explicit rules. User code must not forge or silently escalate
 those identities.
 
-Interactive input for a running program or editor must be routed separately
-from ordinary commands, before command parsing strips leading whitespace or
-interprets punctuation shortcuts. Preserve the accepted line's leading and
-trailing spaces, including spaces produced by tab expansion. Editors must
-not silently save truncated or rejected input. Neither interactive routing
-nor a source editor is implemented yet.
+The prototype script editor routes input separately from ordinary commands,
+before command parsing strips leading whitespace or interprets punctuation.
+It preserves accepted leading and trailing spaces and rejects truncated or
+unsupported editor lines. Future interactive program input needs an explicit
+equivalent routing and validation contract; it is not implemented yet.
 
 When scheduling is implemented, a new scheduled execution should select the
 script's published revision when it starts. An already-running or suspended
 execution, including one in a delay, should continue with the revision it
 loaded. Revision storage exists, but this execution behavior is not yet
 implemented; deletion, restart recovery, and dependency resolution still need
-explicit policies.
+explicit policies. Before running scripts, deletion must not break executions
+that still need a revision or a dependency; either retain the necessary
+snapshots for their lifetime or prevent deletion while they are needed.
 
 How JavaScript executes is undecided. Questions include native threads versus
 cooperative scheduling, whether user code can run concurrently, isolation
