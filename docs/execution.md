@@ -18,6 +18,13 @@ the appropriate invoker, effective principal, trigger, and request context
 according to explicit rules. User code must not forge or silently escalate
 those identities.
 
+Interactive input for a running program or editor must be routed separately
+from ordinary commands, before command parsing strips leading whitespace or
+interprets punctuation shortcuts. Preserve the accepted line's leading and
+trailing spaces, including spaces produced by tab expansion. Editors must
+not silently save truncated or rejected input. Neither interactive routing
+nor a source editor is implemented yet.
+
 When scheduling is implemented, a new scheduled execution should select the
 script's published revision when it starts. An already-running or suspended
 execution, including one in a delay, should continue with the revision it

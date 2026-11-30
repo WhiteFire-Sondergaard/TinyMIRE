@@ -300,14 +300,15 @@ subnegotiation, declining optional features and relying on client-side echo.
 It is not a complete implementation of every Telnet option.
 
 Command input follows C/POSIX `isprint()` behavior: printable ASCII bytes
-`0x20`–`0x7E` are accepted; Tab becomes one space; Backspace (`0x08`) and
-Delete (`0x7F`) remove the last accepted character, if any. Other bytes,
-including non-ASCII UTF-8 input, are ignored. CR LF or LF ends a command;
+`0x20`–`0x7E` are accepted; Tab expands to spaces up to the next four-column
+stop, counting accepted characters from the start of the line. Backspace
+(`0x08`) and Delete (`0x7F`) remove the last accepted character, if any.
+Other bytes, including non-ASCII UTF-8 input, are ignored. CR LF or LF ends a command;
 CR NUL is ignored. Output is UTF-8. A command may contain at most 4096
-accepted characters after editing. Additional printable characters are
-discarded until editing makes space; the completed line is executed and the
-client receives a truncation warning if any characters were discarded. The
-connection remains open.
+accepted characters after editing, including spaces produced by tabs.
+Additional characters are discarded until editing makes space; the completed
+line is executed and the client receives a truncation warning if any characters
+were discarded. The connection remains open.
 
 ## Tests
 

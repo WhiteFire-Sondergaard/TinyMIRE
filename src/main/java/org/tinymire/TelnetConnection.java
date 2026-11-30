@@ -15,6 +15,7 @@ final class TelnetConnection {
     private static final int SB = 250;
     private static final int SE = 240;
     private static final int MAX_LINE_BYTES = 4096;
+    private static final int TAB_WIDTH = 4;
 
     private final InputStream input;
     private final OutputStream output;
@@ -50,9 +51,18 @@ final class TelnetConnection {
                 if (length > 0) {
                     length--;
                 }
-            } else if (value == '\t' || (value >= 32 && value <= 126)) {
+            } else if (value == '\t') {
+                int spaces = TAB_WIDTH - length % TAB_WIDTH;
+                for (int i = 0; i < spaces; i++) {
+                    if (length < MAX_LINE_BYTES) {
+                        line[length++] = ' ';
+                    } else {
+                        truncated = true;
+                    }
+                }
+            } else if (value >= 32 && value <= 126) {
                 if (length < MAX_LINE_BYTES) {
-                    line[length++] = (byte) (value == '\t' ? ' ' : value);
+                    line[length++] = (byte) value;
                 } else {
                     truncated = true;
                 }

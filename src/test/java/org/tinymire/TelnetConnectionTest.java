@@ -70,8 +70,28 @@ public class TelnetConnectionTest {
             printable.append((char) value);
         }
         assertEquals(new TelnetConnection.InputLine(printable.toString(), false), connection.readLine());
-        assertEquals(new TelnetConnection.InputLine("ab e", false), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("ab  e", false), connection.readLine());
         assertNull(connection.readLine());
+    }
+
+    @Test
+    public void expandsTabsToFourColumnStopsAndPreservesSpaces() throws IOException {
+        String input = "\tA\tB  \n  a\tb\t\nabcd\t!\n";
+        TelnetConnection connection = new TelnetConnection(
+                new ByteArrayInputStream(input.getBytes(StandardCharsets.US_ASCII)), new ByteArrayOutputStream());
+        assertEquals(new TelnetConnection.InputLine("    A   B  ", false), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("  a b   ", false), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("abcd    !", false), connection.readLine());
+    }
+
+    @Test
+    public void tabsRespectTheExpandedLineLimit() throws IOException {
+        String input = "a".repeat(4095) + "\t\n" + "a".repeat(4096) + "\t\nnext\n";
+        TelnetConnection connection = new TelnetConnection(
+                new ByteArrayInputStream(input.getBytes(StandardCharsets.US_ASCII)), new ByteArrayOutputStream());
+        assertEquals(new TelnetConnection.InputLine("a".repeat(4095) + " ", false), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("a".repeat(4096), true), connection.readLine());
+        assertEquals(new TelnetConnection.InputLine("next", false), connection.readLine());
     }
 
     @Test
