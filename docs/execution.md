@@ -1,9 +1,9 @@
 # Execution, events, and scheduling
 
-**Status:** The starter has a server-internal execution-context foundation,
-but no user-code runtime, world event system, scheduler, or shell. The
-execution context and authority boundaries are described in
-[security](security.md).
+**Status:** The starter has a server-internal execution-context foundation
+and JavaScript runtime experiment, but no player-facing script execution,
+world event system, scheduler, or shell. The execution context and
+authority boundaries are described in [security](security.md).
 
 ## Legacy execution and the open concurrency question
 
@@ -37,11 +37,25 @@ from an active persona, optional existing trigger, and an enabled script's
 published revision. It snapshots the revision's source and language and
 selects the script owner as principal, including group owners. Its internal
 property read checks the principal and current jCasbin policy using stable
-UUIDs and reports denial with a typed exception. It is not exposed as a
-command or JavaScript API. Constructing a context is **not** permission to
-invoke a script: invocation authorization and trigger relationships must be
-implemented before connecting it to a runtime. Nested calls, budgets,
-cancellation, scheduling, and caller/exit-owner authority are not implemented.
+UUIDs and reports denial with a typed exception.
+
+An internal GraalJS Community experiment evaluates the pinned JavaScript
+revision in a fresh `UNTRUSTED` isolate with no filesystem or network access.
+Its `world.readProperty(uuid, path)` host method uses that same authorized
+property read; it returns `null` for an absent property or an object with
+read-only `type` and textual `value` fields. Denials are catchable exceptions.
+Output and error streams are captured and bounded. The provisional limits
+are 128 MiB per isolate, 16 MiB guest heap, one second of CPU time, 100,000
+statements, one thread, AST depth 100 and 16 KiB per output stream. They
+are test limits, not operational defaults. Exceptions and resource exhaustion
+propagate to the internal caller.
+
+There is no command, event, or other player-facing route to this runtime.
+Constructing a context is **not** permission to invoke a script: invocation
+authorization and trigger relationships must be implemented before exposing
+execution. The experiment does not provide reviewed OS isolation, a
+wall-clock deadline, cancellation of blocked host calls, modules, nested
+calls, scheduling, or caller/exit-owner authority.
 
 The prototype script editor routes input separately from ordinary commands,
 before command parsing strips leading whitespace or interprets punctuation.

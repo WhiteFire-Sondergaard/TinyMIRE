@@ -153,10 +153,10 @@ history unchanged when its transaction is rolled back.
 The prototype has an in-game editor and revision commands, described in
 [built-in commands](builtin-commands.md#program). Access requires control of
 the script or WIZARD authority. Its source size limit is enforced by the
-application rather than the database, and there is no runtime, scheduler, or
-version-history quota.
-Direct database access must be trusted. The JS, MPI, and MUF enum values do
-not implement any runtime.
+application rather than the database, and there is no player-facing runtime,
+scheduler, or version-history quota. Direct database access must be trusted.
+The JS, MPI, and MUF enum values do not themselves implement a runtime; the
+internal JavaScript experiment is described in [execution](execution.md).
 
 The planned revision eligibility for caller-context or exit-owner execution,
 and an exit's authority selection, are not stored yet. See

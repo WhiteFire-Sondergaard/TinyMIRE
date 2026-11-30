@@ -13,6 +13,8 @@ import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -31,6 +33,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import org.casbin.jcasbin.main.Enforcer;
 import org.casbin.jcasbin.model.Model;
+import org.graalvm.polyglot.PolyglotException;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -372,10 +375,21 @@ public class ExperimentalWorldIntegrationTest {
         assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, objectId("root"), "/anything"));
         assertThrows(IllegalArgumentException.class, () -> world.readScriptProperty(context, target, "/bad:name"));
 
+        world.saveScript(wizard, script, World.ScriptLanguage.JS,
+                "print(world.readProperty('" + target + "', '/_secret').value);");
+        world.scriptCommand(wizard, "publish", "#" + script, "");
+        ExecutionContext javascript = world.startScript(wizard, script, target);
+        JavaScriptRuntime runtime = new JavaScriptRuntime(world);
+        assertEquals("group secret\n", runtime.execute(javascript).standard());
+
         execute(admin, "UPDATE objects SET owner_id='" + groupB + "' WHERE id IN ('" + script + "', '" + target + "')");
         assertEquals(groupA, context.frame().principal());
         assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, target, "/_secret"));
+        PolyglotException denied = assertThrows(PolyglotException.class, () -> runtime.execute(javascript));
+        assertTrue(denied.isHostException());
+        assertTrue(denied.asHostException() instanceof ScriptPermissionException);
         assertEquals(groupB, world.startScript(wizard, script, null).frame().principal());
+        assertEquals("group secret\n", runtime.execute(world.startScript(wizard, script, null)).standard());
         execute(admin, "DELETE FROM objects WHERE id='" + groupA + "'");
         assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, target, "/integer"));
     }
@@ -398,6 +412,117 @@ public class ExperimentalWorldIntegrationTest {
         execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + wizard + "'");
         assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, explorer, "/public"));
         assertThrows(ScriptPermissionException.class, () -> world.startScript(explorer, script, null));
+    }
+
+    @Test(timeout = 30000)
+    public void javaScriptUsesPinnedSourceAndScriptOwnerPropertyPermissions() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        world.changeProperty(explorer, PropertyCommand.parse("me=/_secret:private", false));
+        world.changeProperty(explorer,
+                PropertyCommand.parse("me=int:/number:9223372036854775807", true));
+        world.changeProperty(wizard, PropertyCommand.parse("me=/_secret:wizard secret", false));
+        String source = """
+            const own = world.readProperty('%s', '/_secret');
+            if (own.type !== 'STRING' || own.value !== 'private') throw Error('wrong property');
+            const number = world.readProperty('%s', '/number');
+            if (number.type !== 'INTEGER' || number.value !== '9223372036854775807') throw Error('wrong integer');
+            if (world.readProperty('%s', '/missing') !== null) throw Error('missing property');
+            try {
+                world.readProperty('%s', '/_secret');
+                throw Error('permission was not checked');
+            } catch (e) {
+                if (e.message !== 'Property access denied.') throw e;
+            }
+            print('authorized');
+            console.error('sandbox');
+            """.formatted(explorer, explorer, explorer, wizard);
+        ExecutionContext pinned = publishJavaScript("RuntimeScript", explorer, wizard, source);
+        JavaScriptRuntime runtime = new JavaScriptRuntime(world);
+        assertEquals(new JavaScriptRuntime.Output("authorized\n", "sandbox\n"), runtime.execute(pinned));
+
+        UUID script = pinned.frame().revision().script();
+        world.saveScript(explorer, script, World.ScriptLanguage.JS, "throw Error('new revision');");
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        assertEquals(new JavaScriptRuntime.Output("authorized\n", "sandbox\n"), runtime.execute(pinned));
+        PolyglotException newer = assertThrows(PolyglotException.class,
+                () -> runtime.execute(world.startScript(wizard, script, null)));
+        assertTrue(newer.getMessage().contains("new revision"));
+
+        world.saveScript(explorer, script, World.ScriptLanguage.MPI, "not JavaScript");
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        assertThrows(IllegalArgumentException.class,
+                () -> runtime.execute(world.startScript(wizard, script, null)));
+
+        execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
+        PolyglotException revoked = assertThrows(PolyglotException.class, () -> runtime.execute(pinned));
+        assertTrue(revoked.isHostException());
+        assertTrue(revoked.asHostException() instanceof ScriptPermissionException);
+    }
+
+    @Test(timeout = 30000)
+    public void javaScriptSandboxRestrictsHostAccessAndBoundsResources() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        JavaScriptRuntime runtime = new JavaScriptRuntime(world);
+        ExecutionContext restricted = publishJavaScript("RestrictedScript", wizard, wizard, """
+            if (typeof Java !== 'undefined' || typeof process !== 'undefined'
+                || typeof require !== 'undefined' || typeof fetch !== 'undefined'
+                || typeof world.getClass !== 'undefined') throw Error('host access');
+            try {
+                world.readProperty('not-a-uuid', '/public');
+                throw Error('invalid UUID accepted');
+            } catch (e) {
+                if (e.message === 'invalid UUID accepted') throw e;
+            }
+            print('restricted');
+            """);
+        assertEquals("restricted\n", runtime.execute(restricted).standard());
+
+        ExecutionContext loop = publishJavaScript("LoopScript", wizard, wizard, "while (true) {}");
+        PolyglotException loopError = assertThrows(PolyglotException.class, () -> runtime.execute(loop));
+        assertTrue(loopError.isResourceExhausted());
+        assertTrue(loopError.isCancelled());
+
+        ExecutionContext output = publishJavaScript("OutputScript", wizard, wizard,
+                "print('x'.repeat(20000));");
+        PolyglotException outputError = assertThrows(PolyglotException.class, () -> runtime.execute(output));
+        assertTrue(outputError.isResourceExhausted());
+
+        ExecutionContext memory = publishJavaScript("MemoryScript", wizard, wizard,
+                "const a=[]; for (let i=0;;i++) a.push('x'.repeat(4096)+i);");
+        PolyglotException memoryError = assertThrows(PolyglotException.class, () -> runtime.execute(memory));
+        assertTrue(memoryError.isResourceExhausted());
+        assertTrue(memoryError.getMessage().contains("heap memory limit"));
+
+        Path module = Files.createTempFile("tinymire-test-module-", ".mjs");
+        try {
+            Files.writeString(module, "export const value = 'synthetic';");
+            ExecutionContext imports = publishJavaScript("ImportScript", wizard, wizard, """
+                import('%s').then(() => print('unexpected access'), () => print('blocked'));
+                """.formatted(module.toUri()));
+            assertEquals("blocked\n", runtime.execute(imports).standard());
+        } finally {
+            Files.deleteIfExists(module);
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void javaScriptSurfacesDatabaseErrorsWithoutExposingDetails() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        ExecutionContext context = publishJavaScript("FailureScript", wizard, wizard, """
+            try {
+                world.readProperty('%s', '/public');
+                throw Error('database error was hidden');
+            } catch (e) {
+                if (e.message !== 'Unable to read property.') throw e;
+                print(e.message);
+            }
+            """.formatted(wizard));
+        execute(admin, "ALTER TABLE object_properties RENAME TO unavailable_properties");
+        assertEquals("Unable to read property.\n", new JavaScriptRuntime(world).execute(context).standard());
     }
 
     @Test(timeout = 10000)
@@ -1680,6 +1805,16 @@ public class ExperimentalWorldIntegrationTest {
             update.setString(1, hash);
             update.executeUpdate();
         }
+    }
+
+    private ExecutionContext publishJavaScript(String name, UUID owner, UUID invoker, String source) throws Exception {
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        world.scriptCommand(wizard, "create", name, "");
+        UUID script = objectId(name);
+        execute(admin, "UPDATE objects SET owner_id='" + owner + "' WHERE id='" + script + "'");
+        world.saveScript(owner, script, World.ScriptLanguage.JS, source);
+        world.scriptCommand(owner, "publish", "#" + script, "");
+        return world.startScript(invoker, script, null);
     }
 
     private void grantFixtureWizard() throws SQLException {

@@ -3,8 +3,8 @@
 **Status:** Design direction and proposals for review, with the experimental
 capability grant mechanism described below. The local world still has the
 permissive authorization experiment noted below; the complete security policy,
-execution context, and scripting described here are not implemented. An
-internal initial-context foundation is present, but cannot execute scripts.
+execution context, and scripting described here are not fully implemented.
+An internal JavaScript experiment is not exposed to connected users.
 
 ## Goals and trust boundaries
 
@@ -145,9 +145,9 @@ property access. JSON values are not separately filtered inside a visible
 property.
 
 These are prototype rules, not a complete security boundary. Look, movement,
-object examination, and messaging remain permissive; scripts are not yet
-executed. Any future JavaScript API must enforce these checks itself and
-translate denial into an explicit script-visible error.
+object examination, and messaging remain permissive. An internal JavaScript
+experiment delegates property reads to these same checks and exposes denials
+as script-visible errors; it is not reachable from player commands.
 
 ### Grantable capabilities
 
@@ -280,9 +280,9 @@ This is not a commitment to reproduce legacy SETUID/HARDUID flag behavior.
 Trust administration, the treatment of trust revocation for running code,
 details of group permissions, and authority for scheduled jobs remain open.
 The existing schema does not yet store execution eligibility or an exit's
-selection. A server-internal initial context and an authorized property-read
-path exist, but invocation authorization, nested delegation, and a runtime
-are not implemented. See [execution](execution.md).
+selection. A server-internal initial context, authorized property-read path,
+and isolated JavaScript experiment exist, but invocation authorization and
+nested delegation are not implemented. See [execution](execution.md).
 
 ## Object methods and request-scoped relationships
 

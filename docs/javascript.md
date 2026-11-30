@@ -1,10 +1,11 @@
 # JavaScript scripting: capabilities and API planning
 
-**Status:** Research and proposals. TinyMIRE has no JavaScript or MUF
-runtime, general script API, event system, scheduler, or production
-authorization policy. The existing permissive prototype policy is not a
-sandbox. API names and examples below illustrate possibilities, not an
-implemented or agreed interface.
+**Status:** Research and proposals, with a server-internal GraalJS Community
+experiment described in [execution](execution.md). No player-facing script
+execution, MUF runtime, general script API, event system, scheduler, or
+production authorization policy exists. The existing permissive prototype
+policy is not a sandbox. Other API names and examples below illustrate
+possibilities, not an implemented or agreed interface.
 
 JavaScript is the intended language for rewriting existing MUF programs, not
 for interpreting MUF source. The goal is to preserve useful *workflows* and
@@ -268,6 +269,172 @@ Ordinary commands and user scripts should use the same domain APIs and
 permissions. An API may permit a normal persona's custom speech or building
 action without granting that script general notification, impersonation,
 property or administrator authority.
+
+### Preliminary engine comparison
+
+An exploratory comparison used upstream [QuickJS 2026-06-04](https://bellard.org/quickjs/)
+embedded through its C API and GraalJS 25.0.5 embedded through the Polyglot
+API on Ubuntu x86-64 with OpenJDK 25.0.5.1. Neither was integrated into
+TinyMIRE. The GraalJS Maven dependency tree for this experiment used
+`org.graalvm.polyglot:polyglot` and `org.graalvm.polyglot:js`, both at
+25.0.5. Its resolved artifact POMs declared UPL, MIT, or Unicode/ICU
+licenses, with no `js-isolate` or `truffle-enterprise` artifact. POM
+metadata is not a substitute for a complete distribution license review.
+The [25.0.5 `js-community` POM](https://repo.maven.apache.org/maven2/org/graalvm/polyglot/js-community/25.0.5/js-community-25.0.5.pom)
+marks that coordinate deprecated in favor of `js`; the
+[25.0.5 `js` dependency tree](https://repo.maven.apache.org/maven2/org/graalvm/js/js/25.0.5/js-25.0.5.pom)
+differs from documentation that describes `js` as proprietary.
+Always inspect the actual pinned version and transitive artifacts.
+QuickJS is MIT-licensed. The
+[JDK 25 documentation](https://www.graalvm.org/jdk25/security-guide/sandboxing/)
+states that GraalVM Community does not provide sandboxing, but the
+[current documentation](https://www.graalvm.org/latest/security-guide/sandboxing/#compatibility-and-limitations)
+states that Community supports it starting with GraalVM 25.1 using
+`js-isolate-community`. The comparison below tested 25.0.5 without that
+artifact, not the newer Community sandbox. The 25.1.3 Community isolate
+POMs declare MIT and UPL; the complete dependency and distribution licenses
+still need review.
+
+Disposable processes ran in a basic Linux bubblewrap namespace with no
+network namespace sharing, a cleared environment, read-only runtime and
+synthetic fixture mounts, CPU and virtual-address-space limits, and a
+12-second external timeout. In ten fresh-process evaluations of `6 * 7`,
+including namespace and process startup, QuickJS had a median of 14.3 ms
+(13.3-16.8 ms) and GraalJS 866.3 ms (836.9-918.5 ms). These are small,
+machine-specific samples, not representative throughput benchmarks.
+GraalJS on a stock JDK ran without the Graal compiler. A single warm-context
+run of 1,000 trivial evaluations took 3.8 ms for QuickJS and 27.2 ms for
+GraalJS, excluding initial evaluation; GraalJS reused a cached source while
+QuickJS reparsed it, so these numbers are not a controlled throughput
+comparison.
+
+Both experiments imported an allowed synthetic module and rejected a
+different one; QuickJS used a custom module loader and GraalJS a restricted
+filesystem selector. QuickJS's bare C context did not expose `Java`,
+`process`, `require`, or `fetch`; GraalJS exposed a `Java` object but
+denied a `Java.type` lookup with host lookup disabled, and did not expose
+the other three. This is a narrow probe, not proof of isolation. In
+particular, QuickJS's standard command-line library includes powerful
+`std` and `os` modules and is not an appropriate untrusted-script host.
+
+Both interrupted a synchronous infinite loop: QuickJS through its interrupt
+handler and GraalJS through cross-thread `Context.close(true)` after the
+loop began. GraalJS also stopped that loop with a 10,000-statement limit.
+A 200 MiB `ArrayBuffer` failed under QuickJS's 16 MiB runtime memory limit
+and in a GraalJS worker with a 96 MiB JVM heap. The latter is a
+**worker-wide JVM heap limit**, not a per-context memory guarantee; neither
+limit covers all process memory or every host operation. A toy cumulative
+1 KiB host-output limit rejected excess output in each prototype. These
+isolated cases do not establish coverage for regexes, microtasks, blocking
+host calls, native memory, races, or recovery. Production output and IPC
+need independently enforced bounds.
+
+QuickJS favors small, fast-starting worker processes and provides explicit
+runtime memory and interrupt APIs, at the cost of a native build, platform
+packaging and a Java-to-worker protocol. GraalJS has a direct Java API and
+may benefit from a long-lived worker and compilation, but needs a robust
+external boundary and has significant cold-start overhead in this test.
+Either approach needs a controlled module registry, authorized host calls,
+process supervision, quotas and a reviewed OS isolation design. Suspended
+executions would retain worker state and consume resources; neither test
+established safe preemption, durable suspension, or restart recovery.
+These results initially favored QuickJS for an isolated-worker prototype.
+The subsequent Community sandbox experiment below changes that assessment.
+
+### Community sandbox experiment
+
+The separate experiment used `org.graalvm.polyglot:polyglot` and
+`org.graalvm.polyglot:js-isolate-linux-amd64-community` 25.6.5.1 on
+Ubuntu x86-64 and OpenJDK 25.0.5.1; see the
+[25.6 release notes](https://www.graalvm.org/release-notes/25.6/) and
+[versioned sandbox guide](https://www.graalvm.org/jdk25.6/security-guide/sandboxing/).
+All nine resolved POMs declared UPL or
+MIT/UPL, and the dependency tree did not contain the non-Community
+`org.graalvm.polyglot:js-isolate` or `truffle-enterprise`. This is a
+metadata check, not a complete license or native-binary distribution
+review. The platform-specific isolate JAR was
+about 59 MiB compressed and its extracted runtime cache about 140 MiB.
+Other platforms need their corresponding isolate artifacts.
+
+Using `SandboxPolicy.UNTRUSTED`, both the default in-process native isolate
+and the experimental `engine.IsolateMode=external` ran on the installed
+OpenJDK. The latter created a separate launcher process. The host supplied
+an in-memory module filesystem; the policy rejected an earlier filesystem
+that delegated to the real host filesystem. A permitted module loaded and
+a different module was denied. An explicitly exported synthetic Java
+property method returned an allowed value; a denied access raised a host
+exception, which JavaScript could catch or allow to propagate. The example
+did **not** call TinyMIRE's actual authorization code. Unexported methods,
+host class lookup, `process`, `require`, and `fetch` were unavailable in
+the tested context.
+
+The sandbox guide describes ECMAScript 2022 as the default supported
+version, while the 25.1 release notes say ECMAScript 2026 is enabled by
+default. In this 25.6 sandbox, `Array.fromAsync` and `Set.prototype.union`
+were present, but `Temporal` was absent. These presence checks do not
+establish conformance; the supported language version needs clarification
+and targeted compatibility testing.
+
+In both modes, the configured 10,000-statement limit stopped an infinite
+loop, a 200 ms CPU limit stopped a loop and a self-replenishing Promise
+microtask, a 16 MiB guest heap limit stopped an allocation loop, and a
+1 KiB output limit stopped excess output. Explicit cancellation after
+entering a loop also worked. A script could not catch the terminal
+CPU-limit cancellation as an ordinary JavaScript exception. A tested
+regular expression completed rather than triggering the limit; this did
+not establish regex cancellation coverage. These are isolated probes, not
+proof that all workloads or host calls are bounded. The documented guest
+heap accounting limit is soft; the isolate heap limit is a separate,
+engine-wide ceiling. Neither replaces limits on total process memory, host
+operations, wall time, or concurrent executions.
+
+The tests used bubblewrap, a cleared environment, CPU and wall-clock
+limits, a 96 MiB host JVM heap, a 128 MiB isolate heap ceiling, and a
+64 GiB virtual-address-space limit. Isolate creation failed with a 16 GiB
+virtual-address limit in this environment; reservation is not the same as
+physical memory consumption, and the requirement may vary by platform.
+These controls were experimental, not a validated production sandbox.
+
+With the native resource cache already populated, ten fresh host processes
+running `6 * 7` had median startup-to-result times of 521 ms in-process
+(492-544 ms) and 578 ms external (553-603 ms). With a fresh empty cache for
+each process, the corresponding medians were 1,222 ms and 1,192 ms,
+respectively, including repeated extraction. These include namespace and
+JVM startup and are small, machine-specific samples. The previous QuickJS
+cold-start measurement was 14.3 ms under a different setup and is not a
+controlled head-to-head throughput benchmark.
+
+In single exploratory warm-host runs with a populated cache, creating and
+closing five fresh engines after one warm-up took 26 ms in-process or
+80 ms external. Thirty fresh contexts sharing one engine, each importing
+a module and observing its own counter starting at one, took 48 ms
+in-process or 180 ms external after one warm-up. These tiny workloads do
+not include actual database calls or concurrent load. A separate
+1,000-call loop to a trivial exported Java method took 26 ms in-process
+or 86 ms external after an initial run. The documentation says engines
+must not be shared between different trust domains; the shared-engine
+probe is therefore relevant only within one such domain.
+
+For a small matched computation, both engines compiled the same JavaScript
+function once, called it 30 times for warm-up, then timed ten calls. Each
+call ran a 200,000-iteration integer/modulo loop and returned 840003.
+Across three separate processes, QuickJS took 51-54 ms for the timed calls,
+the in-process GraalJS sandbox 266-275 ms, and the external sandbox
+278-290 ms. QuickJS used its 16 MiB runtime limit and an interrupt handler;
+GraalJS used the sandbox limits above. Their limit mechanisms and Java/C
+call overhead differ, and this one loop does not represent real scripts,
+database work, or sustained throughput. It does show that the GraalJS
+sandbox should not be assumed faster without workload-specific testing.
+
+The Community sandbox is now a strong candidate: the Java API, scoped
+host access, built-in limits and optional external isolate could avoid
+implementing a separate QuickJS IPC protocol. External mode is explicitly
+experimental, and neither mode is a substitute for reviewed operating
+system isolation. Before choosing it, test real jCasbin-authorized host
+APIs, module revision pinning, resource accounting across nested calls,
+concurrency, blocked host calls, suspended executions, crash recovery,
+platform packaging and realistic server workloads. Confirm the full
+license and security-support story for the exact release.
 
 ### Execution, resources, and failures
 

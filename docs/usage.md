@@ -422,8 +422,13 @@ TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG="$PWD/database.test.properties" mvn test
 The test account must have the necessary schema and extension privileges.
 The world integration tests use synthetic data in their own temporary
 schemas. They check Telnet interaction, movement and building persistence,
-rejected operations, the prototype authorization boundary, and the loopback
-restriction. For just the world and existing server tests:
+rejected operations, the prototype authorization boundary, the internal
+JavaScript sandbox and the loopback restriction. GraalJS Community isolate
+dependencies include platform-specific native resources; the runtime extracts
+them into its user cache on first use. GraalVM 25.6.5.1 provides resources
+for Linux x86-64/AArch64, macOS AArch64 and Windows x86-64. The internal
+experiment is not a player command and requires additional isolation and
+authorization before exposure. For just the world and existing server tests:
 
 ```sh
 TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG="$PWD/database.test.properties" \

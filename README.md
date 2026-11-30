@@ -26,8 +26,9 @@ The Java 25+ server accepts Telnet connections, optionally wrapped in TLS,
 and supports looking at and moving through rooms, examining objects, and
 editing properties and script drafts, building objects, and live room speech
 in a PostgreSQL world. Multiple connections can select the same persona.
-Script execution, an importer, and production-ready messaging services are
-not implemented.
+An internal JavaScript runtime experiment exists, but script execution is
+not available to players. An importer and production-ready messaging
+services are not implemented.
 
 ## Documentation
 
