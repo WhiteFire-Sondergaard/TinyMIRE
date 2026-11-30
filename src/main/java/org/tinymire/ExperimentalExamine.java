@@ -18,7 +18,7 @@ final class ExperimentalExamine {
 
     private ExperimentalExamine() { }
 
-    private record Target(UUID id, String error) { }
+    record Target(UUID id, String error) { }
 
     static List<String> examine(Connection connection, UUID actor, String target, String pattern,
             WorldAuthorization authorization) throws SQLException {
@@ -32,7 +32,15 @@ final class ExperimentalExamine {
         }
         if (!pattern.isEmpty()) {
             PropertyTree tree = properties(connection, object);
-            List<PropertyTree.Entry> entries = tree.match(pattern);
+            String canonicalPattern;
+            try (PreparedStatement query = connection.prepareStatement("SELECT lower(?)")) {
+                query.setString(1, pattern);
+                try (ResultSet rows = query.executeQuery()) {
+                    rows.next();
+                    canonicalPattern = rows.getString(1);
+                }
+            }
+            List<PropertyTree.Entry> entries = tree.matchCanonical(canonicalPattern);
             List<String> output = new ArrayList<>();
             for (PropertyTree.Entry entry : entries) {
                 output.add(formatProperty(entry));
@@ -44,7 +52,7 @@ final class ExperimentalExamine {
         return objectDetails(connection, object);
     }
 
-    private static Target resolve(Connection connection, UUID actor, String target) throws SQLException {
+    static Target resolve(Connection connection, UUID actor, String target) throws SQLException {
         String expression;
         Object value;
         if (target.isEmpty() || target.equalsIgnoreCase("here")) {
@@ -146,10 +154,10 @@ final class ExperimentalExamine {
                          WHEN 'DICTIONARY' THEN p.prop_json::text
                        END,
                        ref.name, ref.dbref, ref.object_type, array_to_string(ref.flags, ' '),
-                       p.prop_reference_id
+                       p.prop_reference_id, lower(p.prop_path)
                 FROM object_properties p
                 LEFT JOIN objects ref ON ref.id = p.prop_reference_id
-                WHERE p.object_id = ?
+                WHERE p.object_id = ? ORDER BY p.prop_path
                 """)) {
             query.setObject(1, object);
             try (ResultSet rows = query.executeQuery()) {
@@ -162,7 +170,7 @@ final class ExperimentalExamine {
                             value = rows.getString(8) + " (missing)";
                         }
                     }
-                    tree.add(rows.getString(1), new PropertyTree.Value(type, value));
+                    tree.add(rows.getString(1), rows.getString(9), new PropertyTree.Value(type, value));
                 }
             }
         }
@@ -206,7 +214,7 @@ final class ExperimentalExamine {
                 FROM objects o
                 LEFT JOIN objects owner ON owner.id=o.owner_id
                 LEFT JOIN objects location ON location.id=o.location_id
-                LEFT JOIN object_properties d ON d.object_id=o.id AND d.prop_path='/_/desc'
+                LEFT JOIN object_properties d ON d.object_id=o.id AND lower(d.prop_path)='/_/desc'
                 LEFT JOIN personas p ON p.object_id=o.id
                 LEFT JOIN things t ON t.object_id=o.id
                 LEFT JOIN rooms r ON r.object_id=o.id

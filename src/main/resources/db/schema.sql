@@ -393,6 +393,8 @@ CREATE TABLE IF NOT EXISTS object_properties (
     prop_json JSONB,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (object_id, prop_path),
+    CONSTRAINT object_properties_canonical_path_check
+        CHECK (prop_path ~ '^/[^/]+(/[^/]+)*$' AND position(':' IN prop_path) = 0),
     CHECK (num_nonnulls(prop_text, prop_integer, prop_float, prop_boolean,
                         prop_reference_id, prop_json) = 1),
     CHECK (
@@ -413,6 +415,8 @@ COMMENT ON COLUMN object_properties.prop_reference_id IS
 
 CREATE INDEX IF NOT EXISTS idx_object_properties_path
     ON object_properties(prop_path, object_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_object_properties_canonical_path
+    ON object_properties(object_id, lower(prop_path));
 CREATE INDEX IF NOT EXISTS idx_object_properties_json
     ON object_properties USING GIN (prop_json);
 CREATE INDEX IF NOT EXISTS idx_object_properties_reference

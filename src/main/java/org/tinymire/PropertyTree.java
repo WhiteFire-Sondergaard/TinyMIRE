@@ -2,35 +2,47 @@ package org.tinymire;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 final class PropertyTree {
-    private static final Comparator<String> NAME_ORDER =
-            String.CASE_INSENSITIVE_ORDER.thenComparing(Comparator.naturalOrder());
-
     record Value(String type, String text) { }
     record Entry(String path, Value value, boolean directory) { }
 
     private static final class Node {
-        final Map<String, Node> children = new TreeMap<>(NAME_ORDER);
+        final String name;
+        final Map<String, Node> children = new TreeMap<>();
         Value value;
+
+        Node(String name) {
+            this.name = name;
+        }
     }
 
-    private final Node root = new Node();
+    private final Node root = new Node("");
 
     void add(String path, Value value) throws SQLException {
+        add(path, path.toLowerCase(Locale.ROOT), value);
+    }
+
+    void add(String path, String canonicalPath, Value value) throws SQLException {
         String normalized = path.replaceFirst("^/+", "");
         if (normalized.isEmpty()) {
             throw new SQLException("Property path has no name: " + path);
         }
+        String[] parts = normalized.split("/+");
+        String[] keys = canonicalPath.replaceFirst("^/+", "").split("/+");
+        if (parts.length != keys.length) {
+            throw new SQLException("Invalid canonical property path: " + path);
+        }
         Node current = root;
-        for (String part : normalized.split("/+")) {
-            current = current.children.computeIfAbsent(part, ignored -> new Node());
+        for (int i = 0; i < parts.length; i++) {
+            String name = parts[i];
+            current = current.children.computeIfAbsent(keys[i], ignored -> new Node(name));
         }
         if (current.value != null) {
             throw new SQLException("Duplicate property path: " + path);
@@ -39,6 +51,10 @@ final class PropertyTree {
     }
 
     List<Entry> match(String pattern) {
+        return matchCanonical(pattern.toLowerCase(Locale.ROOT));
+    }
+
+    List<Entry> matchCanonical(String pattern) {
         String expression = pattern;
         if (expression.endsWith("/")) {
             expression += "*";
@@ -60,11 +76,11 @@ final class PropertyTree {
             int index, List<Entry> entries) {
         boolean recursive = index == parts.length - 1 && parts[index].equals("**");
         for (Map.Entry<String, Node> child : parent.children.entrySet()) {
+            Node node = child.getValue();
             if (!segments[index].matcher(child.getKey()).matches()) {
                 continue;
             }
-            String childPath = path + "/" + child.getKey();
-            Node node = child.getValue();
+            String childPath = path + "/" + node.name;
             if (index == parts.length - 1) {
                 entries.add(new Entry(childPath, node.value, !node.children.isEmpty()));
                 if (recursive) {
@@ -81,7 +97,7 @@ final class PropertyTree {
             throw new IllegalArgumentException("Empty property pattern component");
         }
         try {
-            return Pattern.compile(regex(source), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.DOTALL);
+            return Pattern.compile(regex(source), Pattern.DOTALL);
         } catch (PatternSyntaxException e) {
             throw new IllegalArgumentException("Invalid property wildcard", e);
         }

@@ -22,6 +22,10 @@ final class ExperimentalAuthorization implements WorldAuthorization {
         enforcer.addPolicy("look");
         enforcer.addPolicy("move");
         enforcer.addPolicy("examine");
+        enforcer.addPolicy("set_property");
+        enforcer.addPolicy("delete_property_tree");
+        enforcer.addPolicy("delete_property_value");
+        enforcer.addPolicy("clear_properties");
     }
 
     @Override

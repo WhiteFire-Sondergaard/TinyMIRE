@@ -13,4 +13,5 @@ interface World {
     Room look(UUID actor) throws SQLException;
     MoveResult move(UUID actor, String name) throws SQLException;
     List<String> examine(UUID actor, String target, String pattern) throws SQLException;
+    String changeProperty(UUID actor, PropertyCommand command) throws SQLException;
 }

@@ -121,9 +121,9 @@ Create an empty disposable PostgreSQL 18 database and a separate account with
 the required privileges. Configure a separate database properties file for
 it as described above; do not overwrite the configuration for a real world.
 The typed-property schema replaces the earlier JSON-only schema and there is
-no migration yet. An older experimental database must be recreated or
-replaced with a new empty disposable database before using this version;
-do not apply `schema.sql` over it.
+no migration from the JSON-only schema. Such a database must be recreated or
+replaced with a new empty disposable database; do not apply `schema.sql`
+over it. Earlier typed-property databases can instead use the migration below.
 With `psql` connected to that disposable database, run from the project root:
 
 ```sh
@@ -147,6 +147,23 @@ keeps the persona's location. `help` lists available commands.
 The old `experimentalWorld` server setting is no longer used and must be
 removed from existing configuration files; the database-backed world is now
 the only mode. `maxClients` can be greater than one.
+
+### Existing typed-property test databases
+
+Property paths now require a leading slash, no repeated or trailing slashes
+or colons, and case-insensitive uniqueness per object. For an existing
+disposable database created with the earlier **typed-property** schema,
+either recreate it with the current scripts above, or apply this migration
+once before using the property commands:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/property-path-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+The migration does not rewrite data: it fails and rolls back if any path is
+invalid or two paths on an object differ only by case. Resolve such conflicts
+deliberately before retrying. It does not migrate the older JSON-only schema.
+Never apply it to a real world or shared database.
 
 The read-only `examine` command shows object details, or lists properties
 using TinyMUCK-style patterns:
@@ -192,7 +209,11 @@ Descriptions are read as `STRING` properties from `/_/desc`; MPI and scripts
 are not evaluated. jCasbin is called through a small server interface, but
 the prototype policy permits every `look`, `move`, and `examine`: it does **not** enforce
 locks, flags, zone restrictions, blocking, events, arrival/departure messages,
-or the acceptance scenarios. Do not rely on it to protect data or users.
+or the acceptance scenarios. It also permits property writes and deletion
+without ownership or protected-path checks; `@set <object>=:clear` deletes
+every property on the object. Do not rely on it to protect data or users.
+See the [command reference](builtin-commands.md) for the property syntax and
+differences from legacy behavior.
 
 ## Listener configuration
 

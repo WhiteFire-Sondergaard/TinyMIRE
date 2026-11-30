@@ -3,8 +3,8 @@
 **Status:** This describes the experimental PostgreSQL 18 schema in
 [`schema.sql`](../src/main/resources/db/schema.sql) and its current behavior.
 The SQL is the executable definition; the local prototype uses it for
-synthetic room look and movement. This document is not a claim that the schema
-or its operations are ready for a real world.
+synthetic world exploration and property editing. This document is not a
+claim that the schema or its operations are ready for a real world.
 
 The schema is a starting point for preserving a legacy MUCK world while
 using normalized storage and UUID identities. It may change as the design is
@@ -114,6 +114,13 @@ valid values. A missing row means an absent property; there is no top-level
 null property value. JSON arrays and dictionaries may contain JSON nulls.
 There are path, JSONB, and reference indexes; scalar values do not currently
 have dedicated indexes.
+
+Paths have one leading slash, no repeated or trailing slashes, no colon, and
+at least one component. A unique index enforces case-insensitive full-path
+identity per object. Command input normalizes slashes and matches names
+case-insensitively while retaining stored spelling. See [usage](usage.md) for
+the one-time migration from the earlier typed-property schema; it rejects
+invalid or colliding paths rather than changing data.
 
 A `REFERENCE` stores a target UUID, not a reusable dbref. A trigger checks
 that a newly assigned target exists and locks it until the transaction ends.

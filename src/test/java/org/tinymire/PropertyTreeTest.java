@@ -46,6 +46,25 @@ public class PropertyTreeTest {
         assertThrows(IllegalArgumentException.class, () -> tree.match("foo\\"));
     }
 
+    @Test
+    public void mergesCaseVariantsOfTheSameDirectory() throws Exception {
+        PropertyTree tree = new PropertyTree();
+        tree.add("/Mixed/one", new PropertyTree.Value("STRING", "first"));
+        tree.add("/mixed/two", new PropertyTree.Value("STRING", "second"));
+        assertEquals(List.of("/Mixed"), paths(tree, "/"));
+        assertEquals(List.of("/Mixed/one", "/Mixed/two"), paths(tree, "/MIXED/"));
+    }
+
+    @Test
+    public void usesDatabaseCanonicalKeysRatherThanJavaCaseEquivalence() throws Exception {
+        PropertyTree tree = new PropertyTree();
+        tree.add("/I/a", "/i/a", new PropertyTree.Value("STRING", "first"));
+        tree.add("/\u0131/a", "/\u0131/a", new PropertyTree.Value("STRING", "second"));
+        assertEquals(2, tree.matchCanonical("/").size());
+        assertEquals(List.of("/I/a"), tree.matchCanonical("/i/a").stream()
+                .map(PropertyTree.Entry::path).toList());
+    }
+
     private static List<String> paths(PropertyTree tree, String pattern) {
         return tree.match(pattern).stream().map(PropertyTree.Entry::path).toList();
     }

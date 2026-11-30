@@ -7,7 +7,9 @@ setup and connection instructions.
 The server is a local-only prototype with no authentication. Passwords are
 ignored; anyone who can reach a listener can select any eligible persona.
 It is unsafe for real or private data: its authorization policy is
-permissive and `examine` has no property-level privacy checks.
+permissive, `examine` has no property-level privacy checks, and property
+commands can change or delete properties without ownership or protected-path
+checks.
 
 Command names are case-insensitive. An unambiguous prefix can be used
 instead of the full name, for example `l` for `look` or `ex` for `examine`.
@@ -22,6 +24,8 @@ commands may do so.
 | `look` | After connecting |
 | `go <exit>` | After connecting |
 | `examine [<object>][=<properties>]` | After connecting |
+| `@set <object>=<property>:<value>` | After connecting |
+| `@propset <object>=<type>:<property>:<value>` | After connecting |
 | `quit` | Before and after connecting |
 
 ## `help`
@@ -121,6 +125,71 @@ use type prefixes; newer property types use prototype-specific prefixes.
 There are **no property-level privacy checks**: all properties on an
 examinable object can be displayed, including data embedded in JSON.
 Use synthetic data only.
+
+## `@set`
+
+```text
+@set here=/_/desc:A quiet room.
+@set me=score:^42
+@set me=score:^0
+@set me=notes:
+@set me=:clear
+```
+
+Sets a string property, or an integer when the value is `^` followed by a
+signed or unsigned decimal integer. `^0` stores integer zero. To store text
+such as `^42` literally, use `@propset ...=string:...:^42`.
+
+An empty value deletes the named property **and all its descendants**.
+`:clear` deletes **all** properties on the object, including protected-looking
+paths. Neither operation checks ownership or protected properties in the
+current prototype. Flag setting with `@set` is not implemented.
+
+## `@propset`
+
+```text
+@propset me=string:title:Explorer
+@propset me=integer:score:0
+@propset me=float:rate:1.5
+@propset me=boolean:enabled:false
+@propset me=dbref:target:#1
+@propset me=array:items:[1, "two"]
+@propset me=dictionary:settings:{"color":"blue"}
+@propset me=clear:title
+@propset me=erase:settings
+```
+
+Sets a property to the specified type:
+
+| Type | Input |
+| --- | --- |
+| `string` | Text, including an empty string. |
+| `integer` | Signed 64-bit decimal integer, including zero. |
+| `float` | Finite floating-point number. |
+| `boolean` | `true` or `false`, case-insensitive. |
+| `dbref` or `reference` | An existing object selected like an `examine` target, including `here`, `me`, a local name, `#dbref`, or `#` plus a UUID. |
+| `array` | A JSON array. |
+| `dictionary` | A JSON object. |
+
+Type names can be abbreviated. For compatibility, `d` means `dbref`;
+`di` or `dict` selects `dictionary`. An empty type also means `string`.
+Object references are stored as UUIDs, and may become dangling if their
+target is recycled. References embedded in JSON are not tracked or validated.
+Lock properties and special references such as `NOTHING` are not implemented.
+Invalid values are rejected without changing the property.
+
+`clear:<property>` removes only the value, leaving descendants intact.
+`erase:<property>` removes the value and the entire subtree. Neither accepts
+a value; an optional final colon is allowed. Unlike legacy `@propset`, zero
+and empty strings are stored as values rather than clearing them.
+
+Both property commands use the same object selectors as `examine`, but
+require an explicit object. Paths are case-insensitive; leading, trailing,
+and repeated slashes are normalized. Property names cannot contain `:`.
+Values retain their spaces and any further `:` or `=` characters. These
+commands currently use the permissive prototype policy: they do not enforce
+ownership, protected paths, or legacy wizard restrictions. Use disposable
+synthetic data only.
 
 ## `quit`
 

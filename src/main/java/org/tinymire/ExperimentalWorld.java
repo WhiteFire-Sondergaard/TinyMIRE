@@ -40,6 +40,26 @@ final class ExperimentalWorld implements World {
     }
 
     @Override
+    public String changeProperty(UUID actor, PropertyCommand command) throws SQLException {
+        try (Connection connection = database.connect()) {
+            connection.setAutoCommit(false);
+            try {
+                requirePersona(connection, actor, false);
+                String result = ExperimentalProperties.apply(connection, actor, command, authorization);
+                connection.commit();
+                return result;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
+    @Override
     public Optional<UUID> findPersona(String name) throws SQLException {
         try (Connection connection = database.connect();
                 PreparedStatement statement = connection.prepareStatement("""
@@ -101,7 +121,7 @@ final class ExperimentalWorld implements World {
                     FROM objects player
                     JOIN objects room ON room.id = player.location_id AND room.object_type = 'ROOM'
                     LEFT JOIN object_properties description
-                        ON description.object_id = room.id AND description.prop_path = '/_/desc'
+                        ON description.object_id = room.id AND lower(description.prop_path) = '/_/desc'
                     WHERE player.id = ?
                     """)) {
                 statement.setObject(1, actor);

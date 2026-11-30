@@ -204,6 +204,114 @@ public class ExperimentalWorldIntegrationTest {
         assertEquals(null, failure.get());
     }
 
+    @Test(timeout = 15000)
+    public void socketPropertyCommandsPreserveTypesValuesAndTreeBoundaries() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), world);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (Throwable e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "\r\n> ");
+            assertTrue(command(client, "@set here=x:y").contains("Connect first"));
+            command(client, "connect Explorer ignored");
+            assertTrue(command(client, "@s here=Sample//Name/:  text:=  ").contains("Property set."));
+            assertTrue(command(client, "ex here=/sample/name").contains("str /Sample/Name:  text:=  \r\n"));
+            assertTrue(command(client, "@propset here=int:/SAMPLE/name:0").contains("Property set."));
+            assertTrue(command(client, "ex here=/sample/name").contains("int /Sample/Name:0"));
+            assertTrue(command(client, "@set here=zero:^0").contains("Property set."));
+            assertTrue(command(client, "@propset here=boolean:enabled:false").contains("Property set."));
+            assertTrue(command(client, "@propset here=float:rate:1.5").contains("Property set."));
+            assertTrue(command(client, "@propset here=array:items:[1, \"two\"]").contains("Property set."));
+            assertTrue(command(client, "@propset here=dict:data:{\"a\":\"b:c=d\"}").contains("Property set."));
+            assertTrue(command(client, "@propset here=string:empty:").contains("Property set."));
+            assertTrue(command(client, "@propset here=d:reference:#5R").contains("Property set."));
+            String properties = command(client, "ex here=/**");
+            assertTrue(properties.contains("int /zero:0"));
+            assertTrue(properties.contains("bool /enabled:false"));
+            assertTrue(properties.contains("flt /rate:1.5"));
+            assertTrue(properties.contains("arr /items:[1, \"two\"]"));
+            assertTrue(properties.contains("dict /data:{\"a\": \"b:c=d\"}"));
+            assertTrue(properties.contains("str /empty:\r\n"));
+            assertTrue(properties.contains("ref /reference:Garden(#5R)"));
+            for (String invalid : List.of(
+                    "@propset here=int:zero:not-a-number", "@propset here=int:zero:9223372036854775808",
+                    "@propset here=float:rate:NaN", "@propset here=bool:enabled:maybe",
+                    "@propset here=array:items:{}", "@propset here=dict:data:{bad}",
+                    "@propset here=dbref:reference:#999", "@propset here=lock:x:me",
+                    "@set here=WIZARD")) {
+                assertTrue(invalid, command(client, invalid).contains("Invalid property:"));
+            }
+            assertTrue(command(client, "ex here=/zero").contains("int /zero:0"));
+            assertTrue(command(client, "ex here=/reference").contains("Garden(#5R)"));
+            command(client, "@set here=/Case:parent");
+            command(client, "@set here=/case/child:child");
+            command(client, "@set here=/case_more:sibling");
+            command(client, "@propset here=clear:/case");
+            assertTrue(command(client, "ex here=/case").toLowerCase(Locale.ROOT).contains("dir /case/:(no value)"));
+            assertTrue(command(client, "ex here=/case/**").toLowerCase(Locale.ROOT)
+                    .contains("str /case/child:child"));
+            command(client, "@set here=/Case:parent");
+            assertTrue(command(client, "@propset here=erase:/cAsE").contains("Property tree removed."));
+            assertTrue(command(client, "ex here=/case/**").contains("0 properties listed."));
+            assertTrue(command(client, "ex here=/case_more").contains("sibling"));
+            command(client, "@set here=/a_b/child:remove");
+            command(client, "@set here=/axb/child:keep");
+            command(client, "@set here=/p%q/child:remove");
+            command(client, "@set here=/pZq/child:keep");
+            command(client, "@set here=/a_b:");
+            command(client, "@propset here=erase:/p%q");
+            assertTrue(command(client, "ex here=/axb/**").contains("keep"));
+            assertTrue(command(client, "ex here=/pZq/**").contains("keep"));
+            command(client, "@set here=/_/desc:");
+            command(client, "@set here=/_/DESC:Changed room");
+            assertTrue(command(client, "look").contains("Changed room"));
+            assertTrue(command(client, "ex here").contains("Changed room"));
+            command(client, "@set here=/@protected:value");
+            assertTrue(command(client, "@set here=:clear").contains("All properties removed."));
+            assertTrue(command(client, "ex here=/**").contains("0 properties listed."));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
+    @Test
+    public void propertyAuthorizationReceivesThePathAndOperation() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        UUID actor = actor();
+        List<String> requests = new java.util.ArrayList<>();
+        WorldAuthorization policy = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID subject, UUID target, String action) {
+                return true;
+            }
+
+            @Override
+            public boolean allowsProperty(UUID subject, UUID target, String path, String action) {
+                requests.add(path + ":" + action);
+                return false;
+            }
+        };
+        ExperimentalWorld denied = new ExperimentalWorld(database, policy);
+        for (String input : List.of("here=foo:value", "here=foo:", "here=:clear")) {
+            assertEquals("Permission denied.", denied.changeProperty(actor, PropertyCommand.parse(input, false)));
+        }
+        assertEquals("Permission denied.",
+                denied.changeProperty(actor, PropertyCommand.parse("here=clear:foo", true)));
+        assertEquals(List.of("/foo:set_property", "/foo:delete_property_tree",
+                ":clear_properties", "/foo:delete_property_value"), requests);
+        assertEquals(List.of("0 properties listed."), world.examine(actor, "here", "/foo/**"));
+    }
+
     @Test
     public void personaLookupRejectsInactiveAndAmbiguousNames() throws Exception {
         execute(admin, resource("/db/experimental-world.sql"));

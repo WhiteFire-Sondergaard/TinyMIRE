@@ -21,12 +21,14 @@ use real or private world data.** There is no authentication: `connect`
 ignores the supplied password, including for accounts with locked placeholder
 passwords. Anyone who can reach a listener can act as any eligible persona.
 The permissive jCasbin policy and lack of property privacy are **not
-security**. Loopback-only listeners do not protect against other users on the
-same machine.
+security**. Property commands can modify or delete data on any accessible
+object, including protected-looking properties. Loopback-only listeners do
+not protect against other users on the same machine.
 
 The Java 25+ server accepts Telnet connections, optionally wrapped in TLS,
-and supports looking at and moving through rooms and examining objects in a
-PostgreSQL world. Multiple connections can select the same persona. Scripting,
+and supports looking at and moving through rooms, examining objects, and
+editing their properties in a PostgreSQL world. Multiple connections can
+select the same persona. Scripting,
 an importer, and production-ready messaging services are not implemented.
 
 ## Documentation

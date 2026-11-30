@@ -256,6 +256,11 @@ public class MudServerTest {
         public List<String> examine(UUID actor, String target, String pattern) {
             return List.of();
         }
+
+        @Override
+        public String changeProperty(UUID actor, PropertyCommand command) {
+            return "Property set.";
+        }
     }
 
     private static Socket connect(MudServer server) throws IOException {

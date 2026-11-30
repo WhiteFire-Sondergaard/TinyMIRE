@@ -113,6 +113,52 @@ public class SchemaIntegrationTest {
             INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
               SELECT id, '/null-json', 'DICTIONARY', 'null'::jsonb FROM objects WHERE dbref=1
             """);
+        assertTransactionFails("""
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+              SELECT id, '/TEXT', 'STRING', 'duplicate' FROM objects WHERE dbref=1
+            """);
+        for (String path : new String[] {"text", "/", "/foo//bar", "/foo/", "/foo:bar"}) {
+            assertTransactionFails("INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) "
+                    + "SELECT id, '" + path + "', 'STRING', 'x' FROM objects WHERE dbref=1");
+        }
+    }
+
+    @Test
+    public void propertyPathMigrationRejectsConflictsWithoutChangingData() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute("ALTER TABLE object_properties DROP CONSTRAINT object_properties_canonical_path_check");
+        execute("DROP INDEX idx_object_properties_canonical_path");
+        execute("""
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+            SELECT id, '/bad//path', 'STRING', 'invalid' FROM objects WHERE dbref=1
+            """);
+        try {
+            execute(resource("/db/property-path-migration.sql"));
+            fail("Invalid paths must fail migration");
+        } catch (SQLException expected) {
+            execute("ROLLBACK");
+        }
+        assertEquals(1, scalar("SELECT count(*) FROM object_properties"));
+        execute("DELETE FROM object_properties WHERE prop_path='/bad//path'");
+        execute("""
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+            SELECT id, '/Color', 'STRING', 'one' FROM objects WHERE dbref=1;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+            SELECT id, '/color', 'STRING', 'two' FROM objects WHERE dbref=1;
+            """);
+        try {
+            execute(resource("/db/property-path-migration.sql"));
+            fail("Conflicting paths must fail migration");
+        } catch (SQLException expected) {
+            execute("ROLLBACK");
+        }
+        assertEquals(2, scalar("SELECT count(*) FROM object_properties"));
+        execute("DELETE FROM object_properties WHERE prop_path='/color'");
+        execute(resource("/db/property-path-migration.sql"));
+        assertTransactionFails("""
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+            SELECT id, '/color', 'STRING', 'duplicate' FROM objects WHERE dbref=1
+            """);
     }
 
     @Test
