@@ -17,6 +17,9 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.KeyStore;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
@@ -31,8 +34,8 @@ public class MudServerTest {
     public TemporaryFolder temp = new TemporaryFolder();
 
     @Test
-    public void clientsNegotiateChatAndQuit() throws Exception {
-        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2));
+    public void clientsNegotiateConnectAndQuit() throws Exception {
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), new TestWorld());
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread serverThread = new Thread(() -> {
             try {
@@ -43,31 +46,24 @@ public class MudServerTest {
         });
         serverThread.start();
         try (Socket first = connect(server); Socket second = connect(server)) {
-            assertTrue(readUntil(first, "> ").contains("Welcome to TinyMIRE!"));
-            assertTrue(readUntil(second, "> ").contains("Welcome to TinyMIRE!"));
+            assertTrue(readUntil(first, "\r\n> ").contains("passwords are ignored"));
+            assertTrue(readUntil(second, "\r\n> ").contains("passwords are ignored"));
             try (Socket rejected = connect(server)) {
                 assertTrue(readUntil(rejected, "\r\n").contains("Server is full"));
             }
             OutputStream firstOutput = first.getOutputStream();
             firstOutput.write(new byte[] {(byte) 255, (byte) 253, 1});
-            firstOutput.write("S hello\r\n".getBytes(StandardCharsets.UTF_8));
+            firstOutput.write("look\r\n".getBytes(StandardCharsets.UTF_8));
             firstOutput.flush();
-            String firstReply = readUntil(first, "> ");
-            assertTrue(firstReply.contains("You say: hello"));
-            assertTrue(readUntil(second, "says: hello\r\n").contains("says: hello"));
-            firstOutput.write("l\r\n".getBytes(StandardCharsets.UTF_8));
+            assertTrue(readUntil(first, "\r\n> ").contains("Connect first"));
+            firstOutput.write("con Test ignored\r\n".getBytes(StandardCharsets.UTF_8));
             firstOutput.flush();
-            assertTrue(readUntil(first, "> ").contains("You are in the starting room."));
-            firstOutput.write(new byte[] {'s', 'a', 'y', '\t', 't', 'e', 'x', '\b',
-                    's', 'u', 127, 't', 1, (byte) 0xc3, (byte) 0xa9, '\r', '\n'});
+            assertTrue(readUntil(first, "\r\n> ").contains("Room: Test room"));
+            firstOutput.write(new byte[] {'l', 'o', 'o', 'x', '\b', 'k', '\r', '\n'});
             firstOutput.flush();
-            assertTrue(readUntil(first, "> ").contains("You say: test"));
-            assertTrue(readUntil(second, "says: test\r\n").contains("says: test"));
-            second.getOutputStream().write("who\r\n".getBytes(StandardCharsets.UTF_8));
-            String online = readUntil(second, "> ");
-            assertTrue(online.contains("Players online:"));
-            assertTrue(online.contains("Player1"));
-            assertTrue(online.contains("Player2"));
+            assertTrue(readUntil(first, "\r\n> ").contains("Room: Test room"));
+            second.getOutputStream().write("connect Test different\r\n".getBytes(StandardCharsets.UTF_8));
+            assertTrue(readUntil(second, "\r\n> ").contains("Room: Test room"));
             second.getOutputStream().write("quit\r\n".getBytes(StandardCharsets.UTF_8));
             assertTrue(readUntil(second, "Goodbye!\r\n").contains("Goodbye!"));
             assertEquals(-1, second.getInputStream().read());
@@ -80,7 +76,7 @@ public class MudServerTest {
     }
 
     @Test(timeout = 15000)
-    public void multiplePlainAndTlsListenersShareWorldAndClientLimit() throws Exception {
+    public void multiplePlainAndTlsListenersShareClientLimit() throws Exception {
         Path keyStore = temp.getRoot().toPath().resolve("server.p12");
         String password = "test-password";
         String keytool = Paths.get(System.getProperty("java.home"), "bin", "keytool").toString();
@@ -105,7 +101,7 @@ public class MudServerTest {
                 new ServerConfig.ListenerConfig("plain", "127.0.0.1", 0, null),
                 new ServerConfig.ListenerConfig("other", "127.0.0.1", 0, null),
                 new ServerConfig.ListenerConfig("secure", "127.0.0.1", 0, tls)), 4);
-        MudServer server = new MudServer(config);
+        MudServer server = new MudServer(config, new TestWorld());
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread serverThread = new Thread(() -> {
             try {
@@ -118,8 +114,8 @@ public class MudServerTest {
         try (Socket plain = connect(server.getPort(0));
              Socket other = connect(server.getPort(1));
              Socket stalledHandshake = connect(server.getPort(2))) {
-            assertTrue(readUntil(plain, "> ").contains("Welcome"));
-            assertTrue(readUntil(other, "> ").contains("Welcome"));
+            assertTrue(readUntil(plain, "\r\n> ").contains("passwords are ignored"));
+            assertTrue(readUntil(other, "\r\n> ").contains("passwords are ignored"));
             stalledHandshake.setSoTimeout(300);
             try {
                 stalledHandshake.getInputStream().read();
@@ -143,18 +139,16 @@ public class MudServerTest {
                 secure.setSSLParameters(parameters);
                 secure.startHandshake();
                 assertTrue(secure.getSession().getProtocol().startsWith("TLSv1."));
-                assertTrue(readUntil(secure, "> ").contains("Welcome"));
+                assertTrue(readUntil(secure, "\r\n> ").contains("passwords are ignored"));
                 try (Socket rejected = connect(server.getPort(1))) {
                     assertTrue(readUntil(rejected, "\r\n").contains("Server is full"));
                 }
                 try (Socket rejected = connect(server.getPort(2))) {
                     assertEquals(-1, rejected.getInputStream().read());
                 }
-                secure.getOutputStream().write("say across ports\r\n".getBytes(StandardCharsets.UTF_8));
+                secure.getOutputStream().write("connect Test ignored\r\n".getBytes(StandardCharsets.UTF_8));
                 secure.getOutputStream().flush();
-                assertTrue(readUntil(secure, "> ").contains("You say: across ports"));
-                assertTrue(readUntil(plain, "says: across ports\r\n").contains("says: across ports"));
-                assertTrue(readUntil(other, "says: across ports\r\n").contains("says: across ports"));
+                assertTrue(readUntil(secure, "\r\n> ").contains("Room: Test room"));
             }
             server.close();
         } finally {
@@ -176,7 +170,7 @@ public class MudServerTest {
                     new ServerConfig.ListenerConfig("first", "127.0.0.1", available, null),
                     new ServerConfig.ListenerConfig("occupied", "127.0.0.1", occupied.getLocalPort(), null)), 2);
             try {
-                new MudServer(config);
+                new MudServer(config, new TestWorld());
                 org.junit.Assert.fail("Expected bind failure");
             } catch (IOException expected) {
                 try (ServerSocket reopened = new ServerSocket(available)) {
@@ -198,7 +192,7 @@ public class MudServerTest {
                 new ServerConfig.ListenerConfig("plain", "127.0.0.1", available, null),
                 new ServerConfig.ListenerConfig("secure", "127.0.0.1", 0, tls)), 2);
         try {
-            new MudServer(config);
+            new MudServer(config, new TestWorld());
             org.junit.Assert.fail("Expected missing keystore failure");
         } catch (IOException expected) {
             try (ServerSocket reopened = new ServerSocket(available)) {
@@ -209,7 +203,7 @@ public class MudServerTest {
 
     @Test
     public void oversizedLineDisconnectsAndShutdownClosesIdleClients() throws Exception {
-        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2));
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), new TestWorld());
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread serverThread = new Thread(() -> {
             try {
@@ -220,8 +214,8 @@ public class MudServerTest {
         });
         serverThread.start();
         try (Socket oversized = connect(server); Socket idle = connect(server)) {
-            readUntil(oversized, "> ");
-            readUntil(idle, "> ");
+            readUntil(oversized, "\r\n> ");
+            readUntil(idle, "\r\n> ");
             byte[] line = new byte[4097];
             Arrays.fill(line, (byte) 'a');
             oversized.getOutputStream().write(line);
@@ -230,7 +224,7 @@ public class MudServerTest {
             assertEquals(-1, oversized.getInputStream().read());
             server.close();
             while (idle.getInputStream().read() != -1) {
-                // Drain any broadcast before EOF.
+                // Drain pending output before EOF.
             }
         } finally {
             server.close();
@@ -238,6 +232,30 @@ public class MudServerTest {
         }
         assertFalse("Server thread did not stop", serverThread.isAlive());
         assertEquals(null, failure.get());
+    }
+
+    private static final class TestWorld implements World {
+        private final UUID persona = UUID.randomUUID();
+
+        @Override
+        public Optional<UUID> findPersona(String name) {
+            return name.equalsIgnoreCase("Test") ? Optional.of(persona) : Optional.empty();
+        }
+
+        @Override
+        public Room look(UUID actor) {
+            return new Room("Test", "Test room", null, List.of());
+        }
+
+        @Override
+        public MoveResult move(UUID actor, String name) {
+            return MoveResult.NOT_FOUND;
+        }
+
+        @Override
+        public List<String> examine(UUID actor, String target, String pattern) {
+            return List.of();
+        }
     }
 
     private static Socket connect(MudServer server) throws IOException {

@@ -25,13 +25,13 @@ See [security](security.md) and [messaging](messaging.md).
 
 ## Current proof of concept
 
-The current application is a Telnet starter with temporary player names, a
-single in-memory shared room, and a small command set. It verifies a
-PostgreSQL connection at startup, but the running server does not read or
-write world objects. The experimental schema is not automatically applied.
-Accounts, authentication, scripting, real room movement, authorization, and
-the proposed messaging services are not implemented. See [usage](usage.md)
-and [database](database.md) for what exists.
+The current application is a local-only Telnet prototype backed by PostgreSQL
+world objects. It supports selecting a persona, looking, limited room
+movement, and examining objects; the schema is not automatically applied.
+Persona selection ignores passwords, and the authorization policy is
+permissive. Authentication, scripting, a real security policy, and the
+proposed messaging services are not implemented. See [usage](usage.md) and
+[database](database.md) for what exists.
 
 ## World object model
 

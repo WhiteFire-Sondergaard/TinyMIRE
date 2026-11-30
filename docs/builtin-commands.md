@@ -4,28 +4,25 @@ This is a reference for commands implemented by the current proof of concept,
 not a list of planned MUCK commands. See [usage and testing](usage.md) for
 setup and connection instructions.
 
-The default server has a temporary shared room and temporary player names.
-The experimental persistent world is a separate, local-only mode with one
-fixture persona and no authentication. It is unsafe for real data: its
-authorization policy is permissive and `examine` has no property-level
-privacy checks.
+The server is a local-only prototype with no authentication. Passwords are
+ignored; anyone who can reach a listener can select any eligible persona.
+It is unsafe for real or private data: its authorization policy is
+permissive and `examine` has no property-level privacy checks.
 
 Command names are case-insensitive. An unambiguous prefix can be used
 instead of the full name, for example `l` for `look` or `ex` for `examine`.
 Exact names and explicit aliases take precedence; ambiguous prefixes request
-more letters. All registered commands participate in matching, even when a
-command is unavailable in the current mode. No current command requires
-its full name, although future commands may do so.
+more letters. No current command requires its full name, although future
+commands may do so.
 
-| Command | Default server | Experimental world |
-| --- | --- | --- |
-| `help` | Available | Available |
-| `look` | Available | Available |
-| `go <exit>` | Unavailable | Available |
-| `examine [<object>][=<properties>]` | Unavailable | Available |
-| `who` | Available | Unavailable |
-| `say <message>` | Available | Unavailable |
-| `quit` | Available | Available |
+| Command | Availability |
+| --- | --- |
+| `help` | Before and after connecting |
+| `connect <persona> <password>` | Before connecting |
+| `look` | After connecting |
+| `go <exit>` | After connecting |
+| `examine [<object>][=<properties>]` | After connecting |
+| `quit` | Before and after connecting |
 
 ## `help`
 
@@ -33,7 +30,25 @@ its full name, although future commands may do so.
 help
 ```
 
-Lists commands available in the current mode.
+Lists commands available before or after selecting a persona.
+
+## `connect`
+
+```text
+connect <persona> <password>
+connect Explorer ignored
+```
+
+Selects an existing persona by exact, case-insensitive name. Both the persona
+and its owning user must be active, and the persona must be in a room.
+Ambiguous names are rejected. The final space-separated word is the required
+password argument; the preceding text is the persona name, which may contain
+spaces.
+
+**The password is ignored, even for an account with a locked placeholder
+password. This is not authentication.** Use a dummy value, not a real
+password. Multiple connections may select the same persona and share its
+location. To select a different persona, disconnect and reconnect.
 
 ## `look`
 
@@ -41,10 +56,9 @@ Lists commands available in the current mode.
 look
 ```
 
-In the default server, displays the fixed starting-room message. In the
-experimental world, displays the persona, current room, its description,
-and its exits. Room descriptions come from the `STRING` property `/_/desc`;
-MPI and scripts are not evaluated.
+Displays the persona, current room, its description, and its exits. Room
+descriptions come from the `STRING` property `/_/desc`; MPI and scripts are
+not evaluated.
 
 ## `go`
 
@@ -53,8 +67,8 @@ go <exit>
 go north
 ```
 
-**Experimental world only.** Moves through an exit in the current room and
-displays the destination room. Exit names must match exactly, ignoring case;
+Moves through an exit in the current room and displays the destination room.
+Exit names must match exactly, ignoring case;
 the `go` command is currently required rather than entering the exit name
 alone. Movement persists across reconnects.
 
@@ -76,14 +90,14 @@ examine here=/_/*
 examine here=/_/**
 ```
 
-**Experimental world only.** Aliases: `@examine`, `@ex`. Without a property
-pattern, shows object details, including type, flags, UUID, description,
+Aliases: `@examine`, `@ex`. Without a property pattern, shows object details,
+including type, flags, UUID, description,
 timestamps, and applicable contents, location, home, or exit destinations.
 Omitting the object selects the current room.
 
 An object can be selected by:
 
-- `here`, for the current room, or `me`, for the fixture persona.
+- `here`, for the current room, or `me`, for the selected persona.
 - An exact, case-insensitive local name for an object in the room or carried
   by the persona. Ambiguous names are rejected.
 - `#` followed by a numeric dbref or a full, canonical UUID. Numeric dbrefs
@@ -107,26 +121,6 @@ use type prefixes; newer property types use prototype-specific prefixes.
 There are **no property-level privacy checks**: all properties on an
 examinable object can be displayed, including data embedded in JSON.
 Use synthetic data only.
-
-## `who`
-
-```text
-who
-```
-
-**Default server only.** Lists connected players by their temporary names.
-The experimental world reports that this command is unavailable.
-
-## `say`
-
-```text
-say <message>
-say Hello!
-```
-
-**Default server only.** Displays the message to the sender and broadcasts
-it to all other connected players. An empty message is rejected. Chat is
-unavailable in the experimental world.
 
 ## `quit`
 

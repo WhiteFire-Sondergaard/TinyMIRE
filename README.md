@@ -16,13 +16,18 @@ implementation.
 
 ## Current status
 
-The Java 25+ starter accepts Telnet connections, optionally wrapped in TLS,
-and offers a temporary shared room with basic chat. An opt-in, local-only
-prototype can also look at and move through rooms and examine objects in a
-synthetic PostgreSQL world. It has no authentication and uses an explicitly permissive jCasbin
-policy; it is **not security**. Scripting, an importer, and production-ready
-messaging services are not implemented. Do not expose this starter to
-untrusted networks or use its experimental database operations on a real world.
+**Testing only: do not expose TinyMIRE to untrusted connection sources or
+use real or private world data.** There is no authentication: `connect`
+ignores the supplied password, including for accounts with locked placeholder
+passwords. Anyone who can reach a listener can act as any eligible persona.
+The permissive jCasbin policy and lack of property privacy are **not
+security**. Loopback-only listeners do not protect against other users on the
+same machine.
+
+The Java 25+ server accepts Telnet connections, optionally wrapped in TLS,
+and supports looking at and moving through rooms and examining objects in a
+PostgreSQL world. Multiple connections can select the same persona. Scripting,
+an importer, and production-ready messaging services are not implemented.
 
 ## Documentation
 

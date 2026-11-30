@@ -8,15 +8,16 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -26,39 +27,29 @@ final class MudServer implements Closeable {
     private static final Logger LOG = Logger.getLogger(MudServer.class.getName());
     private static final CommandMatcher COMMANDS = new CommandMatcher(List.of(
             new CommandMatcher.Command("help", false, List.of()),
+            new CommandMatcher.Command("connect", false, List.of()),
             new CommandMatcher.Command("look", false, List.of()),
             new CommandMatcher.Command("go", false, List.of()),
             new CommandMatcher.Command("examine", false, List.of("@examine", "@ex")),
-            new CommandMatcher.Command("who", false, List.of()),
-            new CommandMatcher.Command("say", false, List.of()),
             new CommandMatcher.Command("quit", false, List.of())));
     private final List<ServerSocket> listeners = new ArrayList<>();
     private final ExecutorService workers = Executors.newCachedThreadPool();
     private final Semaphore slots;
-    private final ExperimentalWorld world;
-    private final CopyOnWriteArrayList<Player> players = new CopyOnWriteArrayList<>();
+    private final World world;
     private final Set<Socket> connections = new HashSet<>();
-    private final AtomicInteger nextPlayer = new AtomicInteger(1);
     private final AtomicBoolean closed = new AtomicBoolean();
     private final AtomicBoolean serving = new AtomicBoolean();
     private final AtomicReference<IOException> failure = new AtomicReference<>();
     private final CountDownLatch stopped = new CountDownLatch(1);
 
-    MudServer(ServerConfig config) throws IOException {
-        this(config, null);
-    }
-
-    MudServer(ServerConfig config, ExperimentalWorld world) throws IOException {
-        if (config.experimentalWorld != (world != null) || (world != null && config.maxClients != 1)) {
-            throw new IllegalArgumentException("Experimental world requires explicit configuration and one client");
-        }
-        this.world = world;
+    MudServer(ServerConfig config, World world) throws IOException {
+        this.world = Objects.requireNonNull(world, "world");
         slots = new Semaphore(config.maxClients);
         try {
             for (ServerConfig.ListenerConfig listener : config.listeners) {
                 listeners.add(ListenerFactory.open(listener));
-                if (world != null && !listeners.getLast().getInetAddress().isLoopbackAddress()) {
-                    throw new IOException("Experimental world listeners must bind to loopback addresses");
+                if (!listeners.getLast().getInetAddress().isLoopbackAddress()) {
+                    throw new IOException("Listeners must bind to loopback addresses");
                 }
             }
         } catch (IOException | RuntimeException e) {
@@ -86,7 +77,7 @@ final class MudServer implements Closeable {
             throw new IllegalStateException("Server is already serving");
         }
         try {
-            synchronized (players) {
+            synchronized (connections) {
                 if (!closed.get()) {
                     for (int i = 0; i < listeners.size(); i++) {
                         final ServerSocket listener = listeners.get(i);
@@ -125,7 +116,7 @@ final class MudServer implements Closeable {
                     continue;
                 }
                 try {
-                    synchronized (players) {
+                    synchronized (connections) {
                         if (closed.get()) {
                             socket.close();
                             slots.release();
@@ -161,30 +152,20 @@ final class MudServer implements Closeable {
     }
 
     private void handle(Socket socket) {
-        Player player = null;
         try (Socket client = socket) {
             if (client instanceof SSLSocket) {
                 client.setSoTimeout(10000);
                 ((SSLSocket) client).startHandshake();
                 client.setSoTimeout(0);
             }
-            player = new Player(client, "Player" + nextPlayer.getAndIncrement());
-            synchronized (players) {
+            Player player = new Player(client);
+            synchronized (connections) {
                 if (closed.get()) {
                     return;
                 }
-                players.add(player);
             }
-            if (world == null) {
-                player.connection.sendLine("Welcome to TinyMIRE! You are " + player.name + ".");
-                player.connection.sendLine("Type help for commands.");
-                player.connection.sendLine("You are in the starting room.");
-            } else {
-                player.connection.sendLine("Experimental world: no authentication or real security. Local testing only.");
-                player.connection.sendLine("Type help for commands.");
-                showRoom(player);
-            }
-            broadcast(player, player.name + " has joined.");
+            player.connection.sendLine("Testing only: passwords are ignored. No authentication or real security.");
+            player.connection.sendLine("Connect with: connect <persona> <password>");
             player.connection.send("> ");
             while (true) {
                 String line;
@@ -207,11 +188,7 @@ final class MudServer implements Closeable {
                 LOG.log(Level.FINE, "Client disconnected or TLS handshake failed", e);
             }
         } finally {
-            if (player != null) {
-                players.remove(player);
-                broadcast(player, player.name + " has left.");
-            }
-            synchronized (players) {
+            synchronized (connections) {
                 connections.remove(socket);
             }
             slots.release();
@@ -242,57 +219,32 @@ final class MudServer implements Closeable {
             }
             case MATCH -> { }
         }
+        if (player.actor == null && !match.command().equals("connect")
+                && !match.command().equals("help") && !match.command().equals("quit")) {
+            player.connection.sendLine("Connect first with: connect <persona> <password>");
+            return true;
+        }
         switch (match.command()) {
             case "help":
-                player.connection.sendLine(world == null
-                        ? "Commands: help, look, who, say <message>, quit"
+                player.connection.sendLine(player.actor == null
+                        ? "Commands: help, connect <persona> <password>, quit"
                         : "Commands: help, look, go <exit>, examine <object>[=<properties>], quit");
                 break;
+            case "connect":
+                connect(player, argument);
+                break;
             case "look":
-                if (world == null) {
-                    player.connection.sendLine("You are in the starting room.");
-                } else {
-                    showRoom(player);
-                }
+                showRoom(player);
                 break;
             case "go":
-                if (world == null) {
-                    player.connection.sendLine("Unknown command. Type help for commands.");
-                } else if (argument.isEmpty()) {
+                if (argument.isEmpty()) {
                     player.connection.sendLine("Go where?");
                 } else {
                     move(player, argument);
                 }
                 break;
             case "examine":
-                if (world == null) {
-                    player.connection.sendLine("Unknown command. Type help for commands.");
-                } else {
-                    examine(player, argument);
-                }
-                break;
-            case "who":
-                if (world != null) {
-                    player.connection.sendLine("Not available in the experimental world.");
-                    break;
-                }
-                StringBuilder names = new StringBuilder("Players online:");
-                for (Player online : players) {
-                    names.append(' ').append(online.name);
-                }
-                player.connection.sendLine(names.toString());
-                break;
-            case "say":
-                if (world != null) {
-                    player.connection.sendLine("Chat is not available in the experimental world.");
-                    break;
-                }
-                if (argument.isEmpty()) {
-                    player.connection.sendLine("Say what?");
-                } else {
-                    player.connection.sendLine("You say: " + argument);
-                    broadcast(player, player.name + " says: " + argument);
-                }
+                examine(player, argument);
                 break;
             case "quit":
                 player.connection.sendLine("Goodbye!");
@@ -303,9 +255,34 @@ final class MudServer implements Closeable {
         return true;
     }
 
+    private void connect(Player player, String argument) throws IOException {
+        if (player.actor != null) {
+            player.connection.sendLine("Already connected; quit before selecting another persona.");
+            return;
+        }
+        int separator = argument.lastIndexOf(' ');
+        if (separator <= 0 || argument.substring(0, separator).trim().isEmpty()) {
+            player.connection.sendLine("Usage: connect <persona> <password>");
+            return;
+        }
+        String name = argument.substring(0, separator).trim();
+        try {
+            Optional<UUID> actor = world.findPersona(name);
+            if (actor.isEmpty()) {
+                player.connection.sendLine("Persona not found, inactive, or ambiguous.");
+                return;
+            }
+            player.actor = actor.get();
+            showRoom(player);
+        } catch (SQLException e) {
+            LOG.log(Level.WARNING, "Unable to select persona", e);
+            player.connection.sendLine("Unable to select persona; see server log.");
+        }
+    }
+
     private void showRoom(Player player) throws IOException {
         try {
-            ExperimentalWorld.Room room = world.look();
+            World.Room room = world.look(player.actor);
             player.connection.sendLine("Persona: " + safeText(room.persona()));
             player.connection.sendLine("Room: " + safeText(room.name()));
             if (room.description() != null) {
@@ -327,7 +304,7 @@ final class MudServer implements Closeable {
         String target = (separator < 0 ? argument : argument.substring(0, separator)).trim();
         String pattern = separator < 0 ? "" : argument.substring(separator + 1).trim();
         try {
-            for (String line : world.examine(target, pattern)) {
+            for (String line : world.examine(player.actor, target, pattern)) {
                 player.connection.sendLine(safeText(line));
             }
         } catch (SQLException e) {
@@ -340,7 +317,7 @@ final class MudServer implements Closeable {
 
     private void move(Player player, String exit) throws IOException {
         try {
-            switch (world.move(exit)) {
+            switch (world.move(player.actor, exit)) {
                 case MOVED -> showRoom(player);
                 case NOT_FOUND -> player.connection.sendLine("No such exit here.");
                 case AMBIGUOUS -> player.connection.sendLine("More than one exit has that name.");
@@ -357,26 +334,9 @@ final class MudServer implements Closeable {
         return text.replaceAll("[\\p{Cntrl}]", "");
     }
 
-    private void broadcast(Player except, String message) {
-        for (Player player : players) {
-            if (player != except) {
-                try {
-                    player.connection.sendLine(message);
-                } catch (IOException e) {
-                    LOG.log(Level.FINE, "Unable to send to " + player.name, e);
-                    try {
-                        player.socket.close();
-                    } catch (IOException closeError) {
-                        LOG.log(Level.FINE, "Unable to close client socket", closeError);
-                    }
-                }
-            }
-        }
-    }
-
     @Override
     public void close() {
-        synchronized (players) {
+        synchronized (connections) {
             if (!closed.compareAndSet(false, true)) {
                 return;
             }
@@ -400,13 +360,10 @@ final class MudServer implements Closeable {
     }
 
     private static final class Player {
-        final Socket socket;
-        final String name;
         final TelnetConnection connection;
+        UUID actor;
 
-        Player(Socket socket, String name) throws IOException {
-            this.socket = socket;
-            this.name = name;
+        Player(Socket socket) throws IOException {
             this.connection = new TelnetConnection(socket.getInputStream(), socket.getOutputStream());
         }
     }

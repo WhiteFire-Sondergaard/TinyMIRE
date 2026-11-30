@@ -1,16 +1,17 @@
 # Usage and testing
 
 This document describes the **current proof of concept**, not the planned
-MUCK. The starter has no real authentication, scripting, or security policy.
-Its optional persistent world is a local-only prototype. Do not expose it to
-untrusted networks.
+MUCK. **Do not expose it to untrusted connection sources or use real or
+private world data.** Passwords are ignored and there is no real
+authentication, scripting, or security policy. Listeners are loopback-only,
+but other users on the same machine may still connect as any eligible persona.
 
 ## Requirements
 
 - JDK 25 or newer. The build targets Java 25.
 - Maven 3.6.3 or newer.
-- An existing PostgreSQL database and account. The experimental schema
-  targets PostgreSQL 18; the default server only checks the connection.
+- A disposable PostgreSQL 18 database and account, initialized with the
+  experimental world schema and synthetic data.
 - A Telnet client for plaintext testing, or an implicit-TLS-capable client
   for a TLS listener.
 
@@ -40,11 +41,10 @@ traffic. For remote connections, use `verify-full`, set up a trusted CA and
 matching server hostname, and consult the
 [pgJDBC SSL documentation](https://jdbc.postgresql.org/documentation/ssl/).
 
-The application requires a successful PostgreSQL connection and `SELECT 1`
-before opening listeners. It uses a short-lived connection for that check; it
-does not monitor the database thereafter, pool connections, or persist the
-starter room in default mode. Invalid or missing configuration and connection failures cause
-startup to fail.
+The application verifies the PostgreSQL connection and core world tables
+before opening listeners. It uses short-lived connections and does not pool
+them. Invalid or missing configuration, connection failures, and missing core
+tables cause startup to fail.
 
 ## Build, run, and connect
 
@@ -53,6 +53,11 @@ From the project root:
 ```sh
 mvn test
 mvn package
+```
+
+Initialize a disposable world as described below, then start the server:
+
+```sh
 java -jar target/tinymire-0.1.0-SNAPSHOT.jar
 ```
 
@@ -69,15 +74,25 @@ The default listener is `127.0.0.1:4000`. In another terminal:
 telnet 127.0.0.1 4000
 ```
 
-Each connection receives a temporary player name. `help`, `look`, `who`,
-`say <message>`, and `quit` are available; `say` broadcasts to connected
-clients. Names and the room are not persisted. Stop the server with Ctrl+C.
-See the [built-in command reference](builtin-commands.md) for syntax and
-availability in each mode.
+Each connection must select an existing active persona before interacting
+with the world. The password argument is required but **not checked**; use a
+dummy value, never a real password:
+
+```text
+connect Explorer ignored
+look
+go north
+```
+
+The selected persona's owner must also be active, and the persona must be
+in a room. Case-insensitive duplicate eligible persona names cannot be selected.
+Multiple connections may select the same persona and share its persistent
+location. Chat and `who` are not currently implemented. Stop the server with
+Ctrl+C. See the [built-in command reference](builtin-commands.md) for syntax.
 
 Built-in command names are case-insensitive and can be shortened to an
-unambiguous prefix, such as `l` for `look` or `ex` for `examine` in the
-experimental world. Exact names and explicit aliases take precedence.
+unambiguous prefix, such as `l` for `look` or `ex` for `examine`. Exact
+names and explicit aliases take precedence.
 Ambiguous prefixes do nothing and request more letters. Future built-ins can
 require their full name; they still count when checking whether a prefix is
 ambiguous. No current command is marked full-name-only.
@@ -94,14 +109,13 @@ An explicitly supplied server configuration and the selected database
 configuration must exist. Without a second argument, the database path is
 `database.properties` in the working directory.
 
-## Experimental persistent world
+## Setting up a disposable world
 
 This is a small, deliberately unsafe prototype, not a way to host a real
 world. **Use a separate disposable PostgreSQL database and synthetic data
 only. Never apply the following scripts to an imported or existing world.**
-Anyone who can reach the local listener can act as the fixture persona.
-The single-client and loopback restrictions reduce accidental exposure but
-do not protect against other users on the same machine. There is no login.
+Anyone who can reach a listener can select any eligible persona, including
+the seeded Wizard. Even a locked placeholder password is ignored.
 
 Create an empty disposable PostgreSQL 18 database and a separate account with
 the required privileges. Configure a separate database properties file for
@@ -120,27 +134,19 @@ psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/experimental-world.sql YOUR_
 
 Use the appropriate connection options for your test database; `psql` does
 not read Java properties files. The final script checks for five objects and
-the expected seed room and Wizard, then creates a synthetic Explorer, two
-connected rooms, and an explicit marker selecting that persona. These checks
-do not prove a database is disposable. The locked test account is not
-authenticated or unlocked.
+the expected seed room and Wizard, then creates a synthetic Explorer and two
+connected rooms. These checks do not prove a database is disposable. The
+final script is optional if the seeded world is sufficient for testing.
 
-Create a separate server properties file containing:
+Run the packaged application with the chosen server and disposable database
+properties files as arguments, then connect as above. Selecting Explorer
+shows the persona's current room, plain-text description, and exits. Try
+`look`, `go north`, `look`, and `go south`; disconnecting and reconnecting
+keeps the persona's location. `help` lists available commands.
 
-```properties
-host=127.0.0.1
-port=4000
-maxClients=1
-experimentalWorld=true
-```
-
-Run the packaged application with that file and the disposable database
-properties file as arguments, then connect as usual. On connecting, the server
-shows Explorer's current room, plain-text description, and exits. Try `look`,
-`go north`, `look`, and `go south`; disconnecting and reconnecting keeps the
-persona's location. `help` lists the available commands. Chat and `who` are
-disabled in this mode rather than pretending the existing global chat is
-room-scoped. The normal starter remains unchanged when the option is absent.
+The old `experimentalWorld` server setting is no longer used and must be
+removed from existing configuration files; the database-backed world is now
+the only mode. `maxClients` can be greater than one.
 
 The read-only `examine` command shows object details, or lists properties
 using TinyMUCK-style patterns:
@@ -192,8 +198,8 @@ or the acceptance scenarios. Do not rely on it to protect data or users.
 
 The single-listener form uses `host`, `port`, and `maxClients`. `host`
 defaults to `127.0.0.1`, `port` to `4000`, and `maxClients` to `100`.
-Ports must be 1–65535 and `maxClients` positive. The default host accepts
-local connections only.
+Ports must be 1–65535 and `maxClients` positive. All listeners must bind to
+loopback addresses. This does not prevent other local users from connecting.
 
 For multiple ports, remove the top-level `host` and `port` settings and list
 named listeners:

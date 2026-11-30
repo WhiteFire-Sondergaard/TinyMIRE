@@ -34,11 +34,6 @@ BEGIN
     INSERT INTO exits (object_id) VALUES (north_exit), (south_exit);
     INSERT INTO exit_links (exit_id, destination_kind, destination_id, link_order) VALUES
         (north_exit, 'OBJECT', garden, 0), (south_exit, 'OBJECT', start_room, 0);
-    CREATE TABLE experimental_world (
-        singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
-        persona_id UUID NOT NULL REFERENCES personas(object_id)
-    );
-    INSERT INTO experimental_world (persona_id) VALUES (explorer);
 END $fixture$;
 
 COMMIT;

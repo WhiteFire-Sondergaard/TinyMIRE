@@ -1,0 +1,16 @@
+package org.tinymire;
+
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+interface World {
+    record Room(String persona, String name, String description, List<String> exits) { }
+    enum MoveResult { MOVED, NOT_FOUND, AMBIGUOUS, UNAVAILABLE, DENIED }
+
+    Optional<UUID> findPersona(String name) throws SQLException;
+    Room look(UUID actor) throws SQLException;
+    MoveResult move(UUID actor, String name) throws SQLException;
+    List<String> examine(UUID actor, String target, String pattern) throws SQLException;
+}

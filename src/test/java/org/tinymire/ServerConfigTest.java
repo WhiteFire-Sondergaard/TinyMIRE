@@ -96,17 +96,16 @@ public class ServerConfigTest {
     }
 
     @Test
-    public void experimentalWorldRequiresAnExplicitSingleClientConfiguration() throws IOException {
+    public void rejectsObsoleteWorldModeSetting() throws IOException {
         Path config = temp.newFile().toPath();
-        Files.writeString(config, "experimentalWorld=true\nmaxClients=1\n");
-        assertEquals(true, ServerConfig.load(new String[] {config.toString()}).experimentalWorld);
-        for (String value : new String[] {"experimentalWorld=true\n", "experimentalWorld=maybe\nmaxClients=1\n"}) {
+        for (String value : new String[] {"experimentalWorld=true\n", "experimentalWorld=false\n"}) {
             Files.writeString(config, value);
             try {
                 ServerConfig.load(new String[] {config.toString()});
-                fail("Expected invalid experimental configuration");
+                fail("Expected obsolete setting to be rejected");
             } catch (IllegalArgumentException expected) {
-                // Experimental mode must not silently start with unsafe settings.
+                assertEquals("experimentalWorld is no longer used; remove it from the configuration",
+                        expected.getMessage());
             }
         }
     }

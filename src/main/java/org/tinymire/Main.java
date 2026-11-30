@@ -20,12 +20,9 @@ public final class Main {
             Database database = new Database(databaseConfig);
             database.verifyConnection();
             LOG.info("PostgreSQL connection verified");
-            ExperimentalWorld world = null;
-            if (config.experimentalWorld) {
-                world = new ExperimentalWorld(database, new ExperimentalAuthorization());
-                world.verify();
-                LOG.warning("Experimental world enabled: no authentication and permissive authorization");
-            }
+            ExperimentalWorld world = new ExperimentalWorld(database, new ExperimentalAuthorization());
+            world.verify();
+            LOG.warning("Testing only: passwords are ignored and authorization is permissive");
             final MudServer server = new MudServer(config, world);
             Runtime.getRuntime().addShutdownHook(new Thread(server::close, "shutdown"));
             for (int i = 0; i < config.listeners.size(); i++) {

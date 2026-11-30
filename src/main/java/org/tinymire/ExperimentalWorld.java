@@ -6,12 +6,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
-final class ExperimentalWorld {
-    record Room(String persona, String name, String description, List<String> exits) { }
-    enum MoveResult { MOVED, NOT_FOUND, AMBIGUOUS, UNAVAILABLE, DENIED }
-
+final class ExperimentalWorld implements World {
     private final Database database;
     private final WorldAuthorization authorization;
 
@@ -21,35 +19,82 @@ final class ExperimentalWorld {
     }
 
     void verify() throws SQLException {
-        look();
-    }
-
-    List<String> examine(String target, String pattern) throws SQLException {
-        try (Connection connection = database.connect()) {
-            return ExperimentalExamine.examine(connection, persona(connection, false), target, pattern, authorization);
+        try (Connection connection = database.connect();
+                PreparedStatement statement = connection.prepareStatement("""
+                        SELECT o.id FROM objects o
+                        JOIN personas p ON p.object_id = o.id
+                        JOIN users u ON u.object_id = o.owner_id
+                        JOIN rooms r ON r.object_id = o.location_id
+                        LIMIT 0
+                        """)) {
+            statement.executeQuery().close();
         }
     }
 
-    private UUID persona(Connection connection, boolean lock) throws SQLException {
-        String sql = """
-            SELECT o.id FROM experimental_world e
-            JOIN objects o ON o.id = e.persona_id AND o.object_type = 'PERSONA'
-            JOIN personas p ON p.object_id = o.id AND p.is_active
-            JOIN objects room ON room.id = o.location_id AND room.object_type = 'ROOM'
-            WHERE e.singleton
-            """ + (lock ? " FOR UPDATE OF o" : "");
-        try (PreparedStatement statement = connection.prepareStatement(sql);
-                ResultSet result = statement.executeQuery()) {
-            if (!result.next()) {
-                throw new SQLException("Experimental world requires a configured active persona in a room");
+    @Override
+    public List<String> examine(UUID actor, String target, String pattern) throws SQLException {
+        try (Connection connection = database.connect()) {
+            requirePersona(connection, actor, false);
+            return ExperimentalExamine.examine(connection, actor, target, pattern, authorization);
+        }
+    }
+
+    @Override
+    public Optional<UUID> findPersona(String name) throws SQLException {
+        try (Connection connection = database.connect();
+                PreparedStatement statement = connection.prepareStatement("""
+                        SELECT o.id FROM objects o
+                        JOIN personas p ON p.object_id = o.id AND p.is_active
+                        JOIN users u ON u.object_id = o.owner_id AND u.is_active
+                        JOIN rooms r ON r.object_id = o.location_id
+                        WHERE o.object_type = 'PERSONA' AND lower(o.name) = lower(?)
+                        LIMIT 2
+                        """)) {
+            statement.setString(1, name);
+            try (ResultSet result = statement.executeQuery()) {
+                if (!result.next()) {
+                    return Optional.empty();
+                }
+                UUID actor = result.getObject(1, UUID.class);
+                return result.next() ? Optional.empty() : Optional.of(actor);
             }
-            return result.getObject(1, UUID.class);
         }
     }
 
-    Room look() throws SQLException {
+    private void requirePersona(Connection connection, UUID actor, boolean lock) throws SQLException {
+        if (lock) {
+            // Lock first, then validate the location using a fresh snapshot after any concurrent move.
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT id FROM objects WHERE id = ? FOR UPDATE")) {
+                statement.setObject(1, actor);
+                try (ResultSet result = statement.executeQuery()) {
+                    if (!result.next()) {
+                        throw new SQLException("Persona is inactive, missing, or not in a room");
+                    }
+                }
+            }
+        }
+        String sql = """
+            SELECT o.id FROM objects o
+            JOIN personas p ON p.object_id = o.id AND p.is_active
+            JOIN users u ON u.object_id = o.owner_id AND u.is_active
+            JOIN objects room ON room.id = o.location_id AND room.object_type = 'ROOM'
+            WHERE o.id = ? AND o.object_type = 'PERSONA'
+            """;
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setObject(1, actor);
+            try (ResultSet result = statement.executeQuery()) {
+                if (!result.next()) {
+                    throw new SQLException("Persona is inactive, missing, or not in a room");
+                }
+            }
+        }
+    }
+
+    @Override
+    public Room look(UUID actor) throws SQLException {
         try (Connection connection = database.connect()) {
-            UUID actor = persona(connection, false);
+            requirePersona(connection, actor, false);
             try (PreparedStatement statement = connection.prepareStatement("""
                     SELECT room.id, room.name, player.name,
                            description.prop_type, description.prop_text
@@ -91,11 +136,12 @@ final class ExperimentalWorld {
         }
     }
 
-    MoveResult move(String name) throws SQLException {
+    @Override
+    public MoveResult move(UUID actor, String name) throws SQLException {
         try (Connection connection = database.connect()) {
             connection.setAutoCommit(false);
             try {
-                UUID actor = persona(connection, true);
+                requirePersona(connection, actor, true);
                 UUID exitId = null;
                 try (PreparedStatement statement = connection.prepareStatement("""
                         SELECT e.id FROM objects player

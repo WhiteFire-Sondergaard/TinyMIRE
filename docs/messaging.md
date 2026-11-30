@@ -1,7 +1,6 @@
 # Messaging and presence
 
-**Status:** Design discussion for review. The starter currently has only
-temporary shared-room `say` broadcast; none of the conversation types,
+**Status:** Design discussion for review. None of the conversation types,
 presence controls, history, or scripting hooks below is implemented.
 
 ## Background and goals

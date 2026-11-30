@@ -16,20 +16,14 @@ import java.util.Set;
 final class ServerConfig {
     final List<ListenerConfig> listeners;
     final int maxClients;
-    final boolean experimentalWorld;
 
     ServerConfig(String host, int port, int maxClients) {
         this(Collections.singletonList(new ListenerConfig("default", host, port, null)), maxClients);
     }
 
     ServerConfig(List<ListenerConfig> listeners, int maxClients) {
-        this(listeners, maxClients, false);
-    }
-
-    ServerConfig(List<ListenerConfig> listeners, int maxClients, boolean experimentalWorld) {
         this.listeners = Collections.unmodifiableList(new ArrayList<>(listeners));
         this.maxClients = maxClients;
-        this.experimentalWorld = experimentalWorld;
     }
 
     static ServerConfig load(String[] args) throws IOException {
@@ -45,13 +39,8 @@ final class ServerConfig {
             }
         }
         int maxClients = positiveInt(properties, "maxClients", 100);
-        String experimental = properties.getProperty("experimentalWorld", "false").trim();
-        if (!experimental.equalsIgnoreCase("true") && !experimental.equalsIgnoreCase("false")) {
-            throw new IllegalArgumentException("experimentalWorld must be true or false");
-        }
-        boolean experimentalWorld = Boolean.parseBoolean(experimental);
-        if (experimentalWorld && maxClients != 1) {
-            throw new IllegalArgumentException("experimentalWorld requires maxClients=1");
+        if (properties.containsKey("experimentalWorld")) {
+            throw new IllegalArgumentException("experimentalWorld is no longer used; remove it from the configuration");
         }
         String names = properties.getProperty("listeners");
         if (names == null) {
@@ -62,7 +51,7 @@ final class ServerConfig {
             }
             return new ServerConfig(Collections.singletonList(new ListenerConfig("default",
                     host(properties, "host"), port(properties, "port", 4000), null)),
-                    maxClients, experimentalWorld);
+                    maxClients);
         }
         if (properties.containsKey("host") || properties.containsKey("port")) {
             throw new IllegalArgumentException("Use either listeners or the legacy host/port settings, not both");
@@ -117,7 +106,7 @@ final class ServerConfig {
                 throw new IllegalArgumentException("Unknown listener setting: " + key);
             }
         }
-        return new ServerConfig(listeners, maxClients, experimentalWorld);
+        return new ServerConfig(listeners, maxClients);
     }
 
     private static String required(Properties properties, String name) {

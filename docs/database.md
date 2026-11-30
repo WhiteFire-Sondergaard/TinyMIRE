@@ -2,7 +2,7 @@
 
 **Status:** This describes the experimental PostgreSQL 18 schema in
 [`schema.sql`](../src/main/resources/db/schema.sql) and its current behavior.
-The SQL is the executable definition; an opt-in local prototype uses it for
+The SQL is the executable definition; the local prototype uses it for
 synthetic room look and movement. This document is not a claim that the schema
 or its operations are ready for a real world.
 
@@ -14,8 +14,8 @@ instructions are in [usage](usage.md).
 
 ## Initialization and import boundaries
 
-The application verifies PostgreSQL connectivity at startup; the optional
-prototype additionally requires its synthetic-world marker. It does not apply
+The application verifies PostgreSQL connectivity and checks core world
+tables at startup. It does not apply
 or migrate the schema. `schema.sql` is a transactional script for a
 new, empty database or dedicated schema, not a migration or a safe reapply
 mechanism. It creates `citext` if needed and requires the appropriate
@@ -41,8 +41,7 @@ The seed requires empty `objects` and `recycled_dbrefs` tables and populates
 The seed dbrefs are not a mapping for an imported world.
 
 The separate `experimental-world.sql` fixture adds a synthetic account,
-persona, rooms, and exits to an untouched seed and creates the marker used by
-the local prototype. It is only for a disposable database; see
+persona, rooms, and exits to an untouched seed. It is only for a disposable database; see
 [usage](usage.md) for its restrictions and setup.
 
 The intended importer would generate SQL for an unseeded schema, preserve
@@ -91,8 +90,8 @@ recycling requires it.
 `exit_links` stores ordered destinations. `OBJECT` requires an object UUID;
 `HOME` requires a null destination and represents the legacy special
 destination resolved against the mover. `(exit_id, link_order)` is unique.
-The schema records the link; the application does not yet resolve HOME or
-execute exits. A separate `NOTHING` destination for no-op links is a design
+The prototype resolves a single room destination or `HOME` link for movement;
+other link combinations are not supported. A separate `NOTHING` destination for no-op links is a design
 direction under consideration, not a supported link kind or reserved UUID.
 See [design](design.md). `scripts` stores a language tag, source, and enabled flag;
 the presence of JS, MPI, and MUF enum values does not implement any runtime.
@@ -219,9 +218,9 @@ them; no such protection is currently wired into the starter.
 
 - No application object repository, importer, schema migration runner,
   authentication, authorization, event system, or script lifecycle exists.
-- Deactivation is only a database marker; it does not yet revoke access,
-  stop work, or notify users. Authorization of transfer and recycling is
-  not implemented.
+- The prototype checks persona and owner activity during selection and world
+  commands, but deactivation does not disconnect sessions, stop work, or
+  notify users. Authorization of transfer and recycling is not implemented.
 - Stored functions do not inspect or repair references inside JSON.
   Dedicated reference properties remain dangling when their target is recycled.
 - Foreign keys do not provide all desired locality, home, type, cycle, or
