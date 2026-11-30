@@ -623,6 +623,8 @@ final class MudServer implements Closeable {
                 }
                 case SCRIPT_FAILED -> player.sendLine("Script failed; see server log.");
                 case SCRIPT_LIMIT -> player.sendLine("Script exceeded a resource limit; see server log.");
+                case SCRIPT_BUSY -> player.sendLine("The script execution limit is reached; try again later.");
+                case SCRIPT_TIMEOUT -> player.sendLine("Script exceeded its wall-clock deadline; see server log.");
             }
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to move in experimental world", e);

@@ -17,6 +17,7 @@ final class ServerConfig {
     final List<ListenerConfig> listeners;
     final int maxClients;
     final AuthenticationConfig authentication;
+    final ScriptConfig scripting;
 
     ServerConfig(String host, int port, int maxClients) {
         this(Collections.singletonList(new ListenerConfig("default", host, port, null)), maxClients);
@@ -27,9 +28,15 @@ final class ServerConfig {
     }
 
     ServerConfig(List<ListenerConfig> listeners, int maxClients, AuthenticationConfig authentication) {
+        this(listeners, maxClients, authentication, ScriptConfig.defaults());
+    }
+
+    ServerConfig(List<ListenerConfig> listeners, int maxClients, AuthenticationConfig authentication,
+            ScriptConfig scripting) {
         this.listeners = Collections.unmodifiableList(new ArrayList<>(listeners));
         this.maxClients = maxClients;
         this.authentication = authentication;
+        this.scripting = scripting;
     }
 
     static ServerConfig load(String[] args) throws IOException {
@@ -58,6 +65,15 @@ final class ServerConfig {
                 throw new IllegalArgumentException("Unknown authentication setting: " + key);
             }
         }
+        ScriptConfig scripting = new ScriptConfig(
+                positiveInt(properties, "script.maxConcurrent", 128),
+                positiveInt(properties, "script.wallSeconds", 16));
+        Set<String> scriptKeys = Set.of("script.maxConcurrent", "script.wallSeconds");
+        for (String key : properties.stringPropertyNames()) {
+            if (key.startsWith("script.") && !scriptKeys.contains(key)) {
+                throw new IllegalArgumentException("Unknown script setting: " + key);
+            }
+        }
         if (properties.containsKey("experimentalWorld")) {
             throw new IllegalArgumentException("experimentalWorld is no longer used; remove it from the configuration");
         }
@@ -70,7 +86,7 @@ final class ServerConfig {
             }
             return new ServerConfig(Collections.singletonList(new ListenerConfig("default",
                     host(properties, "host"), port(properties, "port", 4000), null)),
-                    maxClients, authentication);
+                    maxClients, authentication, scripting);
         }
         if (properties.containsKey("host") || properties.containsKey("port")) {
             throw new IllegalArgumentException("Use either listeners or the legacy host/port settings, not both");
@@ -125,7 +141,7 @@ final class ServerConfig {
                 throw new IllegalArgumentException("Unknown listener setting: " + key);
             }
         }
-        return new ServerConfig(listeners, maxClients, authentication);
+        return new ServerConfig(listeners, maxClients, authentication, scripting);
     }
 
     private static boolean booleanValue(Properties properties, String name, boolean defaultValue) {
@@ -191,6 +207,19 @@ final class ServerConfig {
             int maxConcurrentChecks, boolean migrateToArgon2id) {
         static AuthenticationConfig defaults() {
             return new AuthenticationConfig(5, 600, 900, 4, false);
+        }
+    }
+
+    record ScriptConfig(int maxConcurrent, int wallSeconds) {
+        ScriptConfig {
+            if (maxConcurrent < 1 || wallSeconds < 1 || wallSeconds > 86400) {
+                throw new IllegalArgumentException(
+                        "script.maxConcurrent must be positive and script.wallSeconds must be between 1 and 86400");
+            }
+        }
+
+        static ScriptConfig defaults() {
+            return new ScriptConfig(128, 16);
         }
     }
 

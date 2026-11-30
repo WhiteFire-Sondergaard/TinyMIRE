@@ -25,6 +25,25 @@ public class ServerConfigTest {
         assertEquals(4567, result.listeners.get(0).port);
         assertEquals(2, result.maxClients);
         assertEquals(ServerConfig.AuthenticationConfig.defaults(), result.authentication);
+        assertEquals(ServerConfig.ScriptConfig.defaults(), result.scripting);
+    }
+
+    @Test
+    public void readsAndValidatesScriptLimits() throws IOException {
+        Path config = temp.newFile().toPath();
+        Files.writeString(config, "script.maxConcurrent=3\nscript.wallSeconds=8\n");
+        assertEquals(new ServerConfig.ScriptConfig(3, 8),
+                ServerConfig.load(new String[] {config.toString()}).scripting);
+        for (String invalid : new String[] {"script.maxConcurrent=0", "script.wallSeconds=-1",
+                "script.wallSeconds=86401", "script.wallSeconds=abc", "script.wallSecond=4"}) {
+            Files.writeString(config, invalid);
+            try {
+                ServerConfig.load(new String[] {config.toString()});
+                fail("Expected invalid script setting");
+            } catch (IllegalArgumentException expected) {
+                assertTrue(expected.getMessage().contains("script."));
+            }
+        }
     }
 
     @Test

@@ -47,7 +47,13 @@ read-only `type` and textual `value` fields. Denials are catchable exceptions.
 Output and error streams are captured and bounded. The provisional limits
 are 128 MiB per isolate, 16 MiB guest heap, one second of CPU time, 100,000
 statements, one thread, AST depth 100 and 16 KiB per output stream. They
-are test limits, not operational defaults.
+are test limits, not operational defaults. A server-wide admission limit
+defaults to 128 executions; additional executions are rejected, not queued.
+The default 16-second wall deadline starts after invocation authorization,
+including isolate creation and host calls. Timeout requests cancellation and
+returns an error to the caller, but the slot remains occupied until execution
+and cleanup actually finish. PostgreSQL property reads also have statement,
+lock, and network timeouts.
 
 An unquelled WIZARD can invoke a single enabled, published JavaScript
 destination of a room exit. The server verifies the exit and dedicated
@@ -55,9 +61,9 @@ invocation policy and snapshots the revision and owner under transaction
 locks, then releases the locks before running guest code. Other users are
 denied. Constructing a context alone is **not** permission to invoke it.
 See the [current API](javascript.md#current-experimental-api) for output and
-failure behavior. The experiment does not provide reviewed OS isolation, a
-wall-clock deadline, cancellation of blocked host calls, modules, nested
-calls, scheduling, or caller/exit-owner authority.
+failure behavior. Cancellation cannot guarantee immediate interruption of
+a blocked host call. The experiment does not provide reviewed OS isolation,
+modules, nested calls, scheduling, or caller/exit-owner authority.
 
 The prototype script editor routes input separately from ordinary commands,
 before command parsing strips leading whitespace or interprets punctuation.

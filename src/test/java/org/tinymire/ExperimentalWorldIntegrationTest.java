@@ -525,6 +525,186 @@ public class ExperimentalWorldIntegrationTest {
         assertEquals("Unable to read property.\n", new JavaScriptRuntime(world).execute(context).standard());
     }
 
+    @Test(timeout = 15000)
+    public void scriptDeadlinesKeepCapacityUntilBlockedHostCallsActuallyStop() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        ExecutionContext context = publishJavaScript("BlockedScript", wizard, wizard,
+                "print(world.readProperty('" + wizard + "', '/missing'));");
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(1, 2);
+        ExperimentalWorld isolated = new ExperimentalWorld(database, blockingPropertyAuthorization(entered, release),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        JavaScriptRuntime runtime = new JavaScriptRuntime(isolated, config);
+        try (var workers = Executors.newSingleThreadExecutor()) {
+            try {
+                long started = System.nanoTime();
+                Future<?> first = workers.submit(() ->
+                        assertThrows(JavaScriptRuntime.DeadlineException.class, () -> runtime.execute(context)));
+                assertTrue("Host call did not start", entered.await(5, TimeUnit.SECONDS));
+                assertThrows(JavaScriptRuntime.BusyException.class, () -> runtime.execute(context));
+                first.get(5, TimeUnit.SECONDS);
+                long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+                assertTrue("Deadline elapsed too early: " + elapsed, elapsed >= 1800);
+                assertTrue("Deadline elapsed too late: " + elapsed, elapsed < 4000);
+                assertThrows(JavaScriptRuntime.BusyException.class, () -> runtime.execute(context));
+                release.countDown();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (true) {
+                    try {
+                        assertEquals("null\n", runtime.execute(context).standard());
+                        break;
+                    } catch (JavaScriptRuntime.BusyException e) {
+                        if (System.nanoTime() >= deadline) {
+                            fail("Script capacity was not released after the host call stopped");
+                        }
+                        Thread.sleep(20);
+                    }
+                }
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test(timeout = 10000)
+    public void scriptExitReturnsTimeoutWhileHostCallIsStillBlocked() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        publishJavaScript("TimeoutExit", wizard, wizard,
+                "print(world.readProperty('" + wizard + "', '/missing'));");
+        world.build(wizard, "@open", "timeout=" + reference("TimeoutExit"));
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExperimentalWorld isolated = new ExperimentalWorld(database, blockingPropertyAuthorization(entered, release),
+                ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(1, 2));
+        try (var workers = Executors.newSingleThreadExecutor()) {
+            try {
+                Future<World.MoveOutcome> result = workers.submit(() -> isolated.move(wizard, "timeout"));
+                assertTrue("Host call did not start", entered.await(5, TimeUnit.SECONDS));
+                assertEquals(World.MoveResult.SCRIPT_TIMEOUT, result.get(5, TimeUnit.SECONDS).result());
+                assertEquals(1, release.getCount());
+                release.countDown();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (true) {
+                    World.MoveOutcome next = isolated.move(wizard, "timeout");
+                    if (next.result() != World.MoveResult.SCRIPT_BUSY) {
+                        assertEquals(World.MoveResult.SCRIPT, next.result());
+                        break;
+                    }
+                    if (System.nanoTime() >= deadline) {
+                        fail("Script exit did not recover after cancellation");
+                    }
+                    Thread.sleep(20);
+                }
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test(timeout = 10000)
+    public void interruptedScriptCallerCancelsWithoutReleasingAStillRunningSlot() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        ExecutionContext context = publishJavaScript("InterruptedScript", wizard, wizard,
+                "print(world.readProperty('" + wizard + "', '/missing'));");
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(1, 10);
+        ExperimentalWorld isolated = new ExperimentalWorld(database, blockingPropertyAuthorization(entered, release),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        JavaScriptRuntime runtime = new JavaScriptRuntime(isolated, config);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        AtomicReference<Boolean> interruptRestored = new AtomicReference<>(false);
+        Thread caller = Thread.ofPlatform().daemon().start(() -> {
+            try {
+                runtime.execute(context);
+            } catch (IllegalStateException e) {
+                failure.set(e);
+                interruptRestored.set(Thread.currentThread().isInterrupted());
+            }
+        });
+        try {
+            assertTrue("Host call did not start", entered.await(5, TimeUnit.SECONDS));
+            caller.interrupt();
+            caller.join(2000);
+            assertFalse("Interrupted caller did not return", caller.isAlive());
+            assertTrue(failure.get() instanceof IllegalStateException);
+            assertTrue(interruptRestored.get());
+            assertThrows(JavaScriptRuntime.BusyException.class, () -> runtime.execute(context));
+            release.countDown();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (true) {
+                try {
+                    assertEquals("null\n", runtime.execute(context).standard());
+                    break;
+                } catch (JavaScriptRuntime.BusyException e) {
+                    if (System.nanoTime() >= deadline) {
+                        fail("Interrupted execution did not release its slot");
+                    }
+                    Thread.sleep(20);
+                }
+            }
+        } finally {
+            release.countDown();
+            caller.interrupt();
+            caller.join(2000);
+        }
+    }
+
+    @Test(timeout = 10000)
+    public void scriptPropertyReadsTimeoutOnDatabaseLocksAndRecover() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        ExecutionContext context = publishJavaScript("LockScript", wizard, wizard, "");
+        ExperimentalWorld limited = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(1, 2));
+        admin.setAutoCommit(false);
+        try (var workers = Executors.newSingleThreadExecutor()) {
+            try {
+                execute(admin, "SELECT pg_advisory_xact_lock(1414348114, 2)");
+                long started = System.nanoTime();
+                Future<SQLException> read = workers.submit(() ->
+                        assertThrows(SQLException.class,
+                                () -> limited.readScriptProperty(context, wizard, "/missing")));
+                SQLException failure = read.get(5, TimeUnit.SECONDS);
+                long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+                assertEquals("55P03", failure.getSQLState());
+                assertTrue("Lock timed out too early: " + elapsed, elapsed >= 1300);
+                assertTrue("Lock timed out too late: " + elapsed, elapsed < 5000);
+                admin.rollback();
+                assertTrue(limited.readScriptProperty(context, wizard, "/missing").isEmpty());
+            } finally {
+                admin.rollback();
+                admin.setAutoCommit(true);
+            }
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void scriptPropertyQueriesHaveAStatementTimeout() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        world.changeProperty(wizard, PropertyCommand.parse("me=/public:value", false));
+        ExecutionContext context = publishJavaScript("StatementTimeoutScript", wizard, wizard, "");
+        ExperimentalWorld limited = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(1, 6));
+        execute(admin, """
+            ALTER TABLE object_properties RENAME TO timeout_test_properties;
+            CREATE VIEW object_properties AS
+            SELECT p.* FROM timeout_test_properties p CROSS JOIN (SELECT pg_sleep(10)) delay;
+            """);
+        long started = System.nanoTime();
+        SQLException failure = assertThrows(SQLException.class,
+                () -> limited.readScriptProperty(context, wizard, "/public"));
+        long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        assertEquals("57014", failure.getSQLState());
+        assertTrue("Statement timed out too early: " + elapsed, elapsed >= 4500);
+        assertTrue("Statement timed out too late: " + elapsed, elapsed < 8000);
+    }
+
     @Test(timeout = 60000)
     public void scriptExitsRequireWizardAndUseScriptOwnerAuthority() throws Exception {
         loadFixture();
@@ -1945,6 +2125,40 @@ public class ExperimentalWorldIntegrationTest {
         world.saveScript(owner, script, World.ScriptLanguage.JS, source);
         world.scriptCommand(owner, "publish", "#" + script, "");
         return world.startScript(invoker, script, null);
+    }
+
+    private static WorldAuthorization blockingPropertyAuthorization(CountDownLatch entered, CountDownLatch release) {
+        ExperimentalAuthorization delegate = new ExperimentalAuthorization();
+        return new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID actor, UUID target, String action) {
+                return delegate.allows(actor, target, action);
+            }
+
+            @Override
+            public boolean allows(Connection connection, UUID actor, UUID target, String action) throws SQLException {
+                return delegate.allows(connection, actor, target, action);
+            }
+
+            @Override
+            public boolean allowsProperty(Connection connection, UUID actor, UUID target, String path, String action)
+                    throws SQLException {
+                entered.countDown();
+                boolean interrupted = false;
+                while (true) {
+                    try {
+                        release.await();
+                        break;
+                    } catch (InterruptedException e) {
+                        interrupted = true;
+                    }
+                }
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                return delegate.allowsProperty(connection, actor, target, path, action);
+            }
+        };
     }
 
     private void grantFixtureWizard() throws SQLException {

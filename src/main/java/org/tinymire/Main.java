@@ -20,7 +20,8 @@ public final class Main {
             Database database = new Database(databaseConfig);
             database.verifyConnection();
             LOG.info("PostgreSQL connection verified");
-            ExperimentalWorld world = new ExperimentalWorld(database, new ExperimentalAuthorization(), config.authentication);
+            ExperimentalWorld world = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                    config.authentication, config.scripting);
             world.verify();
             LOG.warning("Testing only: authorization is permissive; do not expose this server to untrusted users");
             final MudServer server = new MudServer(config, world);

@@ -18,15 +18,24 @@ final class ExperimentalWorld implements World {
     private final Database database;
     private final WorldAuthorization authorization;
     private final LoginService login;
+    private final ServerConfig.ScriptConfig scripting;
+    private final JavaScriptRuntime javaScript;
 
     ExperimentalWorld(Database database, WorldAuthorization authorization) {
         this(database, authorization, ServerConfig.AuthenticationConfig.defaults());
     }
 
     ExperimentalWorld(Database database, WorldAuthorization authorization, ServerConfig.AuthenticationConfig config) {
+        this(database, authorization, config, ServerConfig.ScriptConfig.defaults());
+    }
+
+    ExperimentalWorld(Database database, WorldAuthorization authorization, ServerConfig.AuthenticationConfig config,
+            ServerConfig.ScriptConfig scripting) {
         this.database = database;
         this.authorization = authorization;
         this.login = new LoginService(database, config);
+        this.scripting = scripting;
+        this.javaScript = new JavaScriptRuntime(this, scripting);
     }
 
     void verify() throws SQLException {
@@ -209,8 +218,17 @@ final class ExperimentalWorld implements World {
             throws SQLException {
         String normalized = PropertyCommand.path(path);
         try (Connection connection = database.connect()) {
+            int wallMillis = scripting.wallSeconds() * 1000;
+            connection.setNetworkTimeout(Runnable::run, Math.min(10000, wallMillis));
             connection.setAutoCommit(false);
             try {
+                try (PreparedStatement limits = connection.prepareStatement("""
+                        SELECT set_config('statement_timeout', ?, true), set_config('lock_timeout', ?, true)
+                        """)) {
+                    limits.setString(1, Math.min(5000, wallMillis - 100) + "ms");
+                    limits.setString(2, Math.min(3000, wallMillis - 200) + "ms");
+                    limits.execute();
+                }
                 lockAuthorization(connection);
                 UUID principal = context.frame().principal();
                 ExecutionContext.requirePrincipal(connection, principal);
@@ -635,8 +653,13 @@ final class ExperimentalWorld implements World {
             }
         }
         try {
-            JavaScriptRuntime.Output output = new JavaScriptRuntime(this).execute(execution);
+            JavaScriptRuntime.Output output = javaScript.execute(execution);
             return new MoveOutcome(MoveResult.SCRIPT, output.standard(), output.error());
+        } catch (JavaScriptRuntime.BusyException e) {
+            return new MoveOutcome(MoveResult.SCRIPT_BUSY);
+        } catch (JavaScriptRuntime.DeadlineException e) {
+            LOG.warning("Script exceeded its wall-clock deadline");
+            return new MoveOutcome(MoveResult.SCRIPT_TIMEOUT);
         } catch (PolyglotException e) {
             LOG.log(Level.WARNING, "Script execution failed", e);
             return new MoveOutcome(e.isResourceExhausted() ? MoveResult.SCRIPT_LIMIT : MoveResult.SCRIPT_FAILED);

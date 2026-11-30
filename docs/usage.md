@@ -304,6 +304,24 @@ policy permits messages and does not enforce blocking or privacy. A slow
 client whose bounded output queue fills is disconnected; an oversized command
 response is rejected with a warning instead.
 
+## Script execution limits
+
+The server configuration accepts these positive integers:
+
+```properties
+script.maxConcurrent=128
+script.wallSeconds=16
+```
+
+These are the defaults. The limit is shared across the world; once reached,
+new script executions are rejected rather than queued. `script.wallSeconds`
+must be at most 86400. The deadline begins after exit resolution and
+authorization; on timeout, cancellation is requested and the slot remains
+occupied until the execution finishes. See the [JavaScript API](javascript.md#current-experimental-api)
+for database timeouts and limitations. The default concurrency is not a
+memory reservation or a guarantee that 128 scripts fit on a particular
+host; lower it to match available resources.
+
 ## Listener configuration
 
 The single-listener form uses `host`, `port`, and `maxClients`. `host`

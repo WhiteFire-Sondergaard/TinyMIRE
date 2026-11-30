@@ -74,12 +74,29 @@ lines prefixed `[script stderr] `. Line endings are normalized and control
 characters removed. An empty successful execution reports `Script completed.`
 On an uncaught exception or resource limit, captured output is discarded,
 the player receives a generic failure, and details are logged on the server.
+When the server is at script capacity, invocation is rejected; it is not
+queued. A wall-clock deadline produces a distinct timeout message.
 
 Each invocation uses a fresh `UNTRUSTED` isolate. Provisional limits include
 128 MB isolate memory, 16 MB guest heap, one second CPU, 100,000 statements,
-one thread, AST depth 100 and 16 KB per output stream. There is no wall-clock
-deadline or limit on a blocked host call, and no reviewed OS isolation.
-This is a test feature, **not** a production security boundary; see
+one guest thread, AST depth 100 and 16 KB per output stream. The configurable
+defaults allow 128 concurrent script executions and 16 seconds of wall time.
+The deadline starts after exit resolution and invocation authorization, and
+includes isolate creation and host calls. On timeout, the client receives an
+error and cancellation is requested; the slot remains occupied until the
+execution actually stops. Cancellation cannot guarantee immediate interruption
+of a blocked Java host call. Property reads use a three-second PostgreSQL lock
+timeout, five-second statement timeout, and ten-second network read timeout.
+These are capped at the configured wall limit minus 200 ms, minus 100 ms, and
+the wall limit itself, respectively. A connection attempt has its
+own existing five-second timeout; the caller's wall deadline still applies.
+
+The concurrency limit is global to the server's world, not per persona. A
+high limit can still consume substantial native and JVM memory: 128 isolates
+each have a 128 MB isolate-memory ceiling, which is not a total-process
+memory limit. Tune `script.maxConcurrent` to the host before enabling wider
+access. There is no reviewed OS isolation. This is a test feature, **not** a
+production security boundary; see
 [execution](execution.md).
 
 ## Evidence and limits
@@ -489,15 +506,56 @@ call overhead differ, and this one loop does not represent real scripts,
 database work, or sustained throughput. It does show that the GraalJS
 sandbox should not be assumed faster without workload-specific testing.
 
+#### External isolate boundary probe
+
+In a separate Linux x86-64 experiment with 25.6.5.1, the external isolate
+ran as a native child process. With the default launcher it inherited the
+host's environment, standard streams, user identity, and user, network,
+mount, and PID namespaces. Java callbacks ran in the host JVM. Closing the
+context normally terminated the child.
+
+The internal, experimental `engine.IsolateLauncher` option accepted a
+custom launcher. A bubblewrap launcher failed because bubblewrap forked:
+Graal's bridge checks that the isolate's immediate parent is the host JVM.
+An `exec`-based launcher preserved that relationship and successfully used
+separate user, network, and mount namespaces, a cleared environment, a
+restricted filesystem view, and Graal's existing Unix-socket bridge.
+Synthetic allowed and denied Java callbacks worked. In a disposable
+PostgreSQL cluster, two existing integration tests also passed with a
+temporary external-mode copy of the runtime: the real property-read
+authorization and the script-exit owner/invoker checks, including tested
+script and resource failures. The application's runtime was not changed
+to external mode.
+
+This is not a production sandbox. The prototype retained the host PID
+namespace, inherited standard streams, and a host `/proc` view; its IPC
+directory was shared with the host. A synthetic file outside the mounted
+view was not readable directly or through the tested host `/proc` root
+link, and a helper in the isolated network namespace could not connect
+to the disposable host-loopback database. Those checks do not prove that
+the filesystem, IPC, process information, or network are secure. The
+launcher did not install seccomp or `no_new_privs`, and per-invocation IPC
+isolation, inherited descriptors, process privileges, and OS-level resource
+limits require further design and adversarial testing. Writable cgroups
+were not available to the test user.
+
+Killing the isolate while an exported Java callback was blocked did not
+unblock that callback; evaluation failed only after the callback was
+released. When the disposable host JVM was forcibly killed in a separate
+test, its isolate child exited. These observations do not guarantee
+cleanup or cancellation in every failure mode. Host calls still need their
+own deadlines, and production supervision and aggregate limits remain
+unresolved.
+
 The Community sandbox is now a strong candidate: the Java API, scoped
 host access, built-in limits and optional external isolate could avoid
 implementing a separate QuickJS IPC protocol. External mode is explicitly
 experimental, and neither mode is a substitute for reviewed operating
-system isolation. Before choosing it, test real jCasbin-authorized host
-APIs, module revision pinning, resource accounting across nested calls,
-concurrency, blocked host calls, suspended executions, crash recovery,
-platform packaging and realistic server workloads. Confirm the full
-license and security-support story for the exact release.
+system isolation. Further tests should cover module revision pinning,
+resource accounting across nested calls, concurrency, blocked host calls,
+suspended executions, crash recovery, platform packaging and realistic
+server workloads. Confirm the full license and security-support story for
+the exact release.
 
 ### Execution, resources, and failures
 

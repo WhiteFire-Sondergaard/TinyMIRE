@@ -11,7 +11,10 @@ interface World {
     record RoomAudience(UUID room, String speaker, List<UUID> recipients) { }
     enum ScriptLanguage { JS, MUF, MPI }
     record ScriptDraft(UUID id, String name, ScriptLanguage language, String source) { }
-    enum MoveResult { MOVED, NOT_FOUND, AMBIGUOUS, UNAVAILABLE, DENIED, SCRIPT, SCRIPT_FAILED, SCRIPT_LIMIT }
+    enum MoveResult {
+        MOVED, NOT_FOUND, AMBIGUOUS, UNAVAILABLE, DENIED,
+        SCRIPT, SCRIPT_FAILED, SCRIPT_LIMIT, SCRIPT_BUSY, SCRIPT_TIMEOUT
+    }
     record MoveOutcome(MoveResult result, String standard, String error) {
         MoveOutcome(MoveResult result) {
             this(result, "", "");

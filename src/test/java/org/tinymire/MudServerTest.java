@@ -347,6 +347,30 @@ public class MudServerTest {
         assertFalse(serverThread.isAlive());
     }
 
+    @Test(timeout = 10000)
+    public void scriptCapacityAndDeadlineFailuresAreReportedToClient() throws Exception {
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), new TestWorld());
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            command(client, "connect Test ignored");
+            assertTrue(command(client, "go busy").contains("script execution limit is reached"));
+            assertTrue(command(client, "go timeout").contains("wall-clock deadline"));
+            assertTrue(command(client, "look").contains("Room: Test room"));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+    }
+
     private static final class TestWorld implements World {
         private final UUID persona = UUID.randomUUID();
 
@@ -367,7 +391,11 @@ public class MudServerTest {
 
         @Override
         public MoveOutcome move(UUID actor, String name) {
-            return new MoveOutcome(MoveResult.NOT_FOUND);
+            return new MoveOutcome(switch (name) {
+                case "busy" -> MoveResult.SCRIPT_BUSY;
+                case "timeout" -> MoveResult.SCRIPT_TIMEOUT;
+                default -> MoveResult.NOT_FOUND;
+            });
         }
 
         @Override
