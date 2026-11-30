@@ -57,8 +57,13 @@ java -jar target/tinymire-0.1.0-SNAPSHOT.jar
 ```
 
 The packaged JAR requires the runtime dependencies in `target/lib/`; keep
-that directory alongside the JAR when deploying it. The default listener is
-`127.0.0.1:4000`. In another terminal:
+that directory alongside the JAR when deploying it. The temporary
+`slf4j-simple` provider writes SLF4J messages at INFO level and above to
+standard error. The server's existing `java.util.logging` remains separately
+configured; this is not yet a unified logging strategy. Logs may contain
+sensitive information, so protect access to them.
+
+The default listener is `127.0.0.1:4000`. In another terminal:
 
 ```sh
 telnet 127.0.0.1 4000
