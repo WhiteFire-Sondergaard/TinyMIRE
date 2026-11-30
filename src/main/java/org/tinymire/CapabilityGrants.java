@@ -21,14 +21,15 @@ final class CapabilityGrants {
             if (!principal.isEmpty() || !argument.isEmpty()) {
                 throw new IllegalArgumentException("Use @capability #catalog.");
             }
+            requireCommandAuthorization(connection, actor, null, option, authorization);
             return catalog(connection);
         }
+        if (!List.of("grant", "revoke", "list", "check").contains(option)) {
+            throw new IllegalArgumentException("Unknown @capability option.");
+        }
         UUID subject = resolve(connection, actor, principal);
-        boolean manager = authorization.hasCapability(connection, actor, "grant.manage", null);
+        requireCommandAuthorization(connection, actor, subject, option, authorization);
         if (option.equals("grant") || option.equals("revoke")) {
-            if (!manager) {
-                throw new IllegalArgumentException("Permission denied.");
-            }
             String[] parts = splitArgument(argument);
             Definition definition = definition(connection, parts[0]);
             requirePrincipalType(connection, definition, subject);
@@ -37,9 +38,6 @@ final class CapabilityGrants {
                     ? grant(connection, actor, subject, definition, scope)
                     : revoke(connection, subject, definition, scope);
         }
-        if (!manager && !authorization.hasCapability(connection, actor, "grant.view", subject)) {
-            throw new IllegalArgumentException("Permission denied.");
-        }
         return switch (option) {
             case "list" -> list(connection, subject, argument);
             case "check" -> check(connection, actor, subject, argument, authorization);
@@ -47,105 +45,17 @@ final class CapabilityGrants {
         };
     }
 
-    static boolean has(Connection connection, UUID principal, String name, UUID target) throws SQLException {
+    private static void requireCommandAuthorization(Connection connection, UUID actor, UUID subject, String action,
+            WorldAuthorization authorization) throws SQLException {
+        if (!authorization.allowsCapabilityCommand(connection, actor, subject, action)) {
+            throw new IllegalArgumentException("Permission denied.");
+        }
+    }
+
+    static void validateCapability(Connection connection, String name, UUID target) throws SQLException {
         Definition definition = definition(connection, name);
         if (target != null) {
             requireTargetType(connection, definition, target);
-        }
-        if (!activePrincipal(connection, principal)) {
-            return false;
-        }
-        if (definition.name().equals("grant.manage") && wizard(connection, principal)) {
-            return true;
-        }
-        if (definition.name().equals("grant.view")) {
-            if (has(connection, principal, "grant.manage", null)) {
-                return true;
-            }
-            if (target != null && owns(connection, principal, target)) {
-                return true;
-            }
-        }
-        try (PreparedStatement query = connection.prepareStatement("""
-                SELECT EXISTS (
-                    SELECT 1 FROM capability_grants g
-                    WHERE g.principal_id=? AND g.capability=?
-                      AND (
-                        g.scope_kind='GLOBAL'
-                        OR (g.scope_kind='OBJECT' AND g.scope_object_id=?)
-                        OR (g.scope_kind='GROUP_OWNED' AND EXISTS (
-                            SELECT 1 FROM objects target
-                            WHERE target.id=? AND target.owner_id=g.scope_group_id
-                              AND (g.capability <> 'grant.view' OR EXISTS (
-                                SELECT 1 FROM group_members m
-                                WHERE m.group_id=g.scope_group_id AND m.persona_id=g.principal_id
-                              ))
-                        ))
-                      )
-                )
-                """)) {
-            query.setObject(1, principal);
-            query.setString(2, definition.name());
-            query.setObject(3, target);
-            query.setObject(4, target);
-            try (ResultSet rows = query.executeQuery()) {
-                rows.next();
-                return rows.getBoolean(1);
-            }
-        }
-    }
-
-    private static boolean activePrincipal(Connection connection, UUID principal) throws SQLException {
-        try (PreparedStatement query = connection.prepareStatement("""
-                SELECT EXISTS (
-                    SELECT 1 FROM objects o WHERE o.id=?
-                      AND (o.object_type <> 'PERSONA' OR EXISTS (
-                          SELECT 1 FROM personas p JOIN users u ON u.object_id=o.owner_id
-                          WHERE p.object_id=o.id AND p.is_active AND u.is_active
-                      ))
-                )
-                """)) {
-            query.setObject(1, principal);
-            try (ResultSet rows = query.executeQuery()) {
-                rows.next();
-                return rows.getBoolean(1);
-            }
-        }
-    }
-
-    private static boolean wizard(Connection connection, UUID principal) throws SQLException {
-        try (PreparedStatement query = connection.prepareStatement("""
-                SELECT EXISTS (
-                    SELECT 1 FROM objects o JOIN personas p ON p.object_id=o.id
-                    JOIN users u ON u.object_id=o.owner_id
-                    WHERE o.id=? AND p.is_active AND u.is_active
-                      AND 'WIZARD'::object_flag_enum=ANY(o.flags)
-                )
-                """)) {
-            query.setObject(1, principal);
-            try (ResultSet rows = query.executeQuery()) {
-                rows.next();
-                return rows.getBoolean(1);
-            }
-        }
-    }
-
-    private static boolean owns(Connection connection, UUID principal, UUID target) throws SQLException {
-        try (PreparedStatement query = connection.prepareStatement("""
-                SELECT EXISTS (
-                    SELECT 1 FROM objects o
-                    LEFT JOIN objects owner ON owner.id=o.owner_id AND owner.object_type='GROUP'
-                    WHERE o.id=? AND (o.id=? OR o.owner_id=? OR owner.owner_id=?)
-                )
-                """)) {
-            query.setObject(1, target);
-            query.setObject(2, principal);
-            query.setObject(3, principal);
-            query.setObject(4, principal);
-            try (ResultSet rows = query.executeQuery()) {
-                rows.next();
-                return rows.getBoolean(1);
-            }
         }
     }
 

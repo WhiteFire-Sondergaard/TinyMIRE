@@ -27,6 +27,8 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import org.casbin.jcasbin.main.Enforcer;
+import org.casbin.jcasbin.model.Model;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -146,8 +148,12 @@ public class ExperimentalWorldIntegrationTest {
         assertThrowsScriptError(() -> world.capabilityCommand(member, "list", "#51", ""), "Permission denied");
         world.capabilityCommand(wizard, "grant", "#53", "grant.view group:#50");
         assertTrue(world.capabilityCommand(member, "list", "#51", "").getFirst().contains("object:#51"));
+        assertEquals(List.of("Capability applies to target."),
+                world.capabilityCommand(wizard, "check", "#53", "grant.view #51"));
         execute(admin, "DELETE FROM group_members WHERE persona_id=(SELECT id FROM objects WHERE dbref=53)");
         assertThrowsScriptError(() -> world.capabilityCommand(member, "list", "#51", ""), "Permission denied");
+        assertEquals(List.of("Capability does not apply to target."),
+                world.capabilityCommand(wizard, "check", "#53", "grant.view #51"));
         world.capabilityCommand(wizard, "grant", "Explorer", "grant.manage global");
         world.capabilityCommand(explorer, "grant", "#53", "script.publish_delegated global");
         assertEquals(List.of("Global capability applies."),
@@ -208,6 +214,40 @@ public class ExperimentalWorldIntegrationTest {
         }
         assertFalse(serverThread.isAlive());
         assertEquals(null, failure.get());
+    }
+
+    @Test
+    public void capabilityDecisionsFollowCasbinPolicyRatherThanDirectGrantChecks() throws Exception {
+        execute(admin, resource("/db/experimental-world.sql"));
+        UUID explorer = actor();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        Enforcer enforcer = new Enforcer(Model.newModelFromString("""
+            [request_definition]
+            r = sub, obj, act, cap, active, targetValid, wizard, manager, owner, member, granted
+            [policy_definition]
+            p = act
+            [policy_effect]
+            e = some(where (p.eft == allow))
+            [matchers]
+            m = r.act == p.act
+            """));
+        ExperimentalAuthorization authorization = new ExperimentalAuthorization(enforcer);
+        ExperimentalWorld policyWorld = new ExperimentalWorld(database, authorization);
+        for (String action : List.of("catalog", "grant", "revoke", "list", "check")) {
+            String subject = action.equals("catalog") ? "" : "me";
+            assertThrowsScriptError(() -> policyWorld.capabilityCommand(wizard, action, subject,
+                    action.equals("grant") || action.equals("revoke") ? "script.publish_delegated global" : ""),
+                    "Permission denied");
+        }
+        enforcer.addPolicy("capability.grant");
+        assertEquals(List.of("Capability granted."),
+                policyWorld.capabilityCommand(explorer, "grant", "me", "script.publish_delegated global"));
+        enforcer.removePolicy("capability.grant");
+        assertThrowsScriptError(() -> policyWorld.capabilityCommand(explorer, "revoke", "me",
+                "script.publish_delegated global"), "Permission denied");
+        assertFalse(authorization.hasCapability(admin, explorer, "script.publish_delegated", null));
+        enforcer.addPolicy("capability.has");
+        assertTrue(authorization.hasCapability(admin, explorer, "script.publish_delegated", null));
     }
 
     @Test(timeout = 10000)

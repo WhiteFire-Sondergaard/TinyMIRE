@@ -409,6 +409,8 @@ The initial catalog contains:
 | `grant.view` | group | Allow a persona who is currently a member to view grants on objects owned by that group. |
 | `script.publish_delegated` | global, object, group | Reserved for publishing scripts eligible for delegated authority; object scope requires a script target. |
 
+These command and effective-capability checks are evaluated by jCasbin rules
+using database-backed facts; other prototype commands remain permissive.
 For example, `@capability #grant me=script.publish_delegated object:#42`
 grants the capability for one script. An active WIZARD persona or a persona
 with `grant.manage` may grant and revoke any catalogued capability. Possession

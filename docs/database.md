@@ -91,11 +91,15 @@ deleting the granting persona clears its metadata. Reusing a dbref cannot
 transfer or widen a grant. Active-grant metadata is not an audit history.
 
 The prototype serializes capability commands with a transaction advisory
-lock. Group-owned scope matching uses current ownership; `grant.view` also
-requires current group membership. The catalog entry for delegated script
-publishing is reserved; revision eligibility and enforcement do not exist yet.
-Zone scopes and audit history are deferred. See [security](security.md) and
-the [`@capability` command](builtin-commands.md#capability).
+lock. Its jCasbin adapter reads authorization facts in a single database
+statement; group-owned scope matching uses current ownership, and `grant.view`
+also requires current group membership. Other writers of ownership,
+membership, activity, or WIZARD flags do not necessarily share that lock;
+coordination with future mutation paths remains necessary. The catalog entry
+for delegated script publishing is reserved; revision eligibility and
+enforcement do not exist yet. Zone scopes and audit history are deferred.
+See [security](security.md) and the
+[`@capability` command](builtin-commands.md#capability).
 
 `rooms` has an optional drop-to reference. `things` and `personas` have home
 references. These UUID foreign keys reference `objects`, but the schema does

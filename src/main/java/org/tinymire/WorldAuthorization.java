@@ -11,6 +11,11 @@ interface WorldAuthorization {
         return allows(actor, target, action);
     }
 
+    default boolean allowsCapabilityCommand(Connection connection, UUID actor, UUID subject, String action)
+            throws SQLException {
+        return false;
+    }
+
     default boolean hasCapability(Connection connection, UUID principal, String capability, UUID target)
             throws SQLException {
         return false;

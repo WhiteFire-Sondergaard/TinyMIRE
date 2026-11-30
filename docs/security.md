@@ -38,8 +38,10 @@ absence of a rule.
 is included in the Maven build for evaluation of flexible role-,
 relationship-, and attribute-based policy. The local world prototype calls it
 through a TinyMIRE interface for room look, exit movement, and examine, but
-its policy permits those actions for everyone and is not a security policy.
-The experimental examine command has no property-level privacy checks.
+its policy permits those actions for everyone and is not a complete security
+policy. Capability command and effective-capability decisions also go through
+jCasbin, using current database facts in their rules. The experimental examine
+command has no property-level privacy checks.
 Retaining jCasbin is not a final architectural decision. The
 current Apache jCasbin project is incubating, and the dependency brings
 additional runtime libraries; both should be considered during the
@@ -103,13 +105,25 @@ unrelated grants.
 
 The experimental [`@capability`](builtin-commands.md#capability) command
 distinguishes granting, revoking, listing direct grants, and checking
-effective permissions. Its system-wide `grant.manage` capability is
-independent of the capability being granted. As a temporary bootstrap, an
-active persona with the legacy WIZARD flag also manages grants; this does not
-provide authentication. `grant.view` grants visibility to current members of
-a specified group for that group's owned objects. Group role strings do not
-confer this permission. Other group authorization, grant-history visibility,
-and future context-sensitive check rules remain open.
+effective permissions. The command asks the authorization interface about
+each action; the experimental implementation passes capability, activity,
+ownership, membership, and WIZARD facts to jCasbin. The rules, not the command
+or the SQL fact lookup, decide access. They default to deny and include
+separate policies for each catalogued capability's effective check; adding a
+capability also requires a policy for it. Fact lookup errors propagate rather
+than granting access.
+
+The system-wide `grant.manage` capability is independent of the capability
+being granted. As a temporary bootstrap, an active persona with the legacy
+WIZARD flag also manages grants; this does not provide authentication.
+`grant.view` grants visibility to current members of a specified group for
+that group's owned objects. Group role strings do not confer this permission.
+Other group authorization, grant-history visibility, and future
+context-sensitive check rules remain open.
+
+jCasbin's current INFO logging includes authorization request identifiers and
+the capability and relationship facts supplied to its rules. Treat server logs
+as sensitive; this diagnostic logging is not a complete grant audit.
 
 Grant and revocation history belongs in the broader logging design. Its
 storage, retention, visibility, and privacy rules are deferred; metadata on
