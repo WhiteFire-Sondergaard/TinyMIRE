@@ -25,7 +25,7 @@ a claim that every function and edge case has been exhaustively verified.
 Neither the help nor that external source checkout is included in this
 repository.
 
-For investigation on the author's machine, the inputs are
+For the historical investigation on the author's machine, the inputs were
 `/home/wfire/Tap/Ingame_Documentation/mpihelp.txt` and
 `/home/wfire/Code/muck_source/`. References below use paths relative to the
 latter. Relevant code includes `include/mfunlist.h` (registry and evaluation
@@ -33,6 +33,9 @@ flags), `include/msgparse.h` (limits), `src/msgparse.c` (parser, matching,
 properties and macros), and `src/mfuns.c` and `src/mfuns2.c` (functions).
 Source observations are specific to this checkout and should be confirmed
 against the actual migration source and representative world data.
+For future investigations, the preferred newer local source tree is
+`/home/wfire/Tap/Code/muck_master/`. Recheck findings against it without
+silently attributing the historical commit's behavior to that checkout.
 
 ## How the language behaves
 

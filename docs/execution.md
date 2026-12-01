@@ -24,10 +24,10 @@ channel. The server retains authority-bearing context separately from any
 read-only view exposed to code. API calls authorize the actual operation and
 target; actor information does not itself grant authority.
 
-Script-owner authority is the default; eligible revisions and exits can
-explicitly select caller-context or exit-owner authority as described in
-[security](security.md#script-and-exit-authority). The details of nested
-invocation and delegation remain to be designed.
+The current prototype uses script-owner authority. A future design may allow
+eligible revisions and exits to select caller-context or exit-owner authority
+as described in [security](security.md#script-and-exit-authority); neither
+mode is implemented. Nested invocation and delegation remain to be designed.
 An execution retains its selected principal even if the script or triggering
 object changes owners; each API call still evaluates current permissions and
 object ownership, which can either grant or remove access during the run.

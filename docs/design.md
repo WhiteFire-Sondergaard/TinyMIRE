@@ -25,14 +25,16 @@ See [security](security.md) and [messaging](messaging.md).
 
 ## Current proof of concept
 
-The current application is a local-only Telnet prototype backed by PostgreSQL
-world objects. It supports selecting a persona, looking, limited room
-movement, examining and building objects, and live room speech; the schema is
-not automatically applied.
-Persona selection checks passwords, but much of the authorization policy is
-permissive. Scripting, a complete security policy, and the
-other proposed messaging services are not implemented. See [usage](usage.md) and
-[database](database.md) for what exists.
+The current application is a Telnet prototype for local testing, backed by
+PostgreSQL world objects; the schema is not automatically applied. It supports
+password authentication, persona selection, looking, limited room movement,
+examining and building objects, property editing, live room speech, and script
+editing and publication. An unquelled WIZARD can test a single enabled, published
+JavaScript destination through a room exit. This is experimental: substantial
+authorization remains permissive, and there is no MPI engine, importer,
+complete security policy, or implementation of the other proposed messaging
+services. See [usage](usage.md), [database](database.md), and
+[execution](execution.md) for precise limits.
 
 ## World object model
 
@@ -135,7 +137,9 @@ The process for claiming migrated personas and handling legacy password
 hashes is not designed. A safe import should be repeatable against a copy,
 produce a report, and leave the original database untouched.
 
-Existing MUF programs will require rewriting in JavaScript. MPI remains
+Existing MUF programs will require rewriting, currently intended primarily in
+JavaScript. The [extension-language design](extensions.md) also considers
+other languages without committing to implementing them. MPI remains
 relevant for existing descriptions and related content; JavaScript and MPI
 are intended to share server-managed execution contexts and may call each
 other. An experimental JavaScript runtime is available to administrators
@@ -166,11 +170,11 @@ effects remain open; `{print}` and conversion are not implemented.
 
 ## Design sequence and open questions
 
-A proposed next step is to describe identities, actions, and trust boundaries,
-then develop the security and object APIs together through small vertical
-slices. An example is an authenticated user selecting a persona, looking at
-a room, and moving through an exit. That slice remains a proposal, not
-implemented functionality.
+The initial authenticated-user/persona, room-look, and limited exit-movement
+slice is implemented in the local prototype. It does not implement the broader
+acceptance behavior: locks, zone rules, exit outcome messages/events, and
+complete security semantics remain future work. Continue developing security
+and object APIs through small vertical slices.
 
 Questions for review include:
 

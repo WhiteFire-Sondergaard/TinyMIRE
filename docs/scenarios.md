@@ -1,9 +1,10 @@
 # Acceptance scenarios
 
 These scenarios record intended behavior for discussion and future tests.
-They are not automated tests, and the features described here are not yet
-implemented in the starter. Names and content are synthetic; do not add
-private data from the existing MUCK.
+They are not automated tests. Some underlying prototype behavior exists, but
+the complete workflows below, including their stated policy, lock, zone, and
+event semantics, are not implemented. Names and content are synthetic; do not
+add private data from the existing MUCK.
 
 A scenario can have several conditions and expected results. Each branch can
 later become a separate automated test. Where a step fails, the operation

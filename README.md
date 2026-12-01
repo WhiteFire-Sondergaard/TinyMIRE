@@ -2,17 +2,25 @@
 
 TinyMIRE is an experimental Java MUD/MUCK server intended to explore a
 replacement for [TinyMUCK-Tapestries](https://github.com/WhiteFire-Sondergaard/TinyMUCK-Tapestries/).
-The aim is to preserve and import the familiar world built over more than
-35 years, while improving its flexibility, security, and maintainability.
-Existing MUF programs will need to be rewritten in JavaScript; exact
-behavioral compatibility is not the goal where a safer or clearer design is
-desirable.
 
-The project is a proof of concept without a live userbase. Experiments,
-dead ends, and refactoring are expected. Nevertheless, the intended lifetime
-is long: prefer established, actively maintained technologies, modest
-dependencies, and designs that can evolve without tying the world to one
-implementation.
+The aim of this system is experimental to test new features, database designs, and strike a balance between compatibility and fixing many of TinyMuck's holes and flaws. It may eventually be developed into a replacer for Tapestries TinyMUCK, or the lessons learned here may be used to generate a specification for a second clean start.
+
+It should preserve and import the familiar world built over more than 35 years,
+while improving its flexibility, security, and maintainability. Existing MUF
+programs will need rewriting, currently intended primarily in JavaScript; the
+extension design can accommodate other languages. Exact behavioral compatibility
+is not the goal where a safer or clearer design is desirable.
+
+Many features developed over the years in the MUF scripting language that have
+become core to the Muck's experience such as messaging and presence should be
+backed by server supported services while still being able to write the
+interface to those services in the scripting language.
+
+The project is a proof of concept without a live user base. Experiments, dead
+ends, and refactoring are expected. Nevertheless, the intended lifetime of the
+eventual production system is long: prefer established, actively maintained
+technologies, modest dependencies, and designs that can evolve without tying the
+world to one implementation.
 
 ## Current status
 
@@ -44,8 +52,10 @@ services are not implemented.
   and their security boundaries.
 - [MPI research and design](docs/mpi.md) — legacy language behavior,
   compatibility concerns, and a proposed implementation.
-- [JavaScript scripting](docs/javascript.md) — current experimental API,
-  MUF capability research, and proposed APIs for rewritten programs.
+- [Extension languages](docs/extensions.md) — shared scripting requirements,
+  MUF capability research, and migration planning.
+- [JavaScript evaluation and API](docs/javascript.md) — current experimental
+  API, GraalJS and QuickJS comparison, security, and sandbox maturity.
 - [Lock expressions](docs/locks.md) — legacy behavior and a plan for
   player-controlled game conditions.
 - [Acceptance scenarios](docs/scenarios.md) — example behaviors and open
@@ -55,4 +65,5 @@ services are not implemented.
 
 Design documents distinguish established direction from proposals and open
 questions. They are intended for review, not a promise that every discussed
-feature has been implemented.
+feature has been implemented. [Copilot project instructions](.github/copilot-instructions.md)
+provide a short orientation and local legacy-reference paths for new chats.

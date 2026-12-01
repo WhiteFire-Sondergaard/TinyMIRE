@@ -236,18 +236,22 @@ The context needs to distinguish at least:
 ### Script and exit authority
 
 **Direction:** A script runs with its object's owner as the effective
-principal by default. A published revision may permit execution under another
-principal only when its writer is trusted to publish code for that purpose.
-This permission belongs to the revision, not a legacy object flag.
+principal by default. In a future design, a published revision could permit
+execution under another principal only when its writer is trusted to publish
+code for that purpose. This permission would belong to the revision, not a
+legacy object flag.
 
-An exit invoking an eligible script can separately select the script owner,
-the current caller context, or the exit owner as the effective principal.
+**Future direction, not implemented:** An exit invoking an eligible script
+could separately select the script owner, the current caller context, or the
+exit owner as the effective principal. The current prototype supports only
+script-owner authority; it has no revision eligibility or exit authority
+selector.
 Selecting caller or exit-owner authority requires the script revision to be
 eligible; configuring an exit cannot grant an untrusted script those rights.
 The initiating persona remains distinct from the effective principal, and
 every world operation still goes through the normal authorization API.
 
-For example, an area owner who owns an exit can choose exit-owner authority
+For example, an area owner who owns an exit could choose exit-owner authority
 for a trusted command that changes the area, without treating the visiting
 persona as the area owner. An ordinary script cannot obtain that authority
 merely because someone links it to an exit. The exit owner's authority is

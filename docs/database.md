@@ -131,9 +131,12 @@ recycling requires it.
 `exit_links` stores ordered destinations. `OBJECT` requires an object UUID;
 `HOME` requires a null destination and represents the legacy special
 destination resolved against the mover. `(exit_id, link_order)` is unique.
-The prototype resolves a single room destination or `HOME` link for movement;
-other link combinations are not supported. A separate `NOTHING` destination for no-op links is a design
-direction under consideration, not a supported link kind or reserved UUID.
+For ordinary movement, the prototype traverses a single room destination or
+`HOME` link. An unquelled WIZARD may instead invoke a single enabled, published
+JavaScript script destination through a room exit; the persona remains in
+place. Multiple destinations and other destination types are not traversable.
+A separate `NOTHING` destination for no-op links is a design direction, not a
+supported link kind or reserved UUID.
 See [design](design.md). `scripts.language` and `scripts.source_code` are the
 editable draft; `is_enabled` remains a script-level flag. A script starts
 unpublished. `publish_script(script_id, optional_label)` locks the draft row,

@@ -25,6 +25,9 @@ that checkout is not part of this repository. This is a source study, not a
 test of every expression in the deployed world. Configuration, source
 version and existing world data must be checked before promising exact
 compatibility.
+For future investigations, the preferred newer local source tree is
+`/home/wfire/Tap/Code/muck_master/`. Recheck findings against it without
+silently attributing the historical commit's behavior to that checkout.
 
 ## Legacy expression language
 
