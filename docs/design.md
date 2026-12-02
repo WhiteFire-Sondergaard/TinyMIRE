@@ -118,11 +118,13 @@ TinyMUCK normally leaves a bare line rather than displaying a prompt, and
 recognizes exit names without requiring a `go` prefix. TinyMIRE searches
 priority exits before ordinary exits across the room-parent chain, then chooses
 the nearest match in that class. Same-room ambiguity is an error unless the
-room explicitly enables random selection. Built-ins can be overridden only by
-authorized exits and commands that permit interception; protected built-ins
-always win. The `go <exit>` form remains available. TinyMIRE displays no
-prompt. A customizable JavaScript shell could optionally provide one, but its
-design remains open.
+room explicitly enables random selection. An exact built-in name or alias can
+be intercepted only when the command permits it and the exit is granted
+`exit.override_builtin`. An exact exit-name or alias match beats a prefix-only
+match to an eligible built-in without that grant; protected built-ins reserve
+their names, aliases, and prefixes. The `go <exit>` form remains available.
+TinyMIRE displays no prompt. A customizable JavaScript shell could optionally
+provide one, but its design remains open.
 
 ## Import and compatibility
 

@@ -343,7 +343,12 @@ inheritance, allowed attributes, and delegation are open design questions.
 Room listeners should receive public room messages, not whispers or private
 conversations. Exit priority and built-in interception are modeled with
 `exit.dispatch_priority` and `exit.override_builtin` capabilities, not MUCKER
-level bits. Built-ins may independently prohibit interception. Permission to
+level bits. An exact built-in name or explicit alias can be intercepted only
+when the built-in permits it and the matching exit has `exit.override_builtin`.
+Protected built-ins also reserve their prefixes. For an eligible built-in,
+an exact exit-name or alias match takes precedence over a prefix-only built-in
+match without needing that capability. This precedence does not grant
+authority to inspect or disclose the command's contents. Permission to
 intercept a command is distinct from permission to observe its contents. See
 [messaging](messaging.md).
 

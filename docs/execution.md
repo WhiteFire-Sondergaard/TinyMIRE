@@ -147,10 +147,13 @@ Built-ins normally use their exact-name, alias, and prefix rules. An exact
 built-in name or explicit alias can be intercepted only by an exit with
 `exit.override_builtin`, when the built-in is eligible. Prefixes of protected
 built-ins bypass exit matching. If a token only prefix-matches an eligible
-built-in but exactly matches an exit name or alias, the exit is tried first;
-the built-in prefix is the fallback when no exit matches. Thus `s` can match
-an exit alias such as `south;s` without authorizing interception of the exact
-`say` command. The explicit `go <exit>` built-in remains available. Future
+built-in but exactly matches an exit name or alias, the exit is tried first
+without requiring `exit.override_builtin`; the built-in prefix is the fallback
+when no exit matches. Thus `s` can match an exit alias such as `south;s`
+without authorizing interception of the exact `say` command. The command table
+marks eligible built-ins; commands default to protected. See
+[built-in commands](builtin-commands.md) for the current lists and capability
+grant syntax. The explicit `go <exit>` built-in remains available. Future
 dispatch, event handling, and scheduling still need to preserve command
 privacy and the same authorization boundaries across both user commands and
 scripts.

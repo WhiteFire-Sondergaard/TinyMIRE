@@ -366,7 +366,7 @@ INSERT INTO capability_definitions (name, description, target_type, principal_ty
     ('script.publish_delegated', 'Publish scripts eligible for delegated authority', 'SCRIPT', NULL),
     ('build.create', 'Create world objects', NULL, NULL),
     ('exit.dispatch_priority', 'Prioritize this exit over ordinary matching exits', NULL, 'EXIT'),
-    ('exit.override_builtin', 'Allow this exit to override eligible built-in commands', NULL, 'EXIT'),
+    ('exit.override_builtin', 'Allow this exit to intercept exact eligible built-in names or aliases', NULL, 'EXIT'),
     ('room.randomize_exit_ambiguity', 'Randomize same-room ambiguous exit matches', NULL, 'ROOM');
 
 INSERT INTO capability_allowed_scopes (capability, scope_kind) VALUES

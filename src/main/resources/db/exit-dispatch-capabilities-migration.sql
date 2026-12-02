@@ -3,7 +3,7 @@ BEGIN;
 
 INSERT INTO capability_definitions (name, description, owner_manageable, target_type, principal_type) VALUES
     ('exit.dispatch_priority', 'Prioritize this exit over ordinary matching exits', FALSE, NULL, 'EXIT'),
-    ('exit.override_builtin', 'Allow this exit to override eligible built-in commands', FALSE, NULL, 'EXIT'),
+    ('exit.override_builtin', 'Allow this exit to intercept exact eligible built-in names or aliases', FALSE, NULL, 'EXIT'),
     ('room.randomize_exit_ambiguity', 'Randomize same-room ambiguous exit matches', FALSE, NULL, 'ROOM')
 ON CONFLICT (name) DO UPDATE SET
     description=EXCLUDED.description,

@@ -95,8 +95,10 @@ Ctrl+C. See the [built-in command reference](builtin-commands.md) for syntax.
 
 Built-in command names are case-insensitive and can be shortened to an
 unambiguous prefix, such as `l` for `look` or `ex` for `examine`. Exact
-names and explicit aliases take precedence.
-Ambiguous prefixes do nothing and request more letters. Future built-ins can
+names and explicit aliases take precedence within built-in matching.
+Otherwise, ambiguous prefixes request more letters. Exit-versus-built-in
+precedence for exit-name matches is described in the
+[built-in command reference](builtin-commands.md). Future built-ins can
 require their full name; they still count when checking whether a prefix is
 ambiguous. No current command is marked full-name-only.
 

@@ -10,8 +10,9 @@ permissive, and locks and the complete security model are not implemented.
 
 Command names are case-insensitive. An unambiguous prefix can be used
 instead of the full name, for example `l` for `look` or `ex` for `examine`.
-Exact names and explicit aliases take precedence; ambiguous prefixes request
-more letters. No current command requires its full name, although future
+Within built-in matching, exact names and explicit aliases take precedence;
+ambiguous prefixes request more letters. Exit-versus-built-in precedence is
+described below. No current command requires its full name, although future
 commands may do so.
 The explicit alias `@c` continues to mean `@create`; `@ca` abbreviates
 `@capability`.
@@ -22,15 +23,25 @@ exits are searched first across that chain; within either priority class, the
 nearest room wins. Same-room matches are ambiguous by default. A room granted
 `room.randomize_exit_ambiguity` instead chooses randomly among same-room ties.
 
-An exit can override an exact built-in name or explicit alias only if that
-command is marked overridable and the exit has `exit.override_builtin`.
-Protected built-ins, including their prefixes, always win. If an input is only
-a prefix of an eligible built-in but exactly matches an exit name or alias,
-the exit gets the first chance; if no exit matches, the built-in prefix is
-used. For example, `s` can invoke an exit named `south;s` without an override
-grant, while `s` still abbreviates `say` when no exit matches. Currently
-`help`, `look`, `go`, `say`, `pose`, and `examine` are eligible; connection,
-editing, building, scripting, capability, and quit commands are protected.
+An exit can intercept an exact built-in name or explicit alias only when that
+command is marked overridable and the exit has `exit.override_builtin`. If an
+input only prefix-matches an eligible built-in but exactly matches an exit
+name or alias, the exit gets the first chance without an override grant; the
+built-in prefix is used only if no exit matches. For example, `s` can invoke
+an exit named `south;s` without a grant, while `s` still abbreviates `say`
+when no exit matches. Protected built-ins reserve their exact names, explicit
+aliases, and prefixes, even when a prefix is ambiguous.
+
+The current overridable built-ins are `help`, `look`, `go`, `say`, `pose`, and
+`examine`. The protected built-ins are `connect`, `@set`, `@propset`,
+`@action`, `@create`, `@dig`, `@open`, `@link`, `@unlink`, `@teleport`,
+`@attach`, `@program`, `@capability`, and `quit`. For maintainers, this policy
+is declared by the `overridable` value in the command table in
+[`MudServer.java`](../src/main/java/org/tinymire/MudServer.java). Set the
+fourth `overridable` argument to `true` only for eligible commands; the
+three-argument constructor in
+[`CommandMatcher.java`](../src/main/java/org/tinymire/CommandMatcher.java)
+defaults to `false` (protected). Keep the table and this list in sync.
 `go <exit>` remains available without an override grant.
 
 | Command | Availability |
@@ -118,12 +129,17 @@ revision; the persona remains in the current room. See the
 Unlinked, multiple-destination, other non-room, and ambiguous exits are
 rejected by default. Locks and other legacy movement rules are not enforced.
 
-The global capabilities `exit.dispatch_priority` and `exit.override_builtin`
-are granted to an exit object using
-`@capability #grant #<exit>=<capability> global`. The room capability
-`room.randomize_exit_ambiguity` opts a room into
-random selection for same-room ties. These grants are managed by authorized
-capability managers; they are not ordinary exit-owner settings.
+Grant these capabilities to an exit object using:
+
+```text
+@capability #grant <exit-ref>=exit.dispatch_priority global
+@capability #grant <exit-ref>=exit.override_builtin global
+```
+
+`<exit-ref>` is an object reference to the exit. The room capability
+`room.randomize_exit_ambiguity` opts a room into random selection for
+same-room ties. These grants are managed by authorized capability managers;
+they are not ordinary exit-owner settings.
 
 ## `say` and `pose`
 
@@ -479,7 +495,7 @@ The initial catalog contains:
 | `build.create` | global | Create world objects, subject to separate source and destination checks. |
 | `script.publish_delegated` | global, object, group | Reserved for publishing scripts eligible for delegated authority; object scope requires a script target. |
 | `exit.dispatch_priority` | global | Let an exit outrank ordinary matching exits at any depth. |
-| `exit.override_builtin` | global | Let an exit intercept a built-in that permits interception. |
+| `exit.override_builtin` | global | Permit an exit to intercept the exact name or explicit alias of an eligible built-in. |
 | `room.randomize_exit_ambiguity` | global | Randomly select among same-room matching exits instead of reporting ambiguity. |
 | `link.destination` | object | Permit a non-exit link to the object. |
 | `exit.destination` | object | Permit an exit link to the object. |
