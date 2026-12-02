@@ -207,6 +207,61 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test
+    public void objectPoliciesAndMappedFlagsUseIndependentGrantSources() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        execute(admin, """
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 80, 'PERSONA', 'Visitor', owner_id, location_id FROM objects WHERE name='Explorer';
+            INSERT INTO personas (object_id, home_id) SELECT id, location_id FROM objects WHERE dbref=80;
+            """);
+        UUID visitor = world.findPersona("Visitor").orElseThrow();
+        world.capabilityCommand(wizard, "grant", "Explorer", "build.create global");
+        world.build(explorer, "@dig", "Policy room");
+        String room = reference("Policy room");
+        execute(admin, "UPDATE capability_definitions SET owner_manageable=false WHERE name='exit.destination'");
+        assertEquals("Permission denied.", world.changeFlag(explorer, FlagCommand.parse(room + "=LINK_OK")));
+        assertEquals("Flag set.", world.changeFlag(explorer, FlagCommand.parse(room + "=ABODE")));
+        assertEquals("Flag reset.", world.changeFlag(explorer, FlagCommand.parse(room + "=!ABODE")));
+        execute(admin, "UPDATE capability_definitions SET owner_manageable=true WHERE name='exit.destination'");
+        assertBuildRejected(visitor, "@link", "me=" + room, "Permission denied");
+        assertThrowsScriptError(() -> world.capabilityCommand(visitor, "objectgrant", room,
+                "link.destination *"), "Permission denied");
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "objectgrant", room,
+                "script.publish_delegated Visitor"), "wrong type");
+        assertEquals(List.of("Object policy granted."), world.capabilityCommand(explorer,
+                "objectgrant", room, "link.destination Visitor"));
+        assertTrue(world.capabilityCommand(explorer, "objectlist", room, "").contains("link.destination #80"));
+        assertEquals("Home set.", world.build(visitor, "@link", "me=" + room));
+        assertEquals(List.of("Capability applies to target."),
+                world.capabilityCommand(visitor, "check", "me", "link.destination " + room));
+        assertEquals(List.of("Capability does not apply to target."),
+                world.capabilityCommand(visitor, "check", "me", "exit.destination " + room));
+        assertThrowsScriptError(() -> world.capabilityCommand(visitor, "objectrevoke", room,
+                "link.destination Visitor"), "Permission denied");
+        assertEquals("Flag set.", world.changeFlag(explorer, FlagCommand.parse(room + "=ABODE")));
+        assertEquals(List.of("Object policy revoked."), world.capabilityCommand(explorer,
+                "objectrevoke", room, "link.destination Visitor"));
+        assertEquals("Home set.", world.build(visitor, "@link", "me=" + room));
+        assertEquals("Flag reset.", world.changeFlag(explorer, FlagCommand.parse(room + "=!ABODE")));
+        assertBuildRejected(visitor, "@link", "me=" + room, "Permission denied");
+        world.capabilityCommand(explorer, "objectgrant", room, "link.destination *");
+        assertTrue(world.capabilityCommand(explorer, "objectlist", room, "").contains("link.destination *"));
+        assertEquals("Home set.", world.build(visitor, "@link", "me=" + room));
+        world.capabilityCommand(explorer, "objectrevoke", room, "link.destination *");
+        assertBuildRejected(visitor, "@link", "me=" + room, "Permission denied");
+        assertEquals("Permission denied.", world.changeFlag(visitor, FlagCommand.parse(room + "=LINK_OK")));
+        world.scriptCommand(explorer, "create", "OwnerScript", "");
+        String script = reference("OwnerScript");
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "objectgrant", script,
+                "script.publish_delegated Visitor"), "Permission denied");
+        assertEquals("Permission denied.", world.changeFlag(explorer, FlagCommand.parse("me=BUILDER")));
+        world.capabilityCommand(wizard, "grant", "Explorer", "grant.manage global");
+        assertEquals("Flag set.", world.changeFlag(explorer, FlagCommand.parse("me=BUILDER")));
+    }
+
+    @Test
     public void groupMembersDoNotAutomaticallyControlGroupOwnedObjects() throws Exception {
         loadFixture();
         execute(admin, """
@@ -248,6 +303,7 @@ public class ExperimentalWorldIntegrationTest {
     @Test
     public void buildCapabilityMigrationIsRequiredAndAppliesOnce() throws Exception {
         execute(admin, """
+            DELETE FROM capability_flag_effects WHERE capability='build.create';
             DELETE FROM capability_allowed_scopes WHERE capability='build.create';
             DELETE FROM capability_definitions WHERE name='build.create';
             """);
@@ -258,7 +314,21 @@ public class ExperimentalWorldIntegrationTest {
             assertTrue(expected.getMessage().contains("build-capability-migration.sql"));
         }
         execute(admin, resource("/db/build-capability-migration.sql"));
+        execute(admin, """
+            INSERT INTO capability_flag_effects VALUES ('BUILDER', 'PERSONA', 'build.create', 'PRINCIPAL')
+            """);
         world.verify();
+    }
+
+    @Test
+    public void startupRequiresObjectCapabilityPolicyMigration() throws Exception {
+        execute(admin, "DROP TABLE object_capability_policies");
+        try {
+            world.verify();
+            fail("Startup must report the missing object policy migration");
+        } catch (SQLException expected) {
+            assertTrue(expected.getMessage().contains("object-capability-policies-migration.sql"));
+        }
     }
 
     @Test
@@ -1356,6 +1426,11 @@ public class ExperimentalWorldIntegrationTest {
                     .contains("No global capability"));
             assertTrue(command(client, "@capability #grant Explorer=script.publish_delegated zone:#1")
                     .contains("zones are not supported"));
+            assertTrue(command(client, "@capability #objectgrant #5=link.destination Explorer")
+                    .contains("Object policy granted."));
+            assertTrue(command(client, "@capability #objectlist #5").contains("link.destination"));
+            assertTrue(command(client, "@capability #objectrevoke #5=link.destination Explorer")
+                    .contains("Object policy revoked."));
         } finally {
             server.close();
             serverThread.join(3000);
@@ -1371,7 +1446,7 @@ public class ExperimentalWorldIntegrationTest {
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         Enforcer enforcer = new Enforcer(Model.newModelFromString("""
             [request_definition]
-            r = sub, obj, act, cap, active, targetValid, wizard, manager, owner, member, granted, builder, linkable, jumpOk, selfWizard, linkOk
+            r = sub, obj, act, cap, active, targetValid, wizard, manager, owner, member, granted, ownerManageable, selfWizard
             [policy_definition]
             p = act
             [policy_effect]

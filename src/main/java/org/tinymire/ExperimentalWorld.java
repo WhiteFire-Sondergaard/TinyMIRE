@@ -66,6 +66,17 @@ final class ExperimentalWorld implements World {
                     throw new SQLException("Missing build.create capability; apply build-capability-migration.sql");
                 }
             }
+            try (PreparedStatement policies = connection.prepareStatement("""
+                    SELECT to_regclass('capability_flag_effects') IS NOT NULL
+                       AND to_regclass('object_capability_policies') IS NOT NULL
+                       AND EXISTS (SELECT 1 FROM pg_attribute
+                           WHERE attrelid='capability_definitions'::regclass
+                             AND attname='owner_manageable' AND NOT attisdropped)
+                    """); ResultSet rows = policies.executeQuery()) {
+                if (!rows.next() || !rows.getBoolean(1)) {
+                    throw new SQLException("Missing object capability policies; apply object-capability-policies-migration.sql");
+                }
+            }
             try (PreparedStatement names = connection.prepareStatement("""
                     SELECT
                       (SELECT count(*) FROM pg_constraint
@@ -152,7 +163,8 @@ final class ExperimentalWorld implements World {
                     case QUELL -> "flag.quell";
                     default -> "flag.ordinary";
                 };
-                if (!authorization.allows(connection, actor, target.id(), action)) {
+                if (!CapabilityGrants.canChangeFlag(connection, actor, target.id(), command.flag(),
+                        command.clear(), action, authorization)) {
                     connection.commit();
                     return "Permission denied.";
                 }

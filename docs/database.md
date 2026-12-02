@@ -107,6 +107,14 @@ deleting a principal or scope object removes the affected grant, while
 deleting the granting persona clears its metadata. Reusing a dbref cannot
 transfer or widen a grant. Active-grant metadata is not an audit history.
 
+`capability_flag_effects` maps flag and object type to principal or
+public-object capability effects. `object_capability_policies` records
+object-scoped permissions for a named principal or everyone; references use
+UUIDs and are removed when the object or named principal is deleted. Its
+trigger enforces scope and type constraints. The catalog marks capabilities
+that controllers may administer on their own objects; other object policies
+require grant management authority.
+
 The prototype serializes capability commands with a transaction advisory
 lock. Its jCasbin adapter reads authorization facts in a single database
 statement; group-owned scope matching uses current ownership, and `grant.view`

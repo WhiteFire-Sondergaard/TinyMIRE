@@ -191,9 +191,13 @@ An empty value deletes the named property **and all its descendants**.
 without changing anything if any affected path is not writable.
 
 Without a colon, `@set <object>=<flag>` sets a flag, and `!<flag>` clears it.
-Names are case-insensitive and accept unambiguous prefixes. Controllers can
-change ordinary flags. WIZARD, BUILDER, MUCKER, and ZONE require an
-unquelled WIZARD. A wizard can set or clear QUELL on themselves; QUELL
+Names are case-insensitive and accept unambiguous prefixes. Unmapped ordinary
+flags require control; MUCKER and ZONE require an unquelled WIZARD. For a
+mapped flag, changing it requires authority to grant or revoke all of its
+capability effects. BUILDER therefore requires grant management authority.
+Controllers may manage the catalog's owner-manageable object capabilities;
+grant managers and unquelled wizards may manage all object capabilities.
+WIZARD remains restricted to unquelled wizards. A wizard can set or clear QUELL on themselves; QUELL
 suppresses wizard-derived permissions. WIZARD, BUILDER and QUELL apply only to
 personas. A wizard cannot clear their own WIZARD flag.
 
@@ -428,6 +432,9 @@ as described in the [JavaScript](javascript.md#current-experimental-api) and
 @capability #revoke <principal>=<capability> <scope>
 @capability #list <principal>[=<offset>]
 @capability #check <principal>=<capability> [<target>]
+@capability #objectgrant <object>=<capability> <principal|*>
+@capability #objectrevoke <object>=<capability> <principal|*>
+@capability #objectlist <object>[=<offset>]
 ```
 
 Object matching is the same as `examine`. Scopes are `global`,
@@ -443,6 +450,10 @@ The initial catalog contains:
 | `grant.view` | group | Allow a persona who is currently a member to view grants on objects owned by that group. |
 | `build.create` | global | Create world objects, subject to separate source and destination checks. |
 | `script.publish_delegated` | global, object, group | Reserved for publishing scripts eligible for delegated authority; object scope requires a script target. |
+| `link.destination` | object | Permit a non-exit link to the object. |
+| `exit.destination` | object | Permit an exit link to the object. |
+| `room.parent` | object | Permit an explicit new room parent; target must be a room. |
+| `teleport.destination` | object | Permit teleportation to or from the object. |
 
 These command and effective-capability checks are evaluated by jCasbin rules
 using database-backed facts; some other prototype commands remain permissive.
@@ -450,6 +461,22 @@ For example, `@capability #grant me=script.publish_delegated object:#42`
 grants the capability for one script. An active WIZARD persona or a persona
 with `grant.manage` may grant and revoke any catalogued capability. Possession
 of another capability does not itself permit granting it.
+
+Object policies attach an object-scoped permission to the target, for a named
+principal or `*` (all eligible principals). Object controllers may grant and
+revoke the four owner-manageable object capabilities above; grant managers and
+unquelled wizards may manage any capability supporting object scope. Other
+authorization and type checks for the operation still apply. `#objectlist`
+lists explicit object policies, not flag effects or direct principal grants;
+its visibility and 50-item pagination follow the existing grant-list rules.
+`#check` evaluates all
+applicable sources. Removing one source does not remove another.
+
+The server-maintained flag map currently gives BUILDER `build.create`,
+LINK_OK the applicable link and room-parent permissions, ABODE non-exit
+linking and room-parent permission (except on things), and JUMP_OK
+`teleport.destination`. ABODE also selects default room parents independently
+of these permissions. This preserves current behavior pending a flag review.
 
 Personas can list and check grants on themselves, their objects, and objects
 owned by groups they own. Current group members with the group's `grant.view`

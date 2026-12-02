@@ -112,8 +112,12 @@ checks and currently supported LINK_OK, ABODE, and JUMP_OK exceptions are
 listed in [building commands](builtin-commands.md#building-commands).
 This is not a full reproduction of legacy control, locks, or zone behavior.
 
-Ordinary flags require control. WIZARD, BUILDER, MUCKER, and ZONE require an
-unquelled WIZARD. A wizard can set or clear QUELL on themselves; while set,
+Unmapped ordinary flags require control; MUCKER, ZONE, and WIZARD require an
+unquelled WIZARD. For mapped flags, changing the flag requires authority to
+grant or revoke every mapped effect. BUILDER requires grant management
+authority; public object effects are manageable by controllers only for
+capabilities explicitly marked owner-manageable. Grant managers and
+unquelled wizards can manage all applicable object capabilities. A wizard can set or clear QUELL on themselves; while set,
 wizard-derived authority is suppressed, though independent grants still
 apply. WIZARD, BUILDER and QUELL are restricted to personas; a wizard cannot
 remove their own WIZARD flag.
@@ -174,11 +178,15 @@ and those operations are themselves authorized. One expected use is allowing
 trusted writers to publish revisions eligible for caller-context or
 exit-owner execution.
 
-The experimental capability check uses current grants and object ownership.
+The experimental capability check uses current grants, object policies, mapped
+flag effects, and object ownership. A policy attached to an object can permit
+one named principal or all eligible principals to use an object-scoped
+capability. It does not grant that capability to the object as a principal.
+Object policy management is distinct from possession of the capability.
 Revoking a grant removes that source of authority; it does not necessarily
 deny an action that another grant or compatibility rule permits. Applying
 checks to future running processes, and the interactions among grants,
-legacy flags, denials, and general policy precedence, still need explicit
+denials and general policy precedence, still need explicit
 rules. Capability storage and administration exist, but audit and delegated
 script-publishing and runtime enforcement do not.
 
@@ -340,12 +348,12 @@ to observe its contents. See [messaging](messaging.md).
 
 ## Flags, locks, and blocking
 
-**Direction:** Authorization checks need access to relevant object flags so
-that selected legacy behaviors can continue where compatibility matters. New
-permissions should use grantable capabilities instead of adding flags. The
-current schema has a flag enum, but which legacy flags and behaviors should
-survive, and how they interact with the new policy model, are not decided. A
-flag by itself is not a complete authorization grant.
+**Direction:** New permissions should use grantable capabilities instead of
+adding flags. The server-maintained `capability_flag_effects` map associates a
+flag and object type with principal or public-object capability effects.
+Unmapped behavior such as ABODE's automatic parent selection remains separate.
+Which legacy behaviors should survive remains open. A flag by itself is not a
+complete authorization grant.
 
 Lock expressions are intended to be reimplemented primarily for game and
 roleplay restrictions rather than as a replacement for core security policy.

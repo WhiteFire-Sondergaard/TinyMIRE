@@ -29,4 +29,14 @@ interface WorldAuthorization {
             throws SQLException {
         return false;
     }
+
+    default boolean canManageObjectCapability(Connection connection, UUID actor, UUID target, String capability)
+            throws SQLException {
+        return false;
+    }
+
+    default boolean canManagePrincipalCapability(Connection connection, UUID actor, UUID subject,
+            String capability, boolean revoke) throws SQLException {
+        return false;
+    }
 }

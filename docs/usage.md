@@ -236,6 +236,15 @@ New schemas include it. To allow Explorer to build in a disposable fixture,
 connect as Wizard and use `@capability #grant Explorer=build.create global`
 or `@set Explorer=BUILDER`; neither permits editing other people's objects.
 
+After the builder migration, earlier disposable databases also need the
+object policy and flag mapping migration:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/object-capability-policies-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+New schemas include it; the server checks for the required tables at startup.
+
 Existing databases also need the object-name migration:
 
 ```sh

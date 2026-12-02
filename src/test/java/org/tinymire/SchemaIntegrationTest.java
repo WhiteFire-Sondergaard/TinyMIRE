@@ -197,8 +197,18 @@ public class SchemaIntegrationTest {
             SELECT id, 'script.publish_delegated', 'GROUP_OWNED', (SELECT id FROM objects WHERE dbref=12)
             FROM objects WHERE dbref=2
             """);
+        execute("""
+            INSERT INTO object_capability_policies (object_id, capability, principal_id)
+            SELECT target.id, 'script.publish_delegated', principal.id
+            FROM objects target CROSS JOIN objects principal WHERE target.dbref=11 AND principal.dbref=10
+            """);
+        execute("""
+            INSERT INTO object_capability_policies (object_id, capability)
+            SELECT id, 'script.publish_delegated' FROM objects WHERE dbref=11
+            """);
         execute("DELETE FROM objects WHERE dbref IN (10, 11, 12)");
         assertEquals(0, scalar("SELECT count(*) FROM capability_grants"));
+        assertEquals(0, scalar("SELECT count(*) FROM object_capability_policies"));
         execute("""
             BEGIN;
             INSERT INTO objects (dbref, object_type, name, owner_id)
@@ -218,7 +228,9 @@ public class SchemaIntegrationTest {
     @Test
     public void capabilityMigrationAppliesToEarlierSchemaWithoutChangingWorld() throws Exception {
         execute(resource("/db/seed-new-world.sql"));
-        execute("DROP TABLE capability_grants, capability_allowed_scopes, capability_definitions");
+        execute("DROP TABLE object_capability_policies, capability_flag_effects, capability_grants, "
+                + "capability_allowed_scopes, capability_definitions");
+        execute("DROP FUNCTION trg_check_object_capability_policy()");
         execute("DROP FUNCTION trg_check_capability_scope()");
         execute(resource("/db/capability-grants-migration.sql"));
         assertEquals(5, scalar("SELECT count(*) FROM objects"));
@@ -231,6 +243,17 @@ public class SchemaIntegrationTest {
         assertTransactionFails("""
             INSERT INTO capability_grants (principal_id, capability, scope_kind)
             SELECT id, 'grant.manage', 'GLOBAL' FROM objects WHERE dbref=2
+            """);
+        execute(resource("/db/build-capability-migration.sql"));
+        execute(resource("/db/object-capability-policies-migration.sql"));
+        assertEquals(16, scalar("SELECT count(*) FROM capability_flag_effects"));
+        assertTransactionFails("""
+            INSERT INTO object_capability_policies (object_id, capability)
+            SELECT id, 'grant.manage' FROM objects WHERE dbref=1
+            """);
+        assertTransactionFails("""
+            INSERT INTO object_capability_policies (object_id, capability)
+            SELECT id, 'script.publish_delegated' FROM objects WHERE dbref=1
             """);
     }
 

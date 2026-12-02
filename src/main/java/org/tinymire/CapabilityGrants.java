@@ -24,6 +24,9 @@ final class CapabilityGrants {
             requireCommandAuthorization(connection, actor, null, option, authorization);
             return catalog(connection);
         }
+        if (List.of("objectgrant", "objectrevoke", "objectlist").contains(option)) {
+            return objectPolicy(connection, actor, option, principal, argument, authorization);
+        }
         if (!List.of("grant", "revoke", "list", "check").contains(option)) {
             throw new IllegalArgumentException("Unknown @capability option.");
         }
@@ -43,6 +46,93 @@ final class CapabilityGrants {
             case "check" -> check(connection, actor, subject, argument, authorization);
             default -> throw new IllegalArgumentException("Unknown @capability option.");
         };
+    }
+
+    static boolean canChangeFlag(Connection connection, UUID actor, UUID target, FlagCommand.Flag flag,
+            boolean clear, String fallbackAction, WorldAuthorization authorization) throws SQLException {
+        boolean mapped = false;
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT f.capability, f.effect FROM capability_flag_effects f
+                JOIN objects o ON o.object_type=f.object_type
+                WHERE o.id=? AND f.flag=?::object_flag_enum
+                """)) {
+            query.setObject(1, target);
+            query.setString(2, flag.name());
+            try (ResultSet rows = query.executeQuery()) {
+                while (rows.next()) {
+                    mapped = true;
+                    boolean allowed = rows.getString(2).equals("PUBLIC_OBJECT")
+                            ? authorization.canManageObjectCapability(connection, actor, target, rows.getString(1))
+                            : authorization.canManagePrincipalCapability(connection, actor, target,
+                                    rows.getString(1), clear);
+                    if (!allowed) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return mapped || authorization.allows(connection, actor, target, fallbackAction);
+    }
+
+    private static List<String> objectPolicy(Connection connection, UUID actor, String option, String targetText,
+            String argument, WorldAuthorization authorization) throws SQLException {
+        UUID target = resolve(connection, actor, targetText);
+        if (option.equals("objectlist")) {
+            int offset = offset(argument);
+            requireCommandAuthorization(connection, actor, target, "list", authorization);
+            List<String> result = new ArrayList<>();
+            try (PreparedStatement query = connection.prepareStatement("""
+                    SELECT p.capability, o.dbref FROM object_capability_policies p
+                    LEFT JOIN objects o ON o.id=p.principal_id WHERE p.object_id=?
+                    ORDER BY p.capability, o.dbref NULLS FIRST LIMIT 51 OFFSET ?
+                    """)) {
+                query.setObject(1, target);
+                query.setInt(2, offset);
+                try (ResultSet rows = query.executeQuery()) {
+                    while (rows.next()) {
+                        if (result.size() == 50) {
+                            result.add("More object policies: use offset " + ((long) offset + 50) + ".");
+                            return result;
+                        }
+                        String capability = rows.getString(1);
+                        long dbref = rows.getLong(2);
+                        result.add(capability + " " + (rows.wasNull() ? "*" : "#" + dbref));
+                    }
+                }
+            }
+            result.add(result.isEmpty() ? "No object policies." : "End of object policies.");
+            return result;
+        }
+        String[] parts = splitArgument(argument);
+        Definition definition = definition(connection, parts[0]);
+        requireTargetType(connection, definition, target);
+        scope(connection, actor, definition, "object:" + targetText);
+        UUID subject = parts[1].equals("*") ? null : resolve(connection, actor, parts[1]);
+        if (subject != null) {
+            requirePrincipalType(connection, definition, subject);
+        }
+        if (!authorization.canManageObjectCapability(connection, actor, target, definition.name())) {
+            throw new IllegalArgumentException("Permission denied.");
+        }
+        boolean grant = option.equals("objectgrant");
+        String sql = grant
+                ? "INSERT INTO object_capability_policies (object_id, capability, principal_id, granted_by) "
+                    + "VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING"
+                : "DELETE FROM object_capability_policies WHERE object_id=? AND capability=? "
+                    + "AND principal_id IS NOT DISTINCT FROM ?";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setObject(1, target);
+            statement.setString(2, definition.name());
+            statement.setObject(3, subject);
+            if (grant) {
+                statement.setObject(4, actor);
+            }
+            if (statement.executeUpdate() == 0) {
+                throw new IllegalArgumentException(grant ? "That object policy already exists."
+                        : "That object policy does not exist.");
+            }
+        }
+        return List.of(grant ? "Object policy granted." : "Object policy revoked.");
     }
 
     private static void requireCommandAuthorization(Connection connection, UUID actor, UUID subject, String action,
@@ -214,17 +304,7 @@ final class CapabilityGrants {
     }
 
     private static List<String> list(Connection connection, UUID subject, String text) throws SQLException {
-        int offset = 0;
-        if (!text.isEmpty()) {
-            try {
-                offset = Integer.parseInt(text);
-                if (offset < 0) {
-                    throw new NumberFormatException();
-                }
-            } catch (NumberFormatException e) {
-                throw new IllegalArgumentException("Grant offset must be a nonnegative integer.");
-            }
-        }
+        int offset = offset(text);
         List<String> result = new ArrayList<>();
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT g.capability, g.scope_kind, COALESCE(o.dbref, go.dbref)
@@ -255,6 +335,21 @@ final class CapabilityGrants {
         }
         result.add(result.isEmpty() ? "No direct grants." : "End of direct grants.");
         return result;
+    }
+
+    private static int offset(String text) {
+        int offset = 0;
+        if (!text.isEmpty()) {
+            try {
+                offset = Integer.parseInt(text);
+                if (offset < 0) {
+                    throw new NumberFormatException();
+                }
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Grant offset must be a nonnegative integer.");
+            }
+        }
+        return offset;
     }
 
     private static List<String> check(Connection connection, UUID actor, UUID subject, String argument,
