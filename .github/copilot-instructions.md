@@ -46,3 +46,4 @@
   identify the evidence used rather than treating help text as authoritative.
   The current legacy tree has reportedly required an explicit 32-bit build on
   64-bit systems; verify its build requirements before attempting one.
+- database.test.properties contains local database configuration for a scratch database used when running tests. The account specified also has the ability to create databases as needed for test execution. Beware of other databases that already exist; avoid accidental modifications to them.
