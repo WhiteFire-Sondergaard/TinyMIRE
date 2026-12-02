@@ -9,11 +9,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.graalvm.polyglot.PolyglotException;
 
 final class ExperimentalWorld implements World {
+    private record ExitCandidate(UUID exit, UUID room, int distance) { }
+    private record ExitMatch(UUID exit, int distance, boolean priority, boolean randomizeAmbiguity) { }
+
     private static final Logger LOG = Logger.getLogger(ExperimentalWorld.class.getName());
     private final Database database;
     private final WorldAuthorization authorization;
@@ -75,6 +79,19 @@ final class ExperimentalWorld implements World {
                     """); ResultSet rows = policies.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
                     throw new SQLException("Missing object capability policies; apply object-capability-policies-migration.sql");
+                }
+            }
+            try (PreparedStatement dispatchCapabilities = connection.prepareStatement("""
+                    SELECT count(*) = 3
+                    FROM capability_definitions d
+                    JOIN capability_allowed_scopes s ON s.capability=d.name
+                    WHERE d.owner_manageable=FALSE AND s.scope_kind='GLOBAL'
+                      AND ((d.name='exit.dispatch_priority' AND d.principal_type='EXIT')
+                        OR (d.name='exit.override_builtin' AND d.principal_type='EXIT')
+                        OR (d.name='room.randomize_exit_ambiguity' AND d.principal_type='ROOM'))
+                    """); ResultSet rows = dispatchCapabilities.executeQuery()) {
+                if (!rows.next() || !rows.getBoolean(1)) {
+                    throw new SQLException("Missing exit dispatch capabilities; apply exit-dispatch-capabilities-migration.sql");
                 }
             }
             try (PreparedStatement names = connection.prepareStatement("""
@@ -570,35 +587,80 @@ final class ExperimentalWorld implements World {
 
     @Override
     public MoveOutcome move(UUID actor, String name) throws SQLException {
+        return move(actor, name, false);
+    }
+
+    @Override
+    public MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride) throws SQLException {
         ExecutionContext execution;
         try (Connection connection = database.connect()) {
             connection.setAutoCommit(false);
             try {
                 ExperimentalBuilding.lockStructure(connection);
+                lockAuthorization(connection);
                 requirePersona(connection, actor, true);
-                UUID exitId = null;
+                List<ExitCandidate> candidates = new ArrayList<>();
                 try (PreparedStatement statement = connection.prepareStatement("""
-                        SELECT e.id FROM objects player
-                        JOIN objects e ON e.location_id = player.location_id AND e.object_type = 'EXIT'
-                        WHERE player.id = ? AND EXISTS (
+                        WITH RECURSIVE room_chain(room_id, distance, path, global_room_id) AS (
+                            SELECT player.location_id, 0, ARRAY[player.location_id], settings.global_room_id
+                            FROM objects player CROSS JOIN world_settings settings
+                            WHERE player.id = ? AND player.location_id IS NOT NULL
+                            UNION ALL
+                            SELECT parent.id, chain.distance + 1, chain.path || parent.id, chain.global_room_id
+                            FROM room_chain chain
+                            JOIN objects current_room ON current_room.id = chain.room_id
+                                AND current_room.object_type = 'ROOM'
+                            JOIN objects parent ON parent.id = current_room.location_id
+                                AND parent.object_type = 'ROOM'
+                            WHERE chain.room_id <> chain.global_room_id
+                                AND NOT parent.id = ANY(chain.path)
+                        )
+                        SELECT e.id, chain.room_id, chain.distance
+                        FROM room_chain chain
+                        JOIN objects e ON e.location_id = chain.room_id AND e.object_type = 'EXIT'
+                        WHERE EXISTS (
                             SELECT 1 FROM unnest(string_to_array(e.name, ';')) alias
                             WHERE lower(trim(alias)) = lower(?))
-                        ORDER BY e.location_order DESC, e.id
+                        ORDER BY chain.distance, e.id
                         """)) {
                     statement.setObject(1, actor);
                     statement.setString(2, name);
                     try (ResultSet rows = statement.executeQuery()) {
-                        if (!rows.next()) {
-                            connection.rollback();
-                            return new MoveOutcome(MoveResult.NOT_FOUND);
-                        }
-                        exitId = rows.getObject(1, UUID.class);
-                        if (rows.next()) {
-                            connection.rollback();
-                            return new MoveOutcome(MoveResult.AMBIGUOUS);
+                        while (rows.next()) {
+                            candidates.add(new ExitCandidate(rows.getObject(1, UUID.class),
+                                    rows.getObject(2, UUID.class), rows.getInt(3)));
                         }
                     }
                 }
+                List<ExitMatch> matches = new ArrayList<>();
+                for (ExitCandidate candidate : candidates) {
+                    if (requireBuiltinOverride && !authorization.hasCapability(connection, candidate.exit(),
+                            "exit.override_builtin", null)) {
+                        continue;
+                    }
+                    matches.add(new ExitMatch(candidate.exit(), candidate.distance(),
+                            authorization.hasCapability(connection, candidate.exit(), "exit.dispatch_priority", null),
+                            authorization.hasCapability(connection, candidate.room(),
+                                    "room.randomize_exit_ambiguity", null)));
+                }
+                if (matches.isEmpty()) {
+                    connection.rollback();
+                    return new MoveOutcome(MoveResult.NOT_FOUND);
+                }
+                boolean priority = matches.stream().anyMatch(ExitMatch::priority);
+                int distance = matches.stream()
+                        .filter(match -> match.priority() == priority)
+                        .mapToInt(ExitMatch::distance)
+                        .min()
+                        .orElseThrow();
+                List<ExitMatch> nearest = matches.stream()
+                        .filter(match -> match.priority() == priority && match.distance() == distance)
+                        .toList();
+                if (nearest.size() > 1 && !nearest.getFirst().randomizeAmbiguity()) {
+                    connection.rollback();
+                    return new MoveOutcome(MoveResult.AMBIGUOUS);
+                }
+                UUID exitId = nearest.get(ThreadLocalRandom.current().nextInt(nearest.size())).exit();
                 UUID target;
                 String type;
                 boolean scriptReady;

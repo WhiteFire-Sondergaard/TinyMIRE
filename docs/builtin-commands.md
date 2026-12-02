@@ -17,10 +17,16 @@ The explicit alias `@c` continues to mean `@create`; `@ca` abbreviates
 `@capability`.
 
 After connecting, the first word of each input line is checked against exits
-in the current room before it is matched as a built-in command. An exit takes
-precedence when its name or alias exactly matches, including when that input
-would otherwise match a built-in prefix. If no exit matches, normal built-in
-matching applies.
+in the current room, its parent rooms, and the global room. Matching priority
+exits are searched first across that chain; within either priority class, the
+nearest room wins. Same-room matches are ambiguous by default. A room granted
+`room.randomize_exit_ambiguity` instead chooses randomly among same-room ties.
+
+An exit can override a built-in only if that command is marked overridable and
+the exit has `exit.override_builtin`. Non-overridable built-ins always win.
+Currently `help`, `look`, `go`, `say`, `pose`, and `examine` are eligible;
+connection, editing, building, scripting, capability, and quit commands are
+protected. `go <exit>` remains available without an override grant.
 
 | Command | Availability |
 | --- | --- |
@@ -90,11 +96,14 @@ go <exit>
 go north
 ```
 
-Moves through an exit in the current room and displays the destination room.
-Exit names or any semicolon-separated aliases must match exactly, ignoring case;
-the `go` command is also available for legacy command-line use. Exits can
-instead be entered directly by name; exit lookup takes precedence over built-in
-commands. Movement persists across reconnects.
+Moves through a matching exit and displays the destination room. Exit names or
+any semicolon-separated aliases must match exactly, ignoring case. Exits are
+searched from the current room through its parent chain to the global room.
+Priority exits beat ordinary exits regardless of depth; the nearest
+priority exit wins, or, if there are none, the nearest ordinary exit wins.
+Multiple matches at the winning room are ambiguous unless that room has the
+`room.randomize_exit_ambiguity` capability. The `go` command remains available
+for legacy command-line use. Movement persists across reconnects.
 
 Single links to rooms and `HOME` work. An unquelled WIZARD can also run a
 single linked, enabled script with a published JavaScript or enabled Lua
@@ -102,7 +111,14 @@ revision; the persona remains in the current room. See the
 [JavaScript](javascript.md#current-experimental-api) and
 [Lua](lua.md#current-experimental-api) APIs.
 Unlinked, multiple-destination, other non-room, and ambiguous exits are
-rejected. Locks and other legacy movement rules are not enforced.
+rejected by default. Locks and other legacy movement rules are not enforced.
+
+The global capabilities `exit.dispatch_priority` and `exit.override_builtin`
+are granted to an exit object using
+`@capability #grant #<exit>=<capability> global`. The room capability
+`room.randomize_exit_ambiguity` opts a room into
+random selection for same-room ties. These grants are managed by authorized
+capability managers; they are not ordinary exit-owner settings.
 
 ## `say` and `pose`
 
@@ -457,6 +473,9 @@ The initial catalog contains:
 | `grant.view` | group | Allow a persona who is currently a member to view grants on objects owned by that group. |
 | `build.create` | global | Create world objects, subject to separate source and destination checks. |
 | `script.publish_delegated` | global, object, group | Reserved for publishing scripts eligible for delegated authority; object scope requires a script target. |
+| `exit.dispatch_priority` | global | Let an exit outrank ordinary matching exits at any depth. |
+| `exit.override_builtin` | global | Let an exit intercept a built-in that permits interception. |
+| `room.randomize_exit_ambiguity` | global | Randomly select among same-room matching exits instead of reporting ambiguity. |
 | `link.destination` | object | Permit a non-exit link to the object. |
 | `exit.destination` | object | Permit an exit link to the object. |
 | `room.parent` | object | Permit an explicit new room parent; target must be a room. |

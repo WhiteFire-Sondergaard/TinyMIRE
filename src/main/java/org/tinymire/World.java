@@ -25,6 +25,9 @@ interface World {
     Optional<UUID> authenticate(String name, String password, InetAddress address) throws SQLException;
     Room look(UUID actor) throws SQLException;
     MoveOutcome move(UUID actor, String name) throws SQLException;
+    default MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride) throws SQLException {
+        return requireBuiltinOverride ? new MoveOutcome(MoveResult.NOT_FOUND) : move(actor, name);
+    }
     List<String> examine(UUID actor, String target, String pattern) throws SQLException;
     String changeProperty(UUID actor, PropertyCommand command) throws SQLException;
     String changeFlag(UUID actor, FlagCommand command) throws SQLException;

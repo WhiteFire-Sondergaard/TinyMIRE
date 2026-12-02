@@ -46,4 +46,13 @@
   identify the evidence used rather than treating help text as authoritative.
   The current legacy tree has reportedly required an explicit 32-bit build on
   64-bit systems; verify its build requirements before attempting one.
-- database.test.properties contains local database configuration for a scratch database used when running tests. The account specified also has the ability to create databases as needed for test execution. Beware of other databases that already exist; avoid accidental modifications to them.
+- `database.test.properties` is local, Git-ignored configuration for the
+  disposable `tinymire_dev_scratch` database. It is explicitly intended for
+  database-backed tests, including integration and schema-migration tests. Use
+  `TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG="$PWD/database.test.properties"` for
+  tests that create and drop temporary schemas, and
+  `TINYMIRE_TEST_DATABASE_CONFIG="$PWD/database.test.properties"` for the
+  optional read-only JDBC tests. The configured account may create additional
+  disposable databases when test setup requires it. Do not use this account
+  or these test commands against any other existing database; confirm the
+  configured target before running database operations.

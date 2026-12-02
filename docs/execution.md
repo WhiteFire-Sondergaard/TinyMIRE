@@ -137,11 +137,15 @@ particular retry, delivery, or restart guarantee has been chosen.
 
 ## Command dispatch
 
-After a persona connects, dispatch checks the first word against exits in the
-current room before matching built-in commands; a matching exit takes
-precedence. If no exit matches, built-ins use their normal exact-name, alias,
-and prefix rules. The explicit `go <exit>` built-in remains available. This
-preserves the basic legacy exit-first flow without introducing the proposed
-shell-like command layer. Future dispatch, event handling, and scheduling still
-need to preserve command privacy and the same authorization boundaries across
-both user commands and scripts.
+After a persona connects, dispatch searches matching priority exits across the
+current room's parent chain through the global room, then ordinary exits across
+the same chain. Within either class the nearest room wins. Same-room ties are
+ambiguous unless the room has `room.randomize_exit_ambiguity`, in which case
+one matching exit is selected randomly.
+
+Built-ins normally use their exact-name, alias, and prefix rules. An eligible
+built-in can be intercepted only by an exit with `exit.override_builtin`;
+protected built-ins bypass exit matching. The explicit `go <exit>` built-in
+remains available. Future dispatch, event handling, and scheduling still need
+to preserve command privacy and the same authorization boundaries across both
+user commands and scripts.

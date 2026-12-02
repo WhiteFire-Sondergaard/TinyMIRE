@@ -147,7 +147,7 @@ CREATE TABLE IF NOT EXISTS objects (
     location_id UUID NULL REFERENCES objects(id) DEFERRABLE INITIALLY DEFERRED,
 
     -- Monotonic arrival order within `location_id` (updated via nextval('object_move_seq') on move).
-    -- Governs `look` display order and exit/action matching priority.
+    -- Governs `look` display order; exit matching uses explicit capabilities and room depth.
     location_order BIGINT NOT NULL DEFAULT nextval('object_move_seq'),
 
     flags object_flag_enum[] NOT NULL DEFAULT '{}',
@@ -364,13 +364,18 @@ INSERT INTO capability_definitions (name, description, target_type, principal_ty
     ('grant.manage', 'Manage capability grants system-wide', NULL, NULL),
     ('grant.view', 'Allow group members to view grants on group-owned objects', NULL, 'PERSONA'),
     ('script.publish_delegated', 'Publish scripts eligible for delegated authority', 'SCRIPT', NULL),
-    ('build.create', 'Create world objects', NULL, NULL);
+    ('build.create', 'Create world objects', NULL, NULL),
+    ('exit.dispatch_priority', 'Prioritize this exit over ordinary matching exits', NULL, 'EXIT'),
+    ('exit.override_builtin', 'Allow this exit to override eligible built-in commands', NULL, 'EXIT'),
+    ('room.randomize_exit_ambiguity', 'Randomize same-room ambiguous exit matches', NULL, 'ROOM');
 
 INSERT INTO capability_allowed_scopes (capability, scope_kind) VALUES
     ('grant.manage', 'GLOBAL'), ('build.create', 'GLOBAL'),
     ('grant.view', 'GROUP_OWNED'),
     ('script.publish_delegated', 'GLOBAL'), ('script.publish_delegated', 'OBJECT'),
-    ('script.publish_delegated', 'GROUP_OWNED');
+    ('script.publish_delegated', 'GROUP_OWNED'),
+    ('exit.dispatch_priority', 'GLOBAL'), ('exit.override_builtin', 'GLOBAL'),
+    ('room.randomize_exit_ambiguity', 'GLOBAL');
 
 CREATE TABLE capability_grants (
     id UUID PRIMARY KEY DEFAULT uuidv7(),

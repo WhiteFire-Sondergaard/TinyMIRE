@@ -341,10 +341,11 @@ attacker can trigger a zone-owned exit. Zone determination, ownership,
 inheritance, allowed attributes, and delegation are open design questions.
 
 Room listeners should receive public room messages, not whispers or private
-conversations. Historically exits could intercept commands based on MUCKER
-level bits; the intent is to move override and interception authority into the
-security model. Permission to intercept a command is distinct from permission
-to observe its contents. See [messaging](messaging.md).
+conversations. Exit priority and built-in interception are modeled with
+`exit.dispatch_priority` and `exit.override_builtin` capabilities, not MUCKER
+level bits. Built-ins may independently prohibit interception. Permission to
+intercept a command is distinct from permission to observe its contents. See
+[messaging](messaging.md).
 
 ## Flags, locks, and blocking
 

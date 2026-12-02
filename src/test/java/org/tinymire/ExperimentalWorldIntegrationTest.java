@@ -1667,6 +1667,83 @@ public class ExperimentalWorldIntegrationTest {
         assertEquals("Start/Limbo", world.look(actor()).name());
     }
 
+    @Test
+    public void exitSearchUsesPriorityPassParentChainAndOptInRandomAmbiguity() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID start = objectId("Start/Limbo");
+        UUID garden = objectId("Garden");
+        UUID global = objectId("Global Environment");
+        UUID lost = objectId("Lost and Found");
+        UUID wizard = objectId("Wizard");
+
+        execute(admin, """
+            INSERT INTO objects (object_type, name, owner_id, location_id)
+            VALUES ('EXIT', 'north', '%s', '%s');
+            INSERT INTO exits (object_id) SELECT id FROM objects
+            WHERE name='north' AND location_id='%s';
+            INSERT INTO exit_links (exit_id, destination_kind, destination_id, link_order)
+            SELECT id, 'OBJECT', '%s', 0 FROM objects WHERE name='north' AND location_id='%s';
+            """.formatted(wizard, global, global, lost, global));
+        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(explorer, "north").result());
+        assertEquals("Garden", world.look(explorer).name());
+
+        execute(admin, "UPDATE objects SET location_id='" + start + "' WHERE id='" + explorer + "'");
+        grantCapability(objectId("north", "Global Environment"), "exit.dispatch_priority");
+        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(explorer, "north").result());
+        assertEquals("Lost and Found", world.look(explorer).name());
+
+        execute(admin, "UPDATE objects SET location_id='" + start + "' WHERE id='" + explorer + "'");
+        grantCapability(objectId("north", "Start/Limbo"), "exit.dispatch_priority");
+        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(explorer, "north").result());
+        assertEquals("Garden", world.look(explorer).name());
+
+        execute(admin, """
+            INSERT INTO objects (object_type, name, owner_id, location_id)
+            VALUES ('EXIT', 'inherited', '%s', '%s');
+            INSERT INTO exits (object_id) SELECT id FROM objects
+            WHERE name='inherited' AND location_id='%s';
+            INSERT INTO exit_links (exit_id, destination_kind, destination_id, link_order)
+            SELECT id, 'OBJECT', '%s', 0 FROM objects WHERE name='inherited' AND location_id='%s';
+            INSERT INTO objects (object_type, name, owner_id, location_id)
+            VALUES ('EXIT', 'world', '%s', '%s');
+            INSERT INTO exits (object_id) SELECT id FROM objects
+            WHERE name='world' AND location_id='%s';
+            INSERT INTO exit_links (exit_id, destination_kind, destination_id, link_order)
+            SELECT id, 'OBJECT', '%s', 0 FROM objects WHERE name='world' AND location_id='%s';
+            """.formatted(wizard, start, start, lost, start, wizard, global, global, lost, global));
+        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(explorer, "inherited").result());
+        assertEquals("Lost and Found", world.look(explorer).name());
+        execute(admin, "UPDATE objects SET location_id='" + start + "' WHERE id='" + explorer + "'");
+        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(explorer, "world").result());
+        assertEquals("Lost and Found", world.look(explorer).name());
+
+        execute(admin, "UPDATE objects SET location_id='" + start + "' WHERE id='" + explorer + "'");
+        execute(admin, """
+            INSERT INTO objects (object_type, name, owner_id, location_id)
+            VALUES ('EXIT', 'twist', '%s', '%s');
+            INSERT INTO exits (object_id) SELECT id FROM objects
+            WHERE name='twist' AND location_id='%s' AND id NOT IN (SELECT object_id FROM exits);
+            INSERT INTO exit_links (exit_id, destination_kind, destination_id, link_order)
+            SELECT id, 'OBJECT', '%s', 0 FROM objects
+            WHERE name='twist' AND location_id='%s' AND NOT EXISTS (
+                SELECT 1 FROM exit_links link WHERE link.exit_id=objects.id);
+            INSERT INTO objects (object_type, name, owner_id, location_id)
+            VALUES ('EXIT', 'twist', '%s', '%s');
+            INSERT INTO exits (object_id) SELECT id FROM objects
+            WHERE name='twist' AND location_id='%s' AND id NOT IN (SELECT object_id FROM exits);
+            INSERT INTO exit_links (exit_id, destination_kind, destination_id, link_order)
+            SELECT id, 'OBJECT', '%s', 0 FROM objects
+            WHERE name='twist' AND location_id='%s' AND NOT EXISTS (
+                SELECT 1 FROM exit_links link WHERE link.exit_id=objects.id);
+            """.formatted(wizard, start, start, garden, start,
+                    wizard, start, start, lost, start));
+        assertEquals(ExperimentalWorld.MoveResult.AMBIGUOUS, world.move(explorer, "twist").result());
+        grantCapability(start, "room.randomize_exit_ambiguity");
+        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(explorer, "twist").result());
+        assertTrue(List.of("Garden", "Lost and Found").contains(world.look(explorer).name()));
+    }
+
     @Test(timeout = 15000)
     public void socketLookAndMovementPersistAcrossConnections() throws Exception {
         loadFixture();
@@ -1725,9 +1802,13 @@ public class ExperimentalWorldIntegrationTest {
                 assertTrue(command(client, "go north").contains("Room: Garden"));
                 assertTrue(command(client, "go nowhere").contains("No such exit"));
                 assertTrue(command(client, "frobnicate hello").contains("Unknown command"));
-                assertTrue(command(wizard, "@open look=Garden").contains("Exit created:"));
+                String openedLook = command(wizard, "@open look=#" + objectId("Garden"));
+                assertTrue("Unexpected @open response: " + openedLook, openedLook.contains("Exit created:"));
                 assertTrue(command(client, "look").contains("Room: Garden"));
                 assertTrue(command(client, "go south").contains("Room: Start/Limbo"));
+                assertTrue(command(client, "look").contains("Room: Start/Limbo"));
+                assertTrue(world.capabilityCommand(objectId("Wizard"), "grant", reference("look"),
+                        "exit.override_builtin global").contains("Capability granted."));
                 assertTrue(command(client, "look").contains("Room: Garden"));
                 assertTrue(command(client, "go south").contains("Room: Start/Limbo"));
                 assertTrue(command(client, "north").contains("Room: Garden"));
@@ -2204,6 +2285,11 @@ public class ExperimentalWorldIntegrationTest {
     @Test
     public void concurrentMovesFromSharedPersonaUseCurrentLocation() throws Exception {
         loadFixture();
+        execute(admin, """
+            UPDATE objects
+            SET location_id=(SELECT id FROM objects WHERE name='Global Environment')
+            WHERE name='Garden'
+            """);
         UUID actor = actor();
         CountDownLatch start = new CountDownLatch(1);
         try (var workers = Executors.newFixedThreadPool(2)) {
@@ -2473,6 +2559,35 @@ public class ExperimentalWorldIntegrationTest {
                 }
                 return rows.getObject(1, UUID.class);
             }
+        }
+    }
+
+    private UUID objectId(String name, String locationName) throws SQLException {
+        try (PreparedStatement query = admin.prepareStatement("""
+                SELECT object.id FROM objects object
+                JOIN objects location ON location.id=object.location_id
+                WHERE object.name=? AND location.name=?
+                """)) {
+            query.setString(1, name);
+            query.setString(2, locationName);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) {
+                    throw new SQLException("Test object is missing: " + name + " in " + locationName);
+                }
+                return rows.getObject(1, UUID.class);
+            }
+        }
+    }
+
+    private void grantCapability(UUID principal, String capability) throws SQLException {
+        try (PreparedStatement grant = admin.prepareStatement("""
+                INSERT INTO capability_grants (principal_id, capability, scope_kind, granted_by)
+                VALUES (?, ?, 'GLOBAL', ?)
+                """)) {
+            grant.setObject(1, principal);
+            grant.setString(2, capability);
+            grant.setObject(3, objectId("Wizard"));
+            grant.executeUpdate();
         }
     }
 

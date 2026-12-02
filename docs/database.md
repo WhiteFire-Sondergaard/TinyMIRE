@@ -106,6 +106,10 @@ the catalog's object and principal types. Grants reference stable UUIDs:
 deleting a principal or scope object removes the affected grant, while
 deleting the granting persona clears its metadata. Reusing a dbref cannot
 transfer or widen a grant. Active-grant metadata is not an audit history.
+Dispatch capabilities are attached to the relevant object as their principal:
+`exit.dispatch_priority` and `exit.override_builtin` apply to EXIT objects,
+while `room.randomize_exit_ambiguity` applies to ROOM objects. They are
+server-managed global grants, not owner-manageable object policies.
 
 `capability_flag_effects` maps flag and object type to principal or
 public-object capability effects. `object_capability_policies` records

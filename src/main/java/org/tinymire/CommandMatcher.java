@@ -6,9 +6,13 @@ import java.util.Locale;
 import java.util.Set;
 
 final class CommandMatcher {
-    record Command(String name, boolean fullNameRequired, List<String> aliases) {
+    record Command(String name, boolean fullNameRequired, List<String> aliases, boolean overridable) {
         Command {
             aliases = List.copyOf(aliases);
+        }
+
+        Command(String name, boolean fullNameRequired, List<String> aliases) {
+            this(name, fullNameRequired, aliases, false);
         }
     }
 
@@ -66,5 +70,33 @@ final class CommandMatcher {
             return new Result(Status.FULL_NAME_REQUIRED, match.name());
         }
         return new Result(Status.MATCH, match.name());
+    }
+
+    boolean overridable(String commandName) {
+        return commands.stream().anyMatch(command -> command.name().equals(commandName) && command.overridable());
+    }
+
+    boolean hasProtectedCandidate(String input) {
+        String verb = input.toLowerCase(Locale.ROOT);
+        if (verb.isEmpty()) {
+            return false;
+        }
+        for (Command command : commands) {
+            if (command.name().equals(verb) || command.aliases().contains(verb)) {
+                return !command.overridable();
+            }
+        }
+        return commands.stream().anyMatch(command -> !command.overridable()
+                && (command.name().startsWith(verb)
+                        || command.aliases().stream().anyMatch(alias -> alias.startsWith(verb))));
+    }
+
+    boolean hasCandidate(String input) {
+        String verb = input.toLowerCase(Locale.ROOT);
+        if (verb.isEmpty()) {
+            return false;
+        }
+        return commands.stream().anyMatch(command -> command.name().startsWith(verb)
+                || command.aliases().stream().anyMatch(alias -> alias.startsWith(verb)));
     }
 }

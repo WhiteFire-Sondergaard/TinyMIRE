@@ -136,6 +136,32 @@ public class MudServerTest {
     }
 
     @Test(timeout = 10000)
+    public void nonOverridableBuiltinsCannotBeCapturedByExits() throws Exception {
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), new TestWorld("quit"));
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            command(client, "connect Test ignored");
+            client.getOutputStream().write("quit\r\n".getBytes(StandardCharsets.UTF_8));
+            client.getOutputStream().flush();
+            String output = readUntil(client, "Goodbye!\r\n");
+            assertFalse(output.contains("Exit matched."));
+            assertEquals(-1, client.getInputStream().read());
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+    }
+
+    @Test(timeout = 10000)
     public void emitsNoPromptAfterWelcomeCommandsOrMessages() throws Exception {
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), new TestWorld());
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -435,6 +461,16 @@ public class MudServerTest {
                 case "timeout" -> MoveResult.SCRIPT_TIMEOUT;
                 default -> MoveResult.NOT_FOUND;
             });
+        }
+
+        @Override
+        public MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride) {
+            if (requireBuiltinOverride) {
+                return name.equals(exitName)
+                        ? new MoveOutcome(MoveResult.SCRIPT, "Exit matched.", "")
+                        : new MoveOutcome(MoveResult.NOT_FOUND);
+            }
+            return move(actor, name);
         }
 
         @Override

@@ -245,6 +245,16 @@ psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/object-capability-policies-m
 
 New schemas include it; the server checks for the required tables at startup.
 
+Existing databases also need the exit-dispatch capabilities migration:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/exit-dispatch-capabilities-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+Apply it after the object policy migration. It adds exit priority, built-in
+override, and room ambiguity capabilities; it does not change existing grants.
+New schemas already include these capability definitions.
+
 Existing databases also need the object-name migration:
 
 ```sh

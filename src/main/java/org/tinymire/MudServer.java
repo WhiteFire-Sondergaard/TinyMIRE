@@ -30,13 +30,13 @@ import javax.net.ssl.SSLSocket;
 final class MudServer implements Closeable {
     private static final Logger LOG = Logger.getLogger(MudServer.class.getName());
     private static final CommandMatcher COMMANDS = new CommandMatcher(List.of(
-            new CommandMatcher.Command("help", false, List.of()),
+            new CommandMatcher.Command("help", false, List.of(), true),
             new CommandMatcher.Command("connect", false, List.of()),
-            new CommandMatcher.Command("look", false, List.of()),
-            new CommandMatcher.Command("go", false, List.of()),
-            new CommandMatcher.Command("say", false, List.of()),
-            new CommandMatcher.Command("pose", false, List.of()),
-            new CommandMatcher.Command("examine", false, List.of("@examine", "@ex")),
+            new CommandMatcher.Command("look", false, List.of(), true),
+            new CommandMatcher.Command("go", false, List.of(), true),
+            new CommandMatcher.Command("say", false, List.of(), true),
+            new CommandMatcher.Command("pose", false, List.of(), true),
+            new CommandMatcher.Command("examine", false, List.of("@examine", "@ex"), true),
             new CommandMatcher.Command("@set", false, List.of()),
             new CommandMatcher.Command("@propset", false, List.of()),
             new CommandMatcher.Command("@action", false, List.of()),
@@ -273,10 +273,18 @@ final class MudServer implements Closeable {
         if (verb.isEmpty()) {
             return true;
         }
-        if (player.actor != null && tryMove(player, verb)) {
-            return true;
-        }
         CommandMatcher.Result match = COMMANDS.match(verb);
+        if (player.actor != null) {
+            boolean hasBuiltinCandidate = match.command() != null || COMMANDS.hasCandidate(verb);
+            boolean protectedBuiltin = match.command() == null
+                    ? COMMANDS.hasProtectedCandidate(verb)
+                    : !COMMANDS.overridable(match.command());
+            if (!protectedBuiltin) {
+                if (tryMove(player, verb, hasBuiltinCandidate)) {
+                    return true;
+                }
+            }
+        }
         switch (match.status()) {
             case UNKNOWN -> {
                 player.sendLine("Unknown command. Type help for commands.");
@@ -609,14 +617,14 @@ final class MudServer implements Closeable {
     }
 
     private void move(Player player, String exit) throws IOException {
-        if (!tryMove(player, exit)) {
+        if (!tryMove(player, exit, false)) {
             player.sendLine("No such exit here.");
         }
     }
 
-    private boolean tryMove(Player player, String exit) throws IOException {
+    private boolean tryMove(Player player, String exit, boolean requireBuiltinOverride) throws IOException {
         try {
-            World.MoveOutcome outcome = world.move(player.actor, exit);
+            World.MoveOutcome outcome = world.move(player.actor, exit, requireBuiltinOverride);
             switch (outcome.result()) {
                 case MOVED -> showRoom(player);
                 case NOT_FOUND -> {

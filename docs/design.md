@@ -109,16 +109,20 @@ events](execution.md).
 
 **Possibility:** Explore a shell-like command interface instead of relying
 only on the current TinyMUCK `game.c` static exit/command lookup. This is not
-a decision to expose an operating-system shell. Parsing, command resolution,
-exit precedence, customization, permissions, compatibility, and protection
-against private-message interception would all need design. The current
-starter implements only a small fixed command switch.
+a decision to expose an operating-system shell. Customization, compatibility,
+and protection against private-message interception remain open. The current
+starter implements a small fixed command switch and the exit resolution rules
+below.
 
 TinyMUCK normally leaves a bare line rather than displaying a prompt, and
-recognizes exit names without requiring a `go` prefix. The current prototype
-checks current-room exits before built-in commands and retains `go <exit>` as a
-legacy form. It displays no prompt. A customizable JavaScript shell could
-optionally provide a prompt, but its design remains open.
+recognizes exit names without requiring a `go` prefix. TinyMIRE searches
+priority exits before ordinary exits across the room-parent chain, then chooses
+the nearest match in that class. Same-room ambiguity is an error unless the
+room explicitly enables random selection. Built-ins can be overridden only by
+authorized exits and commands that permit interception; protected built-ins
+always win. The `go <exit>` form remains available. TinyMIRE displays no
+prompt. A customizable JavaScript shell could optionally provide one, but its
+design remains open.
 
 ## Import and compatibility
 

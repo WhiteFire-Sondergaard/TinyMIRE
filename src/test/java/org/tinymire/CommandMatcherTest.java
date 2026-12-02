@@ -1,6 +1,8 @@
 package org.tinymire;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import java.util.List;
 import org.junit.Test;
@@ -25,7 +27,7 @@ public class CommandMatcherTest {
     public void fullNameOnlyCommandsStillContributeToAmbiguity() {
         CommandMatcher matcher = new CommandMatcher(List.of(
                 new CommandMatcher.Command("delete", true, List.of("del")),
-                new CommandMatcher.Command("describe", false, List.of())));
+                new CommandMatcher.Command("describe", false, List.of(), true)));
 
         assertEquals(new CommandMatcher.Result(CommandMatcher.Status.AMBIGUOUS, null), matcher.match("de"));
         assertEquals(new CommandMatcher.Result(CommandMatcher.Status.FULL_NAME_REQUIRED, "delete"),
@@ -34,5 +36,9 @@ public class CommandMatcherTest {
                 matcher.match("dele"));
         assertEquals(new CommandMatcher.Result(CommandMatcher.Status.MATCH, "delete"), matcher.match("delete"));
         assertEquals(new CommandMatcher.Result(CommandMatcher.Status.MATCH, "describe"), matcher.match("des"));
+        assertTrue(matcher.hasProtectedCandidate("de"));
+        assertFalse(matcher.hasProtectedCandidate("des"));
+        assertTrue(matcher.hasCandidate("de"));
+        assertFalse(matcher.hasCandidate("unknown"));
     }
 }

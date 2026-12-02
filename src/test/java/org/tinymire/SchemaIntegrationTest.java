@@ -246,6 +246,7 @@ public class SchemaIntegrationTest {
             """);
         execute(resource("/db/build-capability-migration.sql"));
         execute(resource("/db/object-capability-policies-migration.sql"));
+            execute(resource("/db/exit-dispatch-capabilities-migration.sql"));
         assertEquals(16, scalar("SELECT count(*) FROM capability_flag_effects"));
         assertTransactionFails("""
             INSERT INTO object_capability_policies (object_id, capability)
@@ -255,6 +256,27 @@ public class SchemaIntegrationTest {
             INSERT INTO object_capability_policies (object_id, capability)
             SELECT id, 'script.publish_delegated' FROM objects WHERE dbref=1
             """);
+        assertEquals(2, scalar("""
+            SELECT count(*) FROM capability_definitions
+            WHERE name IN ('exit.dispatch_priority', 'exit.override_builtin')
+              AND principal_type='EXIT'
+            """));
+        assertEquals(1, scalar("""
+            SELECT count(*) FROM capability_definitions
+            WHERE name='room.randomize_exit_ambiguity' AND principal_type='ROOM'
+            """));
+        assertEquals(3, scalar("""
+            SELECT count(*) FROM capability_allowed_scopes
+            WHERE capability IN ('exit.dispatch_priority', 'exit.override_builtin',
+                                 'room.randomize_exit_ambiguity')
+              AND scope_kind='GLOBAL'
+            """));
+        assertEquals(0, scalar("""
+            SELECT count(*) FROM capability_definitions
+            WHERE name IN ('exit.dispatch_priority', 'exit.override_builtin',
+                           'room.randomize_exit_ambiguity')
+              AND owner_manageable
+            """));
     }
 
     @Test
