@@ -17,10 +17,11 @@ commands may do so.
 The explicit alias `@c` continues to mean `@create`; `@ca` abbreviates
 `@capability`.
 
-After connecting, the first word of each input line is checked against exits
+After connecting, the input line is checked against exit names and aliases
 in the current room, its parent rooms, and the global room. Matching priority
 exits are searched first across that chain; within either priority class, the
-nearest room wins. Same-room matches are ambiguous by default. A room granted
+longest matching name wins, then the nearest room. Same-room ties are
+ambiguous by default. A room granted
 `room.randomize_exit_ambiguity` instead chooses randomly among same-room ties.
 
 An exit can intercept an exact built-in name or explicit alias only when that
@@ -42,7 +43,8 @@ fourth `overridable` argument to `true` only for eligible commands; the
 three-argument constructor in
 [`CommandMatcher.java`](../src/main/java/org/tinymire/CommandMatcher.java)
 defaults to `false` (protected). Keep the table and this list in sync.
-`go <exit>` remains available without an override grant.
+Built-in protections are determined from the first input word, including for
+multiword exit names. `go <exit>` remains available without an override grant.
 
 | Command | Availability |
 | --- | --- |
@@ -108,18 +110,28 @@ not evaluated.
 ## `go`
 
 ```text
-go <exit>
+go <exit> [arguments]
 go north
 ```
 
-Moves through a matching exit and displays the destination room. Exit names or
-any semicolon-separated aliases must match exactly, ignoring case. Exits are
-searched from the current room through its parent chain to the global room.
-Priority exits beat ordinary exits regardless of depth; the nearest
-priority exit wins, or, if there are none, the nearest ordinary exit wins.
-Multiple matches at the winning room are ambiguous unless that room has the
-`room.randomize_exit_ambiguity` capability. The `go` command remains available
-for legacy command-line use. Movement persists across reconnects.
+Moves through a matching exit and displays the destination room. Exit names
+and semicolon-separated aliases match case-insensitively as whole names,
+including spaces; the next character must be a space or the end of input.
+An exit linked to a script accepts trailing arguments automatically. Other
+exits accept a suffix only if they have HAVEN or the `exit.accept_arguments`
+public object policy. A suffix consisting only of spaces also requires this
+behavior. Exactly one separating space is removed; any further spaces and
+trailing spaces remain in the argument text. Without a suffix the arguments
+are the empty string.
+
+Exits are searched from the current room through its parent chain to the global
+room. Priority beats ordinary exits, then the longest matching name wins,
+then the nearest room. For example, `x y z` matches `x y` over `x` when both
+are eligible and have equal priority. Multiple matches at the winning room
+are ambiguous unless that room has the `room.randomize_exit_ambiguity`
+capability. The `go` command remains available
+for legacy command-line use. A selected exit that is denied or unavailable
+does not fall back to a shorter match. Movement persists across reconnects.
 
 Single links to rooms and `HOME` work. An unquelled WIZARD can also run a
 single linked, enabled script with a published JavaScript or enabled Lua
@@ -140,6 +152,17 @@ Grant these capabilities to an exit object using:
 `room.randomize_exit_ambiguity` opts a room into random selection for
 same-room ties. These grants are managed by authorized capability managers;
 they are not ordinary exit-owner settings.
+
+An exit controller may enable argument matching without HAVEN:
+
+```text
+@capability #objectgrant <exit-ref>=exit.accept_arguments *
+@capability #objectrevoke <exit-ref>=exit.accept_arguments *
+```
+
+Only the public `*` object policy is supported for this behavior. HAVEN and
+the explicit policy are independent sources; clearing either leaves the other
+effective. This setting changes matching, not permission to invoke a script.
 
 ## `say` and `pose`
 
@@ -496,6 +519,7 @@ The initial catalog contains:
 | `script.publish_delegated` | global, object, group | Reserved for publishing scripts eligible for delegated authority; object scope requires a script target. |
 | `exit.dispatch_priority` | global | Let an exit outrank ordinary matching exits at any depth. |
 | `exit.override_builtin` | global | Permit an exit to intercept the exact name or explicit alias of an eligible built-in. |
+| `exit.accept_arguments` | object | Allow an exit to match trailing arguments through a public object policy or HAVEN. |
 | `room.randomize_exit_ambiguity` | global | Randomly select among same-room matching exits instead of reporting ambiguity. |
 | `link.destination` | object | Permit a non-exit link to the object. |
 | `exit.destination` | object | Permit an exit link to the object. |
@@ -511,7 +535,7 @@ of another capability does not itself permit granting it.
 
 Object policies attach an object-scoped permission to the target, for a named
 principal or `*` (all eligible principals). Object controllers may grant and
-revoke the four owner-manageable object capabilities above; grant managers and
+revoke owner-manageable object capabilities above; grant managers and
 unquelled wizards may manage any capability supporting object scope. Other
 authorization and type checks for the operation still apply. `#objectlist`
 lists explicit object policies, not flag effects or direct principal grants;

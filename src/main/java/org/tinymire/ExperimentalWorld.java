@@ -6,7 +6,9 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -15,8 +17,8 @@ import java.util.logging.Logger;
 import org.graalvm.polyglot.PolyglotException;
 
 final class ExperimentalWorld implements World {
-    private record ExitCandidate(UUID exit, UUID room, int distance) { }
-    private record ExitMatch(UUID exit, int distance, boolean priority, boolean randomizeAmbiguity) { }
+    private record ExitCandidate(UUID exit, UUID room, int distance, int length, boolean scriptLinked) { }
+    private record ExitMatch(UUID exit, int distance, int length, boolean priority, boolean randomizeAmbiguity) { }
 
     private static final Logger LOG = Logger.getLogger(ExperimentalWorld.class.getName());
     private final Database database;
@@ -92,6 +94,19 @@ final class ExperimentalWorld implements World {
                     """); ResultSet rows = dispatchCapabilities.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
                     throw new SQLException("Missing exit dispatch capabilities; apply exit-dispatch-capabilities-migration.sql");
+                }
+            }
+            try (PreparedStatement argumentsCapability = connection.prepareStatement("""
+                    SELECT EXISTS (
+                      SELECT 1 FROM capability_definitions d
+                      JOIN capability_allowed_scopes s ON s.capability=d.name AND s.scope_kind='OBJECT'
+                      JOIN capability_flag_effects f ON f.capability=d.name
+                      WHERE d.name='exit.accept_arguments' AND d.owner_manageable
+                        AND d.target_type='EXIT' AND d.principal_type IS NULL
+                        AND f.flag='HAVEN' AND f.object_type='EXIT' AND f.effect='PUBLIC_OBJECT')
+                    """); ResultSet rows = argumentsCapability.executeQuery()) {
+                if (!rows.next() || !rows.getBoolean(1)) {
+                    throw new SQLException("Missing exit argument capability; apply exit-arguments-migration.sql");
                 }
             }
             try (PreparedStatement names = connection.prepareStatement("""
@@ -621,52 +636,76 @@ final class ExperimentalWorld implements World {
                             WHERE chain.room_id <> chain.global_room_id
                                 AND NOT parent.id = ANY(chain.path)
                         )
-                        SELECT e.id, chain.room_id, chain.distance
+                        SELECT e.id, chain.room_id, chain.distance, char_length(trim(alias.name)),
+                               EXISTS (
+                                 SELECT 1 FROM exit_links link JOIN objects destination ON destination.id=link.destination_id
+                                 WHERE link.exit_id=e.id AND destination.object_type='SCRIPT')
                         FROM room_chain chain
                         JOIN objects e ON e.location_id = chain.room_id AND e.object_type = 'EXIT'
-                        WHERE EXISTS (
-                            SELECT 1 FROM unnest(string_to_array(e.name, ';')) alias
-                            WHERE lower(trim(alias)) = lower(?))
+                        CROSS JOIN LATERAL unnest(string_to_array(e.name, ';')) AS alias(name)
+                        WHERE char_length(trim(alias.name)) > 0
+                          AND lower(left(?, char_length(trim(alias.name)))) = lower(trim(alias.name))
+                          AND (char_length(?) = char_length(trim(alias.name))
+                               OR substring(? FROM char_length(trim(alias.name)) + 1 FOR 1) = ' ')
                         ORDER BY chain.distance, e.id
                         """)) {
                     statement.setObject(1, actor);
                     statement.setString(2, name);
+                    statement.setString(3, name);
+                    statement.setString(4, name);
                     try (ResultSet rows = statement.executeQuery()) {
                         while (rows.next()) {
                             candidates.add(new ExitCandidate(rows.getObject(1, UUID.class),
-                                    rows.getObject(2, UUID.class), rows.getInt(3)));
+                                    rows.getObject(2, UUID.class), rows.getInt(3), rows.getInt(4),
+                                    rows.getBoolean(5)));
                         }
                     }
                 }
-                List<ExitMatch> matches = new ArrayList<>();
+                Map<UUID, ExitMatch> matchingExits = new HashMap<>();
+                int inputLength = name.codePointCount(0, name.length());
                 for (ExitCandidate candidate : candidates) {
+                    if (candidate.length() < inputLength && !candidate.scriptLinked()
+                            && !authorization.hasCapability(connection, actor, "exit.accept_arguments",
+                                    candidate.exit())) {
+                        continue;
+                    }
                     if (requireBuiltinOverride && !authorization.hasCapability(connection, candidate.exit(),
                             "exit.override_builtin", null)) {
                         continue;
                     }
-                    matches.add(new ExitMatch(candidate.exit(), candidate.distance(),
+                    ExitMatch match = new ExitMatch(candidate.exit(), candidate.distance(), candidate.length(),
                             authorization.hasCapability(connection, candidate.exit(), "exit.dispatch_priority", null),
                             authorization.hasCapability(connection, candidate.room(),
-                                    "room.randomize_exit_ambiguity", null)));
+                                    "room.randomize_exit_ambiguity", null));
+                    matchingExits.merge(candidate.exit(), match,
+                            (first, second) -> first.length() >= second.length() ? first : second);
                 }
+                List<ExitMatch> matches = List.copyOf(matchingExits.values());
                 if (matches.isEmpty()) {
                     connection.rollback();
                     return new MoveOutcome(MoveResult.NOT_FOUND);
                 }
                 boolean priority = matches.stream().anyMatch(ExitMatch::priority);
-                int distance = matches.stream()
+                int longest = matches.stream()
                         .filter(match -> match.priority() == priority)
+                        .mapToInt(ExitMatch::length)
+                        .max()
+                        .orElseThrow();
+                int distance = matches.stream()
+                        .filter(match -> match.priority() == priority && match.length() == longest)
                         .mapToInt(ExitMatch::distance)
                         .min()
                         .orElseThrow();
                 List<ExitMatch> nearest = matches.stream()
-                        .filter(match -> match.priority() == priority && match.distance() == distance)
+                        .filter(match -> match.priority() == priority && match.length() == longest
+                                && match.distance() == distance)
                         .toList();
                 if (nearest.size() > 1 && !nearest.getFirst().randomizeAmbiguity()) {
                     connection.rollback();
                     return new MoveOutcome(MoveResult.AMBIGUOUS);
                 }
-                UUID exitId = nearest.get(ThreadLocalRandom.current().nextInt(nearest.size())).exit();
+                ExitMatch selected = nearest.get(ThreadLocalRandom.current().nextInt(nearest.size()));
+                UUID exitId = selected.exit();
                 UUID target;
                 String type;
                 boolean scriptReady;
@@ -714,8 +753,15 @@ final class ExperimentalWorld implements World {
                         return new MoveOutcome(MoveResult.UNAVAILABLE);
                     }
                     try {
+                        int end = name.offsetByCodePoints(0, selected.length());
+                        String matchedName = name.substring(0, end);
+                        String arguments = end == name.length() ? "" : name.substring(end + 1);
+                        if (input != null && (input.line().stripLeading().startsWith(":")
+                                || input.line().stripLeading().startsWith("\""))) {
+                            matchedName = null;
+                        }
                         execution = ExecutionContext.start(connection, actor, target, exitId,
-                                input == null ? null : new ExecutionContext.Command(input, name), true);
+                                input == null ? null : new ExecutionContext.Command(input, matchedName, arguments), true);
                     } catch (ScriptPermissionException e) {
                         connection.rollback();
                         return new MoveOutcome(MoveResult.UNAVAILABLE);

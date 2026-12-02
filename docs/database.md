@@ -110,6 +110,10 @@ Dispatch capabilities are attached to the relevant object as their principal:
 `exit.dispatch_priority` and `exit.override_builtin` apply to EXIT objects,
 while `room.randomize_exit_ambiguity` applies to ROOM objects. They are
 server-managed global grants, not owner-manageable object policies.
+`exit.accept_arguments` is instead an owner-manageable EXIT-targeted object
+capability. HAVEN on an exit supplies its public-object effect; an explicit
+public (`*`) object policy is an independent source. Direct principal grants
+and named-principal object policies are not accepted for this behavior.
 
 `capability_flag_effects` maps flag and object type to principal or
 public-object capability effects. `object_capability_policies` records

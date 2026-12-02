@@ -216,7 +216,10 @@ particular retry, delivery, or restart guarantee has been chosen.
 
 After a persona connects, dispatch searches matching priority exits across the
 current room's parent chain through the global room, then ordinary exits across
-the same chain. Within either class the nearest room wins. Same-room ties are
+the same chain. Within either class the longest eligible name wins, followed
+by the nearest room. Script-linked exits accept suffixes; other exits require
+HAVEN or the `exit.accept_arguments` public object policy. One separating
+space is removed and remaining whitespace is retained. Same-room ties are
 ambiguous unless the room has `room.randomize_exit_ambiguity`, in which case
 one matching exit is selected randomly.
 
@@ -230,7 +233,8 @@ when no exit matches. Thus `s` can match an exit alias such as `south;s`
 without authorizing interception of the exact `say` command. The command table
 marks eligible built-ins; commands default to protected. See
 [built-in commands](builtin-commands.md) for the current lists and capability
-grant syntax. The explicit `go <exit>` built-in remains available. Future
-dispatch, event handling, and scheduling still need to preserve command
+grant syntax. The explicit `go <exit>` built-in remains available. Built-in
+protection is based on the first input word even for multiword exit names.
+Future dispatch, event handling, and scheduling still need to preserve command
 privacy and the same authorization boundaries across both user commands and
 scripts.

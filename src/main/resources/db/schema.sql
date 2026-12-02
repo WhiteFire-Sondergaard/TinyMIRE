@@ -427,13 +427,16 @@ INSERT INTO capability_definitions (name, description, owner_manageable) VALUES
     ('link.destination', 'Allow a non-exit link to this object', TRUE),
     ('exit.destination', 'Allow an exit link to this object', TRUE),
     ('room.parent', 'Allow a new room to use this room as its parent', TRUE),
-    ('teleport.destination', 'Allow teleportation to or from this object', TRUE);
+    ('teleport.destination', 'Allow teleportation to or from this object', TRUE),
+    ('exit.accept_arguments', 'Allow an exit to match trailing arguments', TRUE);
 
 UPDATE capability_definitions SET target_type='ROOM' WHERE name='room.parent';
+UPDATE capability_definitions SET target_type='EXIT' WHERE name='exit.accept_arguments';
 
 INSERT INTO capability_allowed_scopes (capability, scope_kind) VALUES
     ('link.destination', 'OBJECT'), ('exit.destination', 'OBJECT'),
-    ('room.parent', 'OBJECT'), ('teleport.destination', 'OBJECT');
+    ('room.parent', 'OBJECT'), ('teleport.destination', 'OBJECT'),
+    ('exit.accept_arguments', 'OBJECT');
 
 CREATE TABLE capability_flag_effects (
     flag object_flag_enum NOT NULL,
@@ -445,6 +448,7 @@ CREATE TABLE capability_flag_effects (
 
 INSERT INTO capability_flag_effects VALUES
     ('BUILDER', 'PERSONA', 'build.create', 'PRINCIPAL'),
+    ('HAVEN', 'EXIT', 'exit.accept_arguments', 'PUBLIC_OBJECT'),
     ('ABODE', 'ROOM', 'link.destination', 'PUBLIC_OBJECT'),
     ('ABODE', 'PERSONA', 'link.destination', 'PUBLIC_OBJECT'),
     ('ABODE', 'ROOM', 'room.parent', 'PUBLIC_OBJECT'),

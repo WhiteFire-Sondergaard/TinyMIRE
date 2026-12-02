@@ -262,8 +262,8 @@ For command invocations, retain the accepted full input line, the entered
 name or alias matched to the exit, and the separately parsed argument text.
 Do not reconstruct a full line from normalized fields. Distinguish incomplete
 or unavailable input and avoid automatically propagating or logging private
-text. Exit argument parsing is future work; the current Lua API reports
-arguments as unavailable.
+text. Exit argument parsing is implemented for the current Lua exit path;
+other invocation types and JavaScript context exposure remain future work.
 
 MPI should retain legacy context variables and reference meanings. New
 context operations should use short, familiar names such as `origin`,

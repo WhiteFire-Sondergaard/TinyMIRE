@@ -279,7 +279,7 @@ final class MudServer implements Closeable {
                     ? COMMANDS.hasProtectedCandidate(verb)
                     : !COMMANDS.overridable(match.command());
             if (!protectedBuiltin) {
-                if (tryMove(player, verb, COMMANDS.isExactMatch(verb), input)) {
+                if (tryMove(player, line, COMMANDS.isExactMatch(verb), input)) {
                     return true;
                 }
             }
@@ -325,7 +325,7 @@ final class MudServer implements Closeable {
                 if (argument.isEmpty()) {
                     player.sendLine("Go where?");
                 } else {
-                    move(player, argument, input);
+                    move(player, rawArgument, input);
                 }
                 break;
             case "say":

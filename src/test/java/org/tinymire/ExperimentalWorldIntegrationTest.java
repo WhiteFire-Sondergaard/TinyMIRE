@@ -109,6 +109,19 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test
+    public void startupRequiresExitArgumentMigration() throws Exception {
+        execute(admin, "DELETE FROM capability_flag_effects WHERE capability='exit.accept_arguments'");
+        try {
+            world.verify();
+            fail("Missing exit argument flag mapping must prevent startup");
+        } catch (SQLException expected) {
+            assertTrue(expected.getMessage().contains("exit-arguments-migration.sql"));
+        }
+        execute(admin, resource("/db/exit-arguments-migration.sql"));
+        world.verify();
+    }
+
+    @Test
     public void buildingAndScriptCreationRejectLegacyNameSyntax() throws Exception {
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         assertBuildRejected(wizard, "@dig", "Room !trap", "Invalid object name");
@@ -611,9 +624,14 @@ public class ExperimentalWorldIntegrationTest {
                 assert(context.invocation.trigger.id == '%s')
                 assert(context.invocation.trigger.object:property('/missing') == nil)
                 assert(context:status('invocation.caller.id') == 'notApplicable')
-                assert(context.command.arguments == nil)
-                assert(context:status('command.arguments') == 'unavailable')
-                print(context.command.line, context.command.name, context.command.truncated, context.command.rejected)
+                if context.command.truncated or context.command.rejected then
+                    assert(context.command.arguments == nil)
+                    assert(context:status('command.arguments') == 'unavailable')
+                else
+                    assert(context:status('command.arguments') == 'available')
+                end
+                print(context.command.line, context.command.name, context.command.arguments,
+                      context.command.truncated, context.command.rejected)
                 """.formatted(wizard, objectId("Start/Limbo"), script, explorer, explorer, "TRIGGER"));
         world.scriptCommand(explorer, "publish", "#" + script, "");
         world.build(wizard, "@open", "ctx;context=" + reference("ContextScript"));
@@ -623,11 +641,11 @@ public class ExperimentalWorldIntegrationTest {
         world.scriptCommand(explorer, "publish", "#" + script, "");
         ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(2, 10, Path.of(library)));
-        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "  CoNtExT extra\tCoNtExT\tfalse\tfalse\n", ""),
-                enabled.move(wizard, "CoNtExT", false, new World.CommandInput("  CoNtExT extra", false, false)));
-        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "nil\tctx\ttrue\tfalse\n", ""),
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "  CoNtExT extra\tCoNtExT\textra\tfalse\tfalse\n", ""),
+                enabled.move(wizard, "CoNtExT extra", false, new World.CommandInput("  CoNtExT extra", false, false)));
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "nil\tctx\tnil\ttrue\tfalse\n", ""),
                 enabled.move(wizard, "ctx", false, new World.CommandInput("ctx", true, false)));
-        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "nil\tctx\tfalse\ttrue\n", ""),
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "nil\tctx\tnil\tfalse\ttrue\n", ""),
                 enabled.move(wizard, "ctx", false, new World.CommandInput("ctx", false, true)));
     }
 
@@ -743,14 +761,24 @@ public class ExperimentalWorldIntegrationTest {
             send(client, "@program #edit demo\n");
             readUntil(client, "Editing demo. Use .h for help.\r\n");
             send(client, "print('hello\\27[31m')\n"
-                    + "print(context.command.line..'|'..context.command.name..'|'..context:status('command.arguments'))\n.end\n");
+                    + "if context.command.name==nil then assert(context:status('command.name')=='unavailable') end\n"
+                    + "print(context.command.line..'|'..tostring(context.command.name)..'|'..context.command.arguments)\n.end\n");
             readUntil(client, "Draft saved; editor closed.\r\n");
             assertTrue(command(client, "@program #publish demo").contains("Published revision"));
             assertTrue(command(client, "@open run=demo").contains("Exit created"));
+            assertTrue(command(client, "@open run fast=demo").contains("Exit created"));
             String viaGo = command(client, "go run");
             assertTrue(viaGo.contains("hello[31m\r\n"));
-            assertTrue(viaGo.contains("go run|run|unavailable\r\n"));
-            assertTrue(command(client, "run extra").contains("run extra|run|unavailable\r\n"));
+            assertTrue(viaGo.contains("go run|run|\r\n"));
+            assertTrue(command(client, "run ").contains("run |run|\r\n"));
+            assertTrue(command(client, "run  extra  ").contains("run  extra  |run| extra  \r\n"));
+            assertTrue(command(client, "go run fast   words").contains("go run fast   words|run fast|  words\r\n"));
+            assertTrue(command(client, "run fast words").contains("run fast words|run fast|words\r\n"));
+            assertTrue(command(client, "@open say hello=demo").contains("Exit created"));
+            assertFalse(command(client, "say hello there").contains("|say hello|"));
+            grantCapability(objectId("say hello"), "exit.override_builtin");
+            assertTrue(command(client, "say hello there").contains("say hello there|say hello|there\r\n"));
+            assertTrue(command(client, "\"hello there").contains("\"hello there|nil|there\r\n"));
         } finally {
             server.close();
             serverThread.join(3000);
@@ -1712,6 +1740,91 @@ public class ExperimentalWorldIntegrationTest {
         assertEquals(ExperimentalWorld.MoveResult.AMBIGUOUS, world.move(actor(), "north").result());
         assertEquals(List.of("I don't know which one you mean."), world.examine(actor(), "north", ""));
         assertEquals("Start/Limbo", world.look(actor()).name());
+    }
+
+    @Test
+    public void exitArgumentsRequireScriptLinkOrOwnerManagedBehavior() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID wizard = objectId("Wizard");
+        UUID north = objectId("north", "Start/Limbo");
+        String northRef = "#" + north;
+        assertEquals(World.MoveResult.NOT_FOUND, world.move(wizard, "north extra").result());
+        assertEquals(World.MoveResult.NOT_FOUND, world.move(wizard, "north ").result());
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "objectgrant", northRef,
+                "exit.accept_arguments *"), "Permission denied");
+        execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE id='" + north + "'");
+        assertEquals("Flag set.", world.changeFlag(explorer, FlagCommand.parse(northRef + "=HAVEN")));
+        assertEquals(World.MoveResult.MOVED, world.move(wizard, "north extra").result());
+        execute(admin, "UPDATE objects SET location_id=(SELECT id FROM objects WHERE name='Start/Limbo') WHERE id='" + wizard + "'");
+        assertEquals(List.of("Object policy granted."),
+                world.capabilityCommand(explorer, "objectgrant", northRef, "exit.accept_arguments *"));
+        assertEquals("Flag reset.", world.changeFlag(explorer, FlagCommand.parse(northRef + "=!HAVEN")));
+        assertEquals(World.MoveResult.MOVED, world.move(wizard, "north extra").result());
+        execute(admin, "UPDATE objects SET location_id=(SELECT id FROM objects WHERE name='Start/Limbo') WHERE id='" + wizard + "'");
+        assertEquals(List.of("Object policy revoked."),
+                world.capabilityCommand(explorer, "objectrevoke", northRef, "exit.accept_arguments *"));
+        assertEquals(World.MoveResult.NOT_FOUND, world.move(wizard, "north extra").result());
+        world.changeFlag(explorer, FlagCommand.parse(northRef + "=HAVEN"));
+        world.capabilityCommand(explorer, "objectgrant", northRef, "exit.accept_arguments *");
+        world.capabilityCommand(explorer, "objectrevoke", northRef, "exit.accept_arguments *");
+        assertEquals(World.MoveResult.MOVED, world.move(wizard, "north extra").result());
+        execute(admin, "UPDATE objects SET location_id=(SELECT id FROM objects WHERE name='Start/Limbo') WHERE id='" + wizard + "'");
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "objectgrant", northRef,
+                "exit.accept_arguments Explorer"), "public principal");
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "grant", "Explorer",
+                "exit.accept_arguments object:" + northRef), "object policy");
+        assertEquals(World.MoveResult.NOT_FOUND, world.move(wizard, "northern").result());
+    }
+
+    @Test
+    public void exitMatchingOrdersPriorityThenLengthThenLocation() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID wizard = objectId("Wizard");
+        UUID start = objectId("Start/Limbo");
+        UUID global = objectId("Global Environment");
+        UUID garden = objectId("Garden");
+        UUID lost = objectId("Lost and Found");
+        execute(admin, """
+            INSERT INTO objects (object_type, name, owner_id, location_id, flags) VALUES
+                ('EXIT', 'x;x short', '%s', '%s', ARRAY['HAVEN']::object_flag_enum[]),
+                ('EXIT', 'x y', '%s', '%s', ARRAY['HAVEN']::object_flag_enum[]);
+            INSERT INTO exits (object_id) SELECT id FROM objects WHERE name IN ('x;x short', 'x y');
+            INSERT INTO exit_links (exit_id, destination_kind, destination_id, link_order)
+              SELECT id, 'OBJECT', CASE WHEN name='x y' THEN '%s'::uuid ELSE '%s'::uuid END, 0
+              FROM objects WHERE name IN ('x;x short', 'x y');
+            """.formatted(wizard, global, wizard, start, lost, garden));
+        UUID shortExit = objectId("x;x short");
+        UUID longExit = objectId("x y");
+        assertEquals(World.MoveResult.MOVED, world.move(explorer, "x y z").result());
+        assertEquals("Lost and Found", world.look(explorer).name());
+        execute(admin, "UPDATE objects SET location_id='" + start + "' WHERE id='" + explorer + "'");
+        grantCapability(shortExit, "exit.dispatch_priority");
+        assertEquals(World.MoveResult.MOVED, world.move(explorer, "x y z").result());
+        assertEquals("Garden", world.look(explorer).name());
+        execute(admin, "UPDATE objects SET location_id='" + start + "' WHERE id='" + explorer + "'");
+        grantCapability(longExit, "exit.dispatch_priority");
+        assertEquals(World.MoveResult.MOVED, world.move(explorer, "x y z").result());
+        assertEquals("Lost and Found", world.look(explorer).name());
+        execute(admin, "UPDATE objects SET location_id='" + start + "' WHERE id='" + explorer + "'");
+        assertEquals(World.MoveResult.MOVED, world.move(explorer, "x short more").result());
+        assertEquals("Garden", world.look(explorer).name());
+        execute(admin, """
+            UPDATE objects SET location_id=CASE WHEN id='%s' THEN '%s'::uuid ELSE '%s'::uuid END
+            WHERE id IN ('%s', '%s');
+            UPDATE objects SET location_id='%s' WHERE id='%s';
+            """.formatted(shortExit, start, global, shortExit, longExit, start, explorer));
+        assertEquals(World.MoveResult.MOVED, world.move(explorer, "x y z").result());
+        assertEquals("Lost and Found", world.look(explorer).name());
+        execute(admin, """
+            UPDATE objects SET location_id='%s' WHERE id='%s';
+            INSERT INTO objects (object_type, name, owner_id, location_id, flags)
+            VALUES ('EXIT', 'x y z', '%s', '%s', ARRAY['HAVEN']::object_flag_enum[]);
+            INSERT INTO exits (object_id) SELECT id FROM objects WHERE name='x y z';
+            """.formatted(start, explorer, wizard, start));
+        grantCapability(objectId("x y z"), "exit.dispatch_priority");
+        assertEquals(World.MoveResult.UNAVAILABLE, world.move(explorer, "x y z extra").result());
     }
 
     @Test

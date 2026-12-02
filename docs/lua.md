@@ -61,7 +61,8 @@ print(context.invocation.trigger.id)      -- exit UUID
 print(context.script.id, context.script.revisionId)
 print(context.authority.principal.id)     -- script owner's UUID
 print(context.command.line, context.command.name)
-print(context:status("command.arguments")) -- unavailable
+print(context.command.arguments)           -- text after the exit name
+print(context:status("command.arguments")) -- available
 ```
 
 | Field | Meaning |
@@ -78,8 +79,8 @@ print(context:status("command.arguments")) -- unavailable
 | `process.id` | The generated execution UUID, not a world object. |
 | `event` | Not applicable to the currently supported exit invocation. |
 | `command.line` | The full accepted Telnet input line, before command parsing, without its line terminator. It is unavailable if input was truncated or rejected. Telnet processing can transform input, for example by expanding tabs. |
-| `command.name` | The entered exit name or alias used for matching, preserving its case. For `go north`, this is `north`, not `go`. |
-| `command.arguments` | Unavailable: exit arguments are not parsed yet. |
+| `command.name` | The entered exit name or alias used for matching, preserving its case. For `go north`, this is `north`, not `go`. Unavailable when `:` or `"` shorthand was rewritten to `pose` or `say` before matching. |
+| `command.arguments` | Text after the matched name and one separating space, preserving additional leading and trailing spaces; `""` when no suffix remains. Unavailable if the input was truncated or rejected. |
 | `command.truncated`, `command.rejected` | Booleans reporting the input reader's truncation and rejected-character flags. |
 
 Object-valued fields expose `.id`, a canonical UUID string, and `.object`, a
@@ -101,9 +102,10 @@ snapshots; a present `false` or empty string is not an absent value.
 
 Only command dispatch supplies the full command line. Internal test calls that
 invoke movement without command input report command information and origin as
-unavailable rather than inventing it. Direct exit dispatch currently ignores
-words after the first word; `go` matches its whole remaining argument as the
-exit name. This API does not change those rules or implement exit arguments.
+unavailable rather than inventing it. Exit matching and argument eligibility
+are described in the [command reference](builtin-commands.md#go). For
+shorthand rewritten to `pose` or `say`, arguments follow the rewritten
+matching text, while `command.line` retains the entered line.
 
 `print` captures tab-separated values and a newline; successful output is sent
 only to the invoking connection with control characters stripped. Output is

@@ -277,6 +277,13 @@ public class SchemaIntegrationTest {
                            'room.randomize_exit_ambiguity')
               AND owner_manageable
             """));
+        execute(resource("/db/exit-arguments-migration.sql"));
+        execute(resource("/db/exit-arguments-migration.sql"));
+        assertEquals(1, scalar("""
+            SELECT count(*) FROM capability_flag_effects
+            WHERE flag='HAVEN' AND object_type='EXIT'
+              AND capability='exit.accept_arguments' AND effect='PUBLIC_OBJECT'
+            """));
     }
 
     @Test

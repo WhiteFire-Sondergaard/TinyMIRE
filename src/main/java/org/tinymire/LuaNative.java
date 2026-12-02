@@ -227,8 +227,9 @@ final class LuaNative {
         add(fields, "command.line", validLine ? command.input().line() : null, ContextType.STRING,
                 validLine ? ContextStatus.AVAILABLE : ContextStatus.UNAVAILABLE);
         add(fields, "command.name", command == null ? null : command.matchedName(), ContextType.STRING,
-                command == null ? ContextStatus.UNAVAILABLE : ContextStatus.AVAILABLE);
-        add(fields, "command.arguments", null, ContextType.STRING, ContextStatus.UNAVAILABLE);
+                command == null || command.matchedName() == null ? ContextStatus.UNAVAILABLE : ContextStatus.AVAILABLE);
+        add(fields, "command.arguments", validLine ? command.arguments() : null, ContextType.STRING,
+                validLine ? ContextStatus.AVAILABLE : ContextStatus.UNAVAILABLE);
         add(fields, "command.truncated", command == null ? null : command.input().truncated() ? "1" : "0",
                 ContextType.BOOLEAN, command == null ? ContextStatus.UNAVAILABLE : ContextStatus.AVAILABLE);
         add(fields, "command.rejected", command == null ? null : command.input().rejected() ? "1" : "0",

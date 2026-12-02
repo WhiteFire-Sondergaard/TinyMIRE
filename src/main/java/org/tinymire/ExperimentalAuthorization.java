@@ -88,6 +88,7 @@ final class ExperimentalAuthorization implements WorldAuthorization {
             enforcer.addPolicy("capability.has", capability, "owner");
             enforcer.addPolicy("capability.has", capability, "grant");
         }
+        enforcer.addPolicy("capability.has", "exit.accept_arguments", "grant");
         enforcer.addPolicy("capability.manage_object", "*", "wizard");
         enforcer.addPolicy("capability.manage_object", "*", "manager");
         enforcer.addPolicy("capability.manage_object", "*", "owner_manageable");

@@ -257,6 +257,16 @@ Apply it after the object policy migration. It adds exit priority, built-in
 override, and room ambiguity capabilities; it does not change existing grants.
 New schemas already include these capability definitions.
 
+Existing databases also need the exit-arguments migration, applied after the
+object policy migration:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/exit-arguments-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+It adds the owner-manageable exit argument policy and HAVEN mapping; it does
+not run automatically. New schemas include both, and startup verifies them.
+
 Existing databases also need the object-name migration:
 
 ```sh
@@ -306,8 +316,10 @@ account ownership are hidden. Property listings are filtered by path
 permissions, but values of visible JSON properties are displayed in full.
 Use synthetic data only.
 
-Only exact, case-insensitive exit names or semicolon-separated aliases in the
-current room are matched.
+Exit names and semicolon-separated aliases match case-insensitively in the
+current room and its parent chain through the global room. Eligible exits can
+accept arguments, including after multiword names; see the
+[command reference](builtin-commands.md#go) for precedence and spacing.
 Single links to rooms and `HOME` links to the persona's home room work.
 Unquelled WIZARDs can also invoke a single JavaScript or enabled Lua script destination.
 Unlinked, multiple-destination, other non-room, and ambiguous exits are rejected.

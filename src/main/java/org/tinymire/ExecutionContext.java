@@ -12,7 +12,7 @@ final class ExecutionContext {
     record Process(UUID id, UUID invoker, UUID trigger, UUID location) { }
     record Revision(UUID script, UUID id, World.ScriptLanguage language, String source) { }
     record Frame(UUID principal, Revision revision) { }
-    record Command(World.CommandInput input, String matchedName) { }
+    record Command(World.CommandInput input, String matchedName, String arguments) { }
 
     private final Process process;
     private final Frame frame;

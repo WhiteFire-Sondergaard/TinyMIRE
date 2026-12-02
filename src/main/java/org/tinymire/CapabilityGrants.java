@@ -35,6 +35,9 @@ final class CapabilityGrants {
         if (option.equals("grant") || option.equals("revoke")) {
             String[] parts = splitArgument(argument);
             Definition definition = definition(connection, parts[0]);
+            if (definition.name().equals("exit.accept_arguments")) {
+                throw new IllegalArgumentException("Use an object policy for exit.accept_arguments.");
+            }
             requirePrincipalType(connection, definition, subject);
             Scope scope = scope(connection, actor, definition, parts[1]);
             return option.equals("grant")
@@ -105,6 +108,9 @@ final class CapabilityGrants {
         }
         String[] parts = splitArgument(argument);
         Definition definition = definition(connection, parts[0]);
+        if (definition.name().equals("exit.accept_arguments") && !parts[1].equals("*")) {
+            throw new IllegalArgumentException("exit.accept_arguments requires the public principal *.");
+        }
         requireTargetType(connection, definition, target);
         scope(connection, actor, definition, "object:" + targetText);
         UUID subject = parts[1].equals("*") ? null : resolve(connection, actor, parts[1]);
