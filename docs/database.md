@@ -133,7 +133,7 @@ recycling requires it.
 destination resolved against the mover. `(exit_id, link_order)` is unique.
 For ordinary movement, the prototype traverses a single room destination or
 `HOME` link. An unquelled WIZARD may instead invoke a single enabled, published
-JavaScript script destination through a room exit; the persona remains in
+JavaScript or enabled Lua script destination through a room exit; the persona remains in
 place. Multiple destinations and other destination types are not traversable.
 A separate `NOTHING` destination for no-op links is a design direction, not a
 supported link kind or reserved UUID.
@@ -157,9 +157,9 @@ The prototype has an in-game editor and revision commands, described in
 [built-in commands](builtin-commands.md#program). Access requires control of
 the script or WIZARD authority. Its source size limit is enforced by the
 application rather than the database, and there is no scheduler or
-version-history quota. Direct database access must be trusted. The JS, MPI,
-and MUF enum values do not themselves implement a runtime; the experimental
-administrator-only JavaScript path is described in [execution](execution.md).
+version-history quota. Direct database access must be trusted. The JS, LUA,
+MPI, and MUF enum values do not themselves implement a runtime; the experimental
+administrator-only execution paths are described in [execution](execution.md).
 
 The planned revision eligibility for caller-context or exit-owner execution,
 and an exit's authority selection, are not stored yet. See

@@ -1,6 +1,7 @@
 package org.tinymire;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -44,6 +45,25 @@ public class ServerConfigTest {
                 assertTrue(expected.getMessage().contains("script."));
             }
         }
+    }
+
+    @Test
+    public void luaLibraryIsOptionalAndResolvedRelativeToConfig() throws IOException {
+        Path config = temp.newFile().toPath();
+        Files.writeString(config, "script.luaLibrary=native/libtinymire-lua.so\n");
+        assertEquals(temp.getRoot().toPath().resolve("native/libtinymire-lua.so"),
+                ServerConfig.load(new String[] {config.toString()}).scripting.luaLibrary());
+        Files.writeString(config, "script.luaLibrary=  \n");
+        assertThrows(IllegalArgumentException.class, () -> ServerConfig.load(new String[] {config.toString()}));
+    }
+
+    @Test
+    public void missingOrInvalidConfiguredLuaLibraryFailsInitialization() throws IOException {
+        assertThrows(IllegalArgumentException.class,
+                () -> new LuaNative(temp.getRoot().toPath().resolve("missing-lua-library.so")));
+        Path invalidLibrary = temp.newFile("invalid-lua-library.so").toPath();
+        Files.writeString(invalidLibrary, "not a native library");
+        assertThrows(IllegalArgumentException.class, () -> new LuaNative(invalidLibrary));
     }
 
     @Test

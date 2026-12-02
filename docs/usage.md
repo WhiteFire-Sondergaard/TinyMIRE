@@ -200,6 +200,13 @@ The second migration permits deletion of non-current revisions while
 protecting the published revision. Neither migration runs automatically.
 Do not apply them to a real world or shared database.
 
+Existing disposable databases also need the Lua language value before enabling
+Lua. Run this separately from transactions that use the new enum value:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/lua-language-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
 Earlier disposable databases also need the one-time capability migration:
 
 ```sh
@@ -281,7 +288,7 @@ Use synthetic data only.
 Only exact, case-insensitive exit names or semicolon-separated aliases in the
 current room are matched.
 Single links to rooms and `HOME` links to the persona's home room work.
-Unquelled WIZARDs can also invoke a single JavaScript script destination.
+Unquelled WIZARDs can also invoke a single JavaScript or enabled Lua script destination.
 Unlinked, multiple-destination, other non-room, and ambiguous exits are rejected.
 Descriptions are read as `STRING` properties from `/_/desc`; MPI and scripts
 are not evaluated. jCasbin is called through a small server interface, but
@@ -321,6 +328,35 @@ occupied until the execution finishes. See the [JavaScript API](javascript.md#cu
 for database timeouts and limitations. The default concurrency is not a
 memory reservation or a guarantee that 128 scripts fit on a particular
 host; lower it to match available resources.
+
+### Enable experimental Lua
+
+Lua is disabled unless `script.luaLibrary` is configured. On Linux x86-64,
+build the verified Lua source and shim with:
+
+```sh
+make -C native/lua shim
+```
+
+Set `script.luaLibrary` to the resulting `target/lua-probe/libtinymire-lua.so`;
+relative paths are resolved relative to the server configuration file. Keep the
+generated `LUA-LICENSE` beside the native library when distributing it.
+An invalid or missing configured library fails startup; omitting the setting
+leaves JavaScript available. The executable JAR enables native access through
+its manifest; classpath-based launches need
+`--enable-native-access=ALL-UNNAMED`. See [Lua](lua.md) for its restricted API,
+limits and remaining native-operation risks.
+
+For native and Java Lua tests:
+
+```sh
+make -C native/lua test
+mvn -Dtinymire.lua.testLibrary=target/lua-probe/libtinymire-lua.so test
+```
+
+The Java Lua tests are skipped if that property is absent. PostgreSQL
+integration tests also require the separately configured disposable database
+described below. Surefire enables native access for its test JVM.
 
 ## Listener configuration
 

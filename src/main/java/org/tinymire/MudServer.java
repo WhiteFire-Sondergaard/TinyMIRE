@@ -434,7 +434,7 @@ final class MudServer implements Closeable {
         String option = (space < 0 ? argument : argument.substring(0, space)).toLowerCase(Locale.ROOT);
         String body = space < 0 ? "" : argument.substring(space + 1).trim();
         if (!option.startsWith("#")) {
-            player.sendLine("Use @program #create, #edit, #resume, #list, #versions, #show, #publish, #restore, or #drop.");
+            player.sendLine("Use @program #create, #edit, #resume, #language, #list, #versions, #show, #publish, #restore, or #drop.");
             return;
         }
         option = option.substring(1);

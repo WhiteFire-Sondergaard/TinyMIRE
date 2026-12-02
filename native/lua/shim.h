@@ -21,6 +21,29 @@ enum tinymire_lua_status {
   TINYMIRE_LUA_INVALID = 6
 };
 
+enum tinymire_lua_property_status {
+  TINYMIRE_PROPERTY_FOUND = 0,
+  TINYMIRE_PROPERTY_MISSING = 1,
+  TINYMIRE_PROPERTY_DENIED = 2,
+  TINYMIRE_PROPERTY_FAILED = 3
+};
+
+struct tinymire_lua_property {
+  const char *type;
+  size_t type_length;
+  const char *value;
+  size_t value_length;
+};
+
+/*
+ * Result spans must remain valid until the next callback or state close.
+ * The callback must not throw, longjmp, or call Lua. Its arguments are
+ * borrowed byte spans and must not be retained after it returns.
+ */
+typedef int (*tinymire_lua_property_reader)(void *userdata,
+    const char *uuid, size_t uuid_length, const char *path, size_t path_length,
+    struct tinymire_lua_property *result);
+
 /*
  * Create, run, read results and close on the same thread. A state runs at
  * most once. Only cancel is thread-safe; the caller must keep the state
@@ -30,6 +53,8 @@ enum tinymire_lua_status {
  */
 TINYMIRE_LUA_API int tinymire_lua_create(size_t memory_limit, size_t work_budget,
                                          tinymire_lua **result);
+TINYMIRE_LUA_API int tinymire_lua_set_property_reader(tinymire_lua *state,
+    tinymire_lua_property_reader reader, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_run(tinymire_lua *state, const char *source, size_t length);
 TINYMIRE_LUA_API void tinymire_lua_cancel(tinymire_lua *state);
 TINYMIRE_LUA_API const char *tinymire_lua_output(const tinymire_lua *state, size_t *length);

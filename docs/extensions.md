@@ -1,21 +1,19 @@
 # Extension languages: capabilities and API planning
 
 **Status:** This document describes shared requirements and possible
-interfaces for extension languages; most are not implemented. Today only
-an experimental JavaScript runtime is available, and only unquelled WIZARDs
-can invoke it through a single-script room exit. There is no MUF runtime,
+interfaces for extension languages; most are not implemented. Experimental
+JavaScript and opt-in Lua runtimes are available, and only unquelled WIZARDs
+can invoke them through a single-script room exit. There is no MUF runtime,
 general script API, event system, scheduler, or production-ready scripting
 boundary. See the [current JavaScript API and runtime evaluation](javascript.md)
-for what works and its limits.
-For a preliminary alternative-language comparison, see
-[Lua evaluation](lua.md).
+for what works and its limits. See [Lua](lua.md) for its API and restrictions.
 
 The design should accommodate more than one extension language, without
 assuming that every language uses the same syntax, type system, module
 mechanism, or sandbox. JavaScript is the current intended primary language
 for rewriting MUF programs; MPI has a separate compatibility-oriented role
-for existing world text. Supporting another language is a future possibility,
-not an implementation or a commitment to a specific runtime. Cross-language
+for existing world text. Lua is a separate experimental implementation.
+Cross-language
 calls, if added, must preserve server-managed identity, authorization,
 resource budgets, and failure semantics.
 
@@ -390,5 +388,5 @@ intercepts ordinary commands remains a design decision.
 
 No general-purpose extension runtime, language bridge, scheduler, policy,
 recycling model, or one-to-one compatibility layer is specified as complete
-by this document. The narrower experimental JavaScript runtime exists as
-described in the [JavaScript document](javascript.md).
+by this document. The narrower experimental runtimes are described in the
+[JavaScript](javascript.md) and [Lua](lua.md) documents.

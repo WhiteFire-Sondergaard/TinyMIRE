@@ -6,6 +6,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 final class ExperimentalScripts {
@@ -32,11 +33,12 @@ final class ExperimentalScripts {
                 }
             }
         }
-        boolean modifies = option.equals("publish") || option.equals("restore") || option.equals("drop");
+        boolean modifies = option.equals("publish") || option.equals("restore") || option.equals("drop")
+                || option.equals("language");
         Script script = resolve(connection, actor, target, modifies);
         String action = switch (option) {
             case "list", "show", "versions" -> "read_script";
-            case "restore" -> "edit_script";
+            case "restore", "language" -> "edit_script";
             case "publish" -> "publish_script";
             case "drop" -> "drop_script_revision";
             default -> throw new IllegalArgumentException("Unknown @program option.");
@@ -57,8 +59,28 @@ final class ExperimentalScripts {
             case "publish" -> publish(connection, script, argument);
             case "restore" -> restore(connection, script, argument);
             case "drop" -> drop(connection, script, argument);
+            case "language" -> language(connection, script, argument);
             default -> throw new IllegalArgumentException("Unknown @program option.");
         };
+    }
+
+    private static List<String> language(Connection connection, Script script, String argument) throws SQLException {
+        World.ScriptLanguage language;
+        try {
+            language = World.ScriptLanguage.valueOf(argument.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Use @program #language <script>=<JS|LUA>.");
+        }
+        if (language != World.ScriptLanguage.JS && language != World.ScriptLanguage.LUA) {
+            throw new IllegalArgumentException("Use @program #language <script>=<JS|LUA>.");
+        }
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE scripts SET language=CAST(? AS script_language_enum) WHERE object_id=?")) {
+            update.setString(1, language.name());
+            update.setObject(2, script.id());
+            update.executeUpdate();
+        }
+        return List.of("Draft language set to " + language.name() + ".");
     }
 
     static World.ScriptDraft open(Connection connection, UUID actor, String target,

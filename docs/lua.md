@@ -1,12 +1,74 @@
-# Lua as an extension language: preliminary evaluation
+# Lua: experimental API and runtime evaluation
 
-**Status:** Research, a standalone native probe and an experimental native
-shim, not a server runtime integration or a decision to replace JavaScript.
-The only implemented server script runtime remains
-the [experimental GraalJS runtime](javascript.md). The language-neutral API
-and authority requirements are in [extensions](extensions.md). The plan for
-an experimental in-server Lua runtime is in
-[server integration](#server-integration-plan-and-handoff).
+**Status:** A restricted, opt-in Lua 5.5.1 runtime is integrated alongside
+[GraalJS](javascript.md). The language-neutral API and authority requirements
+are in [extensions](extensions.md). The research below includes earlier
+standalone probes, which must not be confused with server measurements.
+
+## Current experimental API
+
+Enable the native library as described in [usage](usage.md#enable-experimental-lua).
+An unquelled WIZARD can then test a published Lua revision through a
+single-script room exit:
+
+```text
+@program #create demo
+@program #language demo=LUA
+@program #edit demo
+print("Hello from Lua!")
+.end
+@program #publish demo
+@open run=demo
+go run
+```
+
+Changing the draft language does not publish it. The published revision's
+language and source are pinned at invocation. If Lua is disabled, a Lua
+destination is unavailable; it never falls back to JavaScript.
+
+The world API uses canonical UUID strings, not dbrefs:
+
+```lua
+local object = world:object("01234567-89ab-cdef-0123-456789abcdef")
+local prop = object:property("/example")
+if prop ~= nil then print(prop.type, prop.value) end
+```
+
+Handles and properties are protected read-only userdata. Every property read
+checks the script owner's current authority, not the invoker's. Missing values
+return `nil`; denied reads raise a catchable `Property access denied.` error.
+Properties have textual `type` and `value` fields, including JSON text for
+arrays and dictionaries, as in JavaScript. There are no structured collection
+conversions, writes, messaging, invoker access or cross-language calls.
+Property paths are limited to 64 KiB of UTF-8; a property result larger than
+the 8 MiB state ceiling is rejected. Java/JDBC allocations for a read are not
+included in that ceiling.
+
+`print` captures tab-separated values and a newline; successful output is sent
+only to the invoking connection with control characters stripped. Output is
+limited to 16 KiB, and partial output is discarded on failure. There is no
+Lua stderr API. Lua shares the configured admission and wall deadline with
+JavaScript. Its provisional independent limits are 8 MiB of Lua allocations
+and 500,000 work units, charged in 1,000-instruction hook intervals, patched
+matcher steps, property calls and bounded string repetition. These units are
+not calibrated to JavaScript's CPU limit.
+
+The initial library set is intentionally restricted: base and math (without
+`math.min`/`math.max`), plus `string.find`, `match`, `gmatch`, `gsub`, `len`
+and budgeted `rep`. `table`, `utf8`, `coroutine`, `setmetatable`, file and
+dynamic loading, `collectgarbage`, `warn`, `string.dump`, and the other
+string functions are unavailable. Removing `setmetatable` also prevents guest
+weak tables while the upstream emergency-collection bug is unresolved.
+These restrictions can be revisited after the affected operations and Lua
+bugs are reviewed and tested.
+
+The budget does not meter compilation, every VM/allocator operation or every
+host operation. Cancellation cannot immediately interrupt a blocked host
+call or unmetered native work; the capacity slot stays occupied until
+execution and cleanup finish. Native faults affect the JVM. Lua's remaining
+upstream bugs, including emergency collection and error formatting, have not
+been comprehensively evaluated. Limits are experimental, not a hard process
+boundary.
 
 ## Assessment
 
@@ -23,8 +85,8 @@ LuaJava, and the existing GraalJS Community isolate are plausible comparison
 candidates. A native worker adds a protocol and platform packaging, much like
 the QuickJS option. JNI or the Java foreign-function API could avoid a
 separate protocol, but would put native execution in the server process and
-need separate review. An in-process FFM approach has been selected for an
-experiment; the native shim is not yet connected to the server.
+need separate review. The in-process FFM approach is now connected to the
+experimental server runtime.
 
 ## Patterns and regular expressions
 
@@ -183,9 +245,9 @@ The [upstream Lua 5.5.1 bug list](https://www.lua.org/bugs.html#5.5.1)
 also includes reports involving weak tables during emergency collection and
 error formatting with finalizers. Their relevance and fixes must be evaluated
 against the actual restricted build. The patch has not been subjected
-to comprehensive differential or fuzz testing. The independent shim described
-below supports atomic cancellation, but no FFM binding, server integration or
-Lua world API has been implemented. Existing JavaScript execution is unchanged.
+to comprehensive differential or fuzz testing. The shim and FFM binding now
+support server execution as described above; these earlier probe results do not
+establish the safety of that integration.
 
 The earlier [JavaScript measurements](javascript.md#javascript-runtime-evaluation)
 include both fresh processes and warm-host tests, different versions and
@@ -345,10 +407,10 @@ revision contract identical across language adapters.
 
 ## Server integration plan and handoff
 
-**Status:** A standalone native shim and a shared execution coordinator exist,
-but Lua is not integrated or available for server execution. The maintainer
-decided to pursue Lua as an experimental in-server language, partly because the
-admin community is interested in it, while **keeping GraalJS execution**.
+**Status:** Lua is integrated experimentally with the shared execution
+coordinator, protected host callbacks and opt-in native-library configuration.
+The maintainer decided to pursue Lua partly because the admin community is
+interested in it, while **keeping GraalJS execution**.
 The chosen approach is Lua 5.5.1 built from the verified upstream archive plus
 the maintained [patch](../native/lua/pattern-budget.patch), called from Java 25
 through the foreign function and memory (FFM) API and a small C shim. LuaJava
@@ -382,7 +444,7 @@ document are not evidence; the numbers here are the only measurements.
 * The probe opens every standard library and then removes globals. It is not
   the sandbox to ship; see below.
 
-### Standalone shim
+### Native shim and FFM binding
 
 The shim exposes create, one text-only run, atomic cancel, bounded output and
 error-message byte spans, and close. Create, run, result reads and close must
@@ -396,37 +458,34 @@ The 16 KiB output buffer and 1 KiB error buffer are outside Lua's allocator
 limit; that limit is not a process memory ceiling. Budget and memory limits
 are supplied by the caller and are not calibrated.
 
-The shim opens only base, string, table, math, utf8 and coroutine libraries.
-It removes file and dynamic loading, `collectgarbage`, `warn`, `string.dump`
-and `coroutine.close`, and replaces `print` with bounded capture. It does not
-open `io`, `os`, `package` or `debug`; binary chunks are refused. Removing
-`coroutine.close` does not resolve all upstream coroutine bug reports, including
-paths exercised by `coroutine.wrap`. No Java callbacks, world handles, stderr
-stream, FFM binding, server wiring or hard wall-clock stop exist yet. Do not
-use this shim to run arbitrary server scripts until the remaining gaps are
-addressed and the Java boundary is tested.
+The shim installs the restricted libraries listed above and rejects binary
+chunks. A C callback validates handle arguments, calls Java for an authorized
+read, copies the response into Lua-owned userdata, and raises Lua errors only
+after the Java upcall returns. Java catches callback failures before returning
+to C. Native state creation, execution and close happen on one platform thread;
+a synchronized cancellation handle prevents close from racing the atomic
+cancel call. There is no hard wall-clock stop.
 
 The shim tests cover whitelist and byte output, exact output limit, invalid
-chunks, allocation and initialization failures, protected calls and
-coroutines, matcher budgets, cancellation, and repeated state cleanup.
+chunks, allocation and initialization failures, protected calls, host handles,
+matcher budgets, cancellation, and repeated state cleanup.
 They are not comprehensive differential, fuzz, or data-race testing.
 
 ### Known gaps to close in the native layer
 
-1. **Library whitelist.** The shim implements the whitelist described above.
-   Review its restrictions and the remaining `coroutine.wrap` close paths
-   against upstream's [bug list](https://www.lua.org/bugs.html#5.5.1)
-   before server integration.
-2. **Other unmetered C loops.** Only the matcher is metered. Review and test
-   `string.rep`, `string.format`, `string.pack`/`unpack`, `table.concat`,
+1. **Library whitelist.** The restricted subset is described above. Review
+   upstream's [bug list](https://www.lua.org/bugs.html#5.5.1) before
+   restoring coroutines or guest metatables.
+2. **Other unmetered C loops.** Matcher work and string repetition are metered.
+   The listed unreviewed library operations are disabled. Review and test
+   `string.format`, `string.pack`/`unpack`, `table.concat`,
    `table.sort`, `table.unpack`, `table.move`, `utf8` functions and large
    concatenations for CPU that an instruction hook cannot see. The allocator
    ceiling bounds memory, not time. Meter them in the patch or limit their
    arguments.
-3. **Coroutines.** Hooks are per Lua thread and copied at creation. The probe
-   and shim cover some resumed coroutines and `coroutine.wrap`. Add cases for
-   coroutines created and resumed in loops and investigate upstream close
-   paths; or remove the library.
+3. **Coroutines.** The server shim does not expose coroutines. Hooks are per
+   Lua thread and copied at creation; before restoring the library, test
+   repeated creation and resumption and investigate upstream close paths.
 4. **Finalizers.** The `lgc.c` rules above must hold. Host finalizers must not
    run guest code or block. Prefer host handles that need no finalizer at all.
 5. **Native cancellation and failure.** A pattern or library call inside C
@@ -451,47 +510,38 @@ They are not comprehensive differential, fuzz, or data-race testing.
 * Use `lua_pcall` from the shim for the entry point and return a status and
   bounded message to Java. Copy strings into native or Java memory before the
   state is closed.
-* The shim owns the allocator accounting, budget, cancel flag, output buffers
-  and upcall stubs. Keep the exported C surface small (create, run, cancel,
-  close, and a status/message reader) and give every native resource a single
-  owner with a deterministic close in a `finally`.
+* The shim owns the allocator accounting, budget, cancel flag and output
+  buffers. Java owns the upcall stub and callback-result arena, and closes them
+  after the native state is closed. Keep the exported C surface small and
+  give every native resource a single owner with deterministic cleanup.
 * Run with native access enabled deliberately: Java 25 warns or restricts
   FFM use otherwise. Verify and document the mechanism (for an executable JAR,
   the `Enable-Native-Access` manifest attribute; for tests, Surefire
   `argLine`).
-* Packaging is **Linux x86-64 only at first**, built with `make` and loaded
-  from a configured path. Decide how Maven builds it without adding a
-  proprietary or unreviewed plugin, and review any build plugin's license.
-  The packaged result must include `LUA-LICENSE`. Fail startup clearly when
-  the library is missing, and keep JavaScript working when Lua is not built.
+* Packaging is **Linux x86-64 only at first**, built separately with `make` and
+  loaded from a configured path. The native output includes `LUA-LICENSE`.
+  Configuring a missing library fails startup; omitting it leaves JavaScript
+  working. Maven does not build or bundle the native library.
 
 ### Server touchpoints
 
-* `World.ScriptLanguage` (`World.java`) lacks `LUA`; `script_language_enum` in
-  `src/main/resources/db/schema.sql` also needs it, with a new migration file
-  for existing disposable databases (`ALTER TYPE ... ADD VALUE`, which cannot
-  be used in the same transaction that adds it) and an entry in
-  [usage](usage.md). Update the schema comment that calls JavaScript the
-  primary engine only if the maintainer decides so.
-* `ExperimentalWorld.move` hard-codes `revision.language::text = 'JS'` in its
-  SQL, so a Lua revision is reported as unavailable. Dispatch on the pinned
-  revision's language instead, and keep the existing transaction-lock and
-  authorization order. `ExecutionContext` already snapshots the language.
+* `World.ScriptLanguage` and `script_language_enum` include `LUA`; existing
+  disposable databases need the separate migration in [usage](usage.md).
+  `ExperimentalWorld.move` dispatches on the pinned revision's language,
+  retaining the existing transaction-lock and authorization order.
 * `ScriptExecutionCoordinator` owns admission, the wall deadline and the
   busy/deadline exceptions; JavaScript retains its runtime-specific
   cancellation. It releases the slot only after execution and cleanup finish.
-  Pass the same coordinator to the future Lua adapter so one limit applies
-  across languages. Map Lua budget, memory and failure results to
+  The Lua adapter uses the same coordinator, so one limit applies across
+  languages. Lua budget, memory and failure results map to
   the existing `MoveResult` values (`SCRIPT_LIMIT`, `SCRIPT_FAILED`,
   `SCRIPT_BUSY`, `SCRIPT_TIMEOUT`); `MudServer.move` already messages them.
   Keep the 16 KiB output limits and the control-character stripping that
   `MudServer.sendScriptOutput` applies.
-* **No command can currently change a draft's language.** `@program #create`
-  uses the schema default (`JS`), `ScriptEditor.language` is final and
-  `saveScript` just writes it back. Decide a command (for example
-  `@program #language <script>=<JS|LUA>` authorized as `edit_script`) or
-  editor command, and update [built-in commands](builtin-commands.md).
-  Publishing already copies the draft's language into the immutable revision.
+* `@program #language <script>=<JS|LUA>` changes the saved draft under
+  `edit_script` authorization. An open editor retains its snapshot and may
+  overwrite the language on save. Publishing copies the saved language into
+  the immutable revision.
 * Publishing does no syntax validation for JavaScript
   ([built-in commands](builtin-commands.md)); do not add Lua validation unless
   it is cheap and bounded, since compiling untrusted source is itself work.
@@ -504,10 +554,9 @@ They are not comprehensive differential, fuzz, or data-race testing.
   real world: **never use them without confirmation**. Ask the maintainer for
   a disposable test database before running integration tests.
 
-### Proposed first Lua API
+### Lua API design
 
-Parity with the JavaScript API first, shaped for method syntax. These names
-are proposals. All access goes through the same
+The current API is shaped for method syntax. All access goes through the same
 `ExperimentalWorld.readScriptProperty(execution, id, path)` and so the same
 current-state authorization with script-owner authority.
 
@@ -519,26 +568,20 @@ current-state authorization with script-owner authority.
   property object with `type` and textual `value`, as in
   [JavaScript](javascript.md#current-experimental-api). Denial is a catchable
   Lua error with the same generic message.
-* Defer arrays, dictionaries and typed values until the Lua representation is
-  designed: table is the main objection to Lua here, so keep empty
-  collections, `nil` and array/dictionary distinction explicit before
-  exposing them.
+* Arrays and dictionaries are returned as JSON text, like other property
+  values. Defer structured conversions until their Lua representation is
+  designed, including empty collections and the distinction from `nil`.
 * Output is captured and bounded exactly like JavaScript's; add a message
   service API only if it maps to an existing server service.
 * Do not expose invoker or trigger authority, Java objects, UUID generation
   or the execution context to scripts.
 
-### Verification before calling it working
+### Verification and remaining work
 
-Cover, with disposable fixtures only: a published Lua revision running through
-a single-script exit as an unquelled WIZARD and denied for others; a pinned
-revision continuing after the draft changes; property read success, absence,
-denial, revoked principal and invalid UUID; budget exhaustion, allocation
-failure, deep recursion, pathological patterns through `find`, `match`,
-`gmatch` and `gsub`; protected-call retry loops; coroutines; output limits;
-wall-deadline timeout while the native state is running and while a host call
-is blocked; admission rejection and slot release after failure; repeated
-create/close cycles for leaks; and that every existing JavaScript test still
-passes. Then update [usage](usage.md), [execution](execution.md),
-[extensions](extensions.md), [built-in commands](builtin-commands.md) and the
-README status sentence.
+The native, FFM and disposable-world tests cover publication and invocation,
+owner authority and revocation, pinned revisions, property success and denial,
+limits and protected calls, matching, blocked callbacks, shared admission,
+and repeated state cleanup. Coroutine tests apply only to the separate probe;
+coroutines are unavailable in the server shim. Continue investigating
+unmetered native work, Lua's upstream bugs, cancellation during compilation
+and cleanup, data races, and differential and fuzz testing.

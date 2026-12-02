@@ -65,10 +65,17 @@ final class ServerConfig {
                 throw new IllegalArgumentException("Unknown authentication setting: " + key);
             }
         }
+        Path luaLibrary = null;
+        if (properties.containsKey("script.luaLibrary")) {
+            luaLibrary = Paths.get(required(properties, "script.luaLibrary"));
+            if (!luaLibrary.isAbsolute()) {
+                luaLibrary = path.getParent().resolve(luaLibrary).normalize();
+            }
+        }
         ScriptConfig scripting = new ScriptConfig(
                 positiveInt(properties, "script.maxConcurrent", 128),
-                positiveInt(properties, "script.wallSeconds", 16));
-        Set<String> scriptKeys = Set.of("script.maxConcurrent", "script.wallSeconds");
+                positiveInt(properties, "script.wallSeconds", 16), luaLibrary);
+        Set<String> scriptKeys = Set.of("script.maxConcurrent", "script.wallSeconds", "script.luaLibrary");
         for (String key : properties.stringPropertyNames()) {
             if (key.startsWith("script.") && !scriptKeys.contains(key)) {
                 throw new IllegalArgumentException("Unknown script setting: " + key);
@@ -210,7 +217,11 @@ final class ServerConfig {
         }
     }
 
-    record ScriptConfig(int maxConcurrent, int wallSeconds) {
+    record ScriptConfig(int maxConcurrent, int wallSeconds, Path luaLibrary) {
+        ScriptConfig(int maxConcurrent, int wallSeconds) {
+            this(maxConcurrent, wallSeconds, null);
+        }
+
         ScriptConfig {
             if (maxConcurrent < 1 || wallSeconds < 1 || wallSeconds > 86400) {
                 throw new IllegalArgumentException(

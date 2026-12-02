@@ -266,6 +266,9 @@ public class ExperimentalWorldIntegrationTest {
         loadFixture();
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         UUID explorer = actor();
+        world.scriptCommand(wizard, "create", "WizardOwned", "");
+        assertThrows(IllegalArgumentException.class,
+                () -> world.scriptCommand(explorer, "language", reference("WizardOwned"), "LUA"));
         world.scriptCommand(wizard, "create", "SecretScript", "");
         String script = reference("SecretScript");
         assertThrowsScriptError(() -> world.openScript(explorer, script), "Permission denied");
@@ -459,6 +462,184 @@ public class ExperimentalWorldIntegrationTest {
         PolyglotException revoked = assertThrows(PolyglotException.class, () -> runtime.execute(pinned));
         assertTrue(revoked.isHostException());
         assertTrue(revoked.asHostException() instanceof ScriptPermissionException);
+    }
+
+    @Test(timeout = 30000)
+    public void luaExitUsesPinnedRevisionAndScriptOwnerPermissions() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        world.changeProperty(explorer, PropertyCommand.parse("me=/_secret:owner value", false));
+        world.changeProperty(wizard, PropertyCommand.parse("me=/_secret:wizard value", false));
+        ExecutionContext initial = publishJavaScript("LuaExit", explorer, wizard, "print('old JS');");
+        UUID script = initial.frame().revision().script();
+        assertThrows(IllegalArgumentException.class,
+                () -> world.scriptCommand(explorer, "language", "#" + script, "MPI"));
+        assertThrows(IllegalArgumentException.class,
+                () -> world.scriptCommand(explorer, "language", "#" + script, ""));
+        assertEquals(List.of("Draft language set to LUA."),
+                world.scriptCommand(explorer, "language", "#" + script, "lua"));
+        assertEquals(World.ScriptLanguage.LUA, world.openScript(explorer, "#" + script).language());
+        String source = """
+                local own=world:object('%s'):property('/_secret')
+                assert(own.type=='STRING' and own.value=='owner value')
+                assert(world:object('%s'):property('/missing')==nil)
+                local ok,e=pcall(function() return world:object('%s'):property('/_secret') end)
+                assert(not ok and e:find('Property access denied.',1,true))
+                assert(not pcall(function() world:object('not-a-uuid') end))
+                print(own.value)
+                """.formatted(explorer, explorer, wizard);
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        ExecutionContext pinned = world.startScript(wizard, script, null);
+        world.build(wizard, "@open", "lua-run=" + reference("LuaExit"));
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(library));
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        enabled.verify();
+        assertEquals(World.MoveResult.UNAVAILABLE, world.move(wizard, "lua-run").result());
+        assertEquals(World.MoveResult.DENIED, enabled.move(explorer, "lua-run").result());
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "owner value\n", ""),
+                enabled.move(wizard, "lua-run"));
+        world.changeFlag(wizard, FlagCommand.parse("me=QUELL"));
+        assertEquals(World.MoveResult.DENIED, enabled.move(wizard, "lua-run").result());
+        world.changeFlag(wizard, FlagCommand.parse("me=!QUELL"));
+
+        LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
+        world.saveScript(explorer, script, World.ScriptLanguage.JS, "print('new JS');");
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        assertEquals("owner value\n", runtime.execute(pinned).standard());
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "new JS\n", ""),
+                enabled.move(wizard, "lua-run"));
+        execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
+        LuaRuntime.Failure denied = assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(pinned));
+        assertTrue(denied.getMessage(), denied.getMessage().contains("Property access denied."));
+    }
+
+    @Test(timeout = 20000)
+    public void luaAndJavaScriptShareCapacityUntilBlockedLuaCallbackFinishes() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        ExecutionContext context = publishJavaScript("BlockedLua", wizard, wizard, "");
+        UUID script = context.frame().revision().script();
+        world.saveScript(wizard, script, World.ScriptLanguage.LUA,
+                "world:object('" + wizard + "'):property('/missing')");
+        world.scriptCommand(wizard, "publish", "#" + script, "");
+        ExecutionContext luaContext = world.startScript(wizard, script, null);
+        ExecutionContext jsContext = publishJavaScript("OtherJS", wizard, wizard, "print('ready');");
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(1, 2, Path.of(library));
+        ExperimentalWorld enabled = new ExperimentalWorld(database, blockingPropertyAuthorization(entered, release),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        ScriptExecutionCoordinator coordinator = new ScriptExecutionCoordinator(config);
+        LuaRuntime luaRuntime = new LuaRuntime(enabled, coordinator, Path.of(library));
+        JavaScriptRuntime jsRuntime = new JavaScriptRuntime(enabled, coordinator);
+        try (var workers = Executors.newSingleThreadExecutor()) {
+            try {
+                Future<?> first = workers.submit(() -> assertThrows(ScriptExecutionCoordinator.DeadlineException.class,
+                        () -> luaRuntime.execute(luaContext)));
+                assertTrue("Lua callback did not start", entered.await(5, TimeUnit.SECONDS));
+                assertThrows(ScriptExecutionCoordinator.BusyException.class, () -> jsRuntime.execute(jsContext));
+                first.get(5, TimeUnit.SECONDS);
+                assertThrows(ScriptExecutionCoordinator.BusyException.class, () -> jsRuntime.execute(jsContext));
+                release.countDown();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (true) {
+                    try {
+                        assertEquals("ready\n", jsRuntime.execute(jsContext).standard());
+                        break;
+                    } catch (ScriptExecutionCoordinator.BusyException e) {
+                        if (System.nanoTime() >= deadline) fail("Lua did not release shared capacity");
+                        Thread.sleep(20);
+                    }
+                }
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void luaExitReportsLimitsAndDiscardsFailedOutput() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID script = publishJavaScript("LuaLimits", wizard, wizard, "").frame().revision().script();
+        world.build(wizard, "@open", "lua-limits=" + reference("LuaLimits"));
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(2, 10, Path.of(library)));
+        for (String source : List.of("while true do end", "print(string.rep('x', 16384))",
+                "string.find(string.rep('a', 20000), '(.-)%$')")) {
+            world.saveScript(wizard, script, World.ScriptLanguage.LUA, source);
+            world.scriptCommand(wizard, "publish", "#" + script, "");
+            assertEquals(World.MoveResult.SCRIPT_LIMIT, enabled.move(wizard, "lua-limits").result());
+        }
+        world.saveScript(wizard, script, World.ScriptLanguage.LUA, "print('partial'); error('failure')");
+        world.scriptCommand(wizard, "publish", "#" + script, "");
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT_FAILED), enabled.move(wizard, "lua-limits"));
+    }
+
+    @Test
+    public void luaConfigurationRequiresEnumMigration() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        execute(admin, "ALTER TYPE script_language_enum RENAME TO original_script_language_enum");
+        execute(admin, "CREATE TYPE script_language_enum AS ENUM ('JS', 'MUF', 'MPI')");
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(1, 10, Path.of(library)));
+        SQLException failure = assertThrows(SQLException.class, enabled::verify);
+        assertTrue(failure.getMessage().contains("lua-language-migration.sql"));
+        execute(admin, resource("/db/lua-language-migration.sql"));
+        execute(admin, resource("/db/lua-language-migration.sql"));
+        enabled.verify();
+        try (Statement statement = admin.createStatement();
+                ResultSet rows = statement.executeQuery("SELECT 'LUA'::script_language_enum::text")) {
+            assertTrue(rows.next());
+            assertEquals("LUA", rows.getString(1));
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void luaCanBeEditedPublishedAndInvokedThroughTelnet() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        loadFixture();
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(2, 10, Path.of(library)));
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), enabled);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            command(client, "connect Wizard ignored");
+            assertTrue(command(client, "@program #create demo").contains("Script created"));
+            assertTrue(command(client, "@program #language demo=LUA").contains("Draft language set to LUA."));
+            send(client, "@program #edit demo\n");
+            readUntil(client, "Editing demo. Use .h for help.\r\n");
+            send(client, "print('hello\\27[31m')\n.end\n");
+            readUntil(client, "Draft saved; editor closed.\r\n");
+            assertTrue(command(client, "@program #publish demo").contains("Published revision"));
+            assertTrue(command(client, "@open run=demo").contains("Exit created"));
+            assertTrue(command(client, "go run").contains("hello[31m\r\n"));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
     }
 
     @Test(timeout = 30000)

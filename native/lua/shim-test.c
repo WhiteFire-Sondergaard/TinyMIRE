@@ -53,6 +53,64 @@ static void run(const char *name, const char *source, size_t length, int expecte
 
 #define RUN(name, source, expected) run(name, source, sizeof(source) - 1, expected, NULL, 0)
 
+static int property_reader(void *userdata, const char *uuid, size_t uuid_length,
+                           const char *path, size_t path_length, struct tinymire_lua_property *result) {
+  int *calls = userdata;
+  (*calls)++;
+  if (uuid_length != 36 || memcmp(uuid, "01234567-89ab-cdef-0123-456789abcdef", 36) != 0)
+    return TINYMIRE_PROPERTY_FAILED;
+  if (path_length == 8 && memcmp(path, "/missing", 8) == 0) return TINYMIRE_PROPERTY_MISSING;
+  if (path_length == 7 && memcmp(path, "/denied", 7) == 0) return TINYMIRE_PROPERTY_DENIED;
+  if (path_length == 6 && memcmp(path, "/error", 6) == 0) return TINYMIRE_PROPERTY_FAILED;
+  if (path_length == 5 && memcmp(path, "/huge", 5) == 0) {
+    result->type = "STRING";
+    result->type_length = 6;
+    result->value = "x";
+    result->value_length = MEMORY_LIMIT + 1;
+    return TINYMIRE_PROPERTY_FOUND;
+  }
+  result->type = "STRING";
+  result->type_length = 6;
+  result->value = "sample";
+  result->value_length = 6;
+  return TINYMIRE_PROPERTY_FOUND;
+}
+
+static void test_properties(void) {
+  tinymire_lua *state = NULL;
+  int calls = 0;
+  check(tinymire_lua_create(MEMORY_LIMIT, WORK_BUDGET, &state) == TINYMIRE_LUA_OK, "callback state");
+  if (state == NULL) return;
+  check(tinymire_lua_set_property_reader(state, property_reader, &calls) == TINYMIRE_LUA_OK,
+      "install property reader");
+  const char *source =
+      "assert(getmetatable(world)=='protected')\n"
+      "assert(not pcall(function() world.object=1 end))\n"
+      "assert(not pcall(function() return world:object('01234567-89ab-cdef-0123-456789abcdeg') end))\n"
+      "assert(not pcall(function() return world:object('1-2-3-4-5') end))\n"
+      "local h=world:object('01234567-89ab-cdef-0123-456789abcdef')\n"
+      "assert(getmetatable(h)=='protected' and not pcall(function() h.property=1 end))\n"
+      "local p=h:property('/ok'); assert(p.type=='STRING' and p.value=='sample' and p.other==nil)\n"
+      "assert(getmetatable(p)=='protected' and not pcall(function() p.value='forged' end))\n"
+      "assert(h:property('/missing')==nil)\n"
+      "local ok, err=pcall(h.property, h, '/denied'); assert(not ok and err:find('Property access denied.', 1, true))\n"
+      "ok, err=pcall(h.property, h, '/error'); assert(not ok and err:find('Unable to read property.', 1, true))\n"
+      "ok, err=pcall(h.property, h, '/huge'); assert(not ok and err:find('Unable to read property.', 1, true))\n"
+      "assert(not pcall(h.property, {}, '/ok'))\n"
+      "assert(not pcall(h.property, h, string.rep('x', 65537)))\n";
+  int status = tinymire_lua_run(state, source, strlen(source));
+  if (status != TINYMIRE_LUA_OK) {
+    size_t length;
+    const char *message = tinymire_lua_message(state, &length);
+    fprintf(stderr, "FAIL property callbacks: %.*s\n", (int)length, message);
+    failures++;
+  }
+  check(calls == 5, "property callbacks and validation");
+  check(tinymire_lua_set_property_reader(state, property_reader, &calls) == TINYMIRE_LUA_INVALID,
+      "reject callback change after execution");
+  tinymire_lua_close(state);
+}
+
 typedef struct {
   atomic_uintptr_t state;
   atomic_int started;
@@ -105,11 +163,11 @@ static void test_cancellation(const char *name, const char *source) {
 int main(void) {
   const char *whitelist =
       "assert(io==nil and os==nil and package==nil and require==nil and debug==nil)\n"
-      "assert(dofile==nil and loadfile==nil and load==nil and collectgarbage==nil and warn==nil)\n"
-      "assert(string.dump==nil and ('').dump==nil and coroutine.close==nil)\n"
-      "assert(type(string.find)=='function' and type(table.concat)=='function')\n"
-      "assert(type(math.abs)=='function' and type(utf8.len)=='function')\n"
-      "assert(coroutine.resume(coroutine.create(function() return true end)))\n"
+      "assert(dofile==nil and loadfile==nil and load==nil and collectgarbage==nil and warn==nil and setmetatable==nil)\n"
+      "assert(string.dump==nil and ('').dump==nil and coroutine==nil and table==nil and utf8==nil)\n"
+      "assert(string.format==nil and string.pack==nil and string.sub==nil and math.max==nil)\n"
+      "assert(type(string.find)=='function' and type(math.abs)=='function')\n"
+      "assert(string.rep('ab', 3, ':') == 'ab:ab:ab')\n"
       "print('hello', 42, true)\n";
   const char output[] = "hello\t42\ttrue\n";
   run("restricted libraries and output", whitelist, strlen(whitelist), TINYMIRE_LUA_OK,
@@ -126,11 +184,6 @@ int main(void) {
       TINYMIRE_LUA_BUDGET);
   RUN("xpcall instruction limit", "while true do xpcall(function() while true do end end, function() end) end",
       TINYMIRE_LUA_BUDGET);
-  RUN("coroutine instruction limit",
-      "local c=coroutine.create(function() while true do end end); while true do coroutine.resume(c) end",
-      TINYMIRE_LUA_BUDGET);
-  RUN("coroutine wrap limit", "local c=coroutine.wrap(function() while true do end end); while true do pcall(c) end",
-      TINYMIRE_LUA_BUDGET);
   RUN("matcher limit", "string.find(string.rep('a', 20000), '(.-)%$')", TINYMIRE_LUA_BUDGET);
   RUN("match limit", "string.match(string.rep('a', 20000), '(.-)%$')", TINYMIRE_LUA_BUDGET);
   RUN("gmatch limit", "for x in string.gmatch(string.rep('a', 20000), '(.-)%$') do end",
@@ -139,22 +192,15 @@ int main(void) {
   RUN("protected matcher limit",
       "local s=string.rep('a', 20000); while true do pcall(string.find, s, '(.-)%$') end",
       TINYMIRE_LUA_BUDGET);
-  RUN("allocation limit", "local t={}; while true do t[#t+1]=string.rep('x', 100000) end",
-      TINYMIRE_LUA_MEMORY);
+  RUN("repeat work limit", "string.rep('x', 1000000)", TINYMIRE_LUA_BUDGET);
   RUN("output at limit", "print(string.rep('a', 16383))", TINYMIRE_LUA_OK);
   RUN("output exceeds limit", "print(string.rep('a', 16384))", TINYMIRE_LUA_OUTPUT_LIMIT);
   RUN("protected output limit", "while true do pcall(print, string.rep('a', 16384)) end",
       TINYMIRE_LUA_OUTPUT_LIMIT);
-  RUN("bounded tostring", "print(setmetatable({}, {__tostring=function() while true do end end}))",
-      TINYMIRE_LUA_BUDGET);
-  RUN("script finalizer disabled", "local t=setmetatable({}, {__gc=function() while true do end end}); t=nil",
-      TINYMIRE_LUA_OK);
-  RUN("close on exhaustion",
-      "local t <close> = setmetatable({}, {__close=function() while true do end end}); while true do end",
-      TINYMIRE_LUA_BUDGET);
   test_cancellation("cancel instruction loop", "while true do pcall(function() while true do end end) end");
   test_cancellation("cancel matcher",
       "local s=string.rep('a', 200000); while true do pcall(string.find, s, '(.-)%$') end");
+  test_properties();
 
   tinymire_lua *state = NULL;
   check(tinymire_lua_create(0, 1, &state) == TINYMIRE_LUA_INVALID && state == NULL, "invalid memory limit");
@@ -171,6 +217,20 @@ int main(void) {
     }
   }
   check(observed_initialization_failure, "protected library initialization failure");
+  state = NULL;
+  check(tinymire_lua_create(MEMORY_LIMIT, WORK_BUDGET, &state) == TINYMIRE_LUA_OK, "recursion state");
+  if (state != NULL) {
+    const char *source = "local function f() return 1+f() end; f()";
+    check(tinymire_lua_run(state, source, strlen(source)) != TINYMIRE_LUA_OK, "deep recursion stops");
+    tinymire_lua_close(state);
+  }
+  state = NULL;
+  check(tinymire_lua_create(128 * 1024, WORK_BUDGET, &state) == TINYMIRE_LUA_OK, "allocation limit state");
+  if (state != NULL) {
+    const char *source = "local t={}; while true do t[#t+1]=string.rep('x', 10000) end";
+    check(tinymire_lua_run(state, source, strlen(source)) == TINYMIRE_LUA_MEMORY, "allocation limit");
+    tinymire_lua_close(state);
+  }
   state = NULL;
   check(tinymire_lua_create(MEMORY_LIMIT, WORK_BUDGET, &state) == TINYMIRE_LUA_OK, "pre-cancel state");
   if (state != NULL) {

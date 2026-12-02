@@ -310,8 +310,8 @@ but are not executed.
 
 An unlinked exit can be linked to semicolon-separated rooms, things, personas,
 scripts, exits, or `HOME`. Exit-link cycles are rejected. Only a **single**
-room or `HOME` destination can currently be traversed. A single JavaScript
-script destination can be invoked by an unquelled WIZARD. Multiple destinations,
+room or `HOME` destination can currently be traversed. A single JavaScript or
+enabled Lua script destination can be invoked by an unquelled WIZARD. Multiple destinations,
 other non-room destinations, and exit chains are stored for inspection but
 cannot be executed. Unlink an exit before replacing its links.
 The caller must control the linked object; unlike legacy behavior, an
@@ -356,6 +356,7 @@ objects do not execute yet.
 @program #create <name>
 @program #edit <script>
 @program #resume
+@program #language <script>=<JS|LUA>
 @program #list <script>[=<start> [<end>]]
 @program #versions <script>[=<offset>]
 @program #show <script>=<label-or-#uuid>[=<start> [<end>]]
@@ -372,6 +373,9 @@ connection for that persona can use `#resume`. When the last connection
 disconnects, unsaved changes are discarded. Only one connection at a time can
 use a persona's editor. Different personas can edit the same script: **the
 last save wins**, including after a restore.
+`#language` changes the saved draft's language without changing its source or
+published revision. It requires permission to edit the script. An already-open
+editor retains its original language, so a later save can overwrite this change.
 
 In the editor, ordinary input is inserted at the current position. Leading
 spaces and trailing spaces are preserved, tabs expand as described in
@@ -406,12 +410,13 @@ accepts a zero-based offset. `#show` lists a revision's source using a label
 or the full revision UUID prefixed with `#`. Labels are case-sensitive,
 unique within a script, and optional; command-created labels cannot contain
 `=` or start with `#`. `#publish` snapshots the **saved** draft, without
-JavaScript syntax validation. `#restore` copies a revision's language and
+JavaScript or Lua syntax validation. `#restore` copies a revision's language and
 source to the draft without publishing. `#drop` permanently deletes a
 non-current revision; the published revision cannot be dropped. A deleted
 revision's label becomes available for reuse. An unquelled WIZARD can test a
-published JavaScript revision through a single-script room exit, as described
-in the [JavaScript API](javascript.md#current-experimental-api).
+published JavaScript or enabled Lua revision through a single-script room exit,
+as described in the [JavaScript](javascript.md#current-experimental-api) and
+[Lua](lua.md#current-experimental-api) APIs.
 
 ## `@capability`
 

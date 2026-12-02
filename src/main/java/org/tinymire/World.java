@@ -9,7 +9,7 @@ import java.util.UUID;
 interface World {
     record Room(String persona, String name, String description, List<String> exits) { }
     record RoomAudience(UUID room, String speaker, List<UUID> recipients) { }
-    enum ScriptLanguage { JS, MUF, MPI }
+    enum ScriptLanguage { JS, LUA, MUF, MPI }
     record ScriptDraft(UUID id, String name, ScriptLanguage language, String source) { }
     enum MoveResult {
         MOVED, NOT_FOUND, AMBIGUOUS, UNAVAILABLE, DENIED,

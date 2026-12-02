@@ -1,7 +1,7 @@
 # Execution, events, and scheduling
 
 **Status:** The starter has an execution-context foundation and experimental
-administrator-only JavaScript exit execution, but no world event system,
+administrator-only JavaScript and opt-in Lua exit execution, but no world event system,
 scheduler, or shell. The execution context and
 authority boundaries are described in [security](security.md).
 
@@ -55,13 +55,18 @@ returns an error to the caller, but the slot remains occupied until execution
 and cleanup actually finish. PostgreSQL property reads also have statement,
 lock, and network timeouts.
 
-An unquelled WIZARD can invoke a single enabled, published JavaScript
+An opt-in Lua 5.5.1 adapter uses the same coordinator and property
+authorization with a fresh native state. Its libraries and work budget differ
+from GraalJS; see [Lua](lua.md) for restrictions and limitations.
+
+An unquelled WIZARD can invoke a single enabled, published JavaScript or Lua
 destination of a room exit. The server verifies the exit and dedicated
 invocation policy and snapshots the revision and owner under transaction
 locks, then releases the locks before running guest code. Other users are
 denied. Constructing a context alone is **not** permission to invoke it.
-See the [current API](javascript.md#current-experimental-api) for output and
-failure behavior. Cancellation cannot guarantee immediate interruption of
+See the [JavaScript](javascript.md#current-experimental-api) and
+[Lua](lua.md#current-experimental-api) APIs for output and failure behavior.
+Cancellation cannot guarantee immediate interruption of
 a blocked host call. The experiment does not provide reviewed OS isolation,
 modules, nested calls, scheduling, or caller/exit-owner authority.
 

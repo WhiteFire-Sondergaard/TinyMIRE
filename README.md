@@ -34,8 +34,8 @@ The Java 25+ server accepts Telnet connections, optionally wrapped in TLS,
 and supports looking at and moving through rooms, examining objects, and
 editing properties and script drafts, building objects, and live room speech
 in a PostgreSQL world. Multiple connections can select the same persona.
-An unquelled WIZARD can test a published JavaScript script through a
-single-destination room exit. An importer and production-ready messaging
+An unquelled WIZARD can test a published JavaScript or opt-in Lua script through
+a single-destination room exit. An importer and production-ready messaging
 services are not implemented.
 
 ## Documentation
@@ -56,8 +56,8 @@ services are not implemented.
   MUF capability research, and migration planning.
 - [JavaScript evaluation and API](docs/javascript.md) — current experimental
   API, GraalJS and QuickJS comparison, security, and sandbox maturity.
-- [Lua evaluation](docs/lua.md) — preliminary Lua runtime, pattern-matching,
-  resource-limit, and embedding research.
+- [Lua API and evaluation](docs/lua.md) — experimental Lua integration,
+  restrictions, pattern-matching, and embedding research.
 - [Lock expressions](docs/locks.md) — legacy behavior and a plan for
   player-controlled game conditions.
 - [Acceptance scenarios](docs/scenarios.md) — example behaviors and open

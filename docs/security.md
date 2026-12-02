@@ -4,7 +4,8 @@
 capability grant mechanism described below. The local world still has the
 permissive authorization experiment noted below; the complete security policy,
 execution context, and scripting described here are not fully implemented.
-The JavaScript experiment is exposed only through administrator-tested exits.
+The JavaScript and opt-in Lua experiments are exposed only through
+administrator-tested exits.
 
 ## Goals and trust boundaries
 
@@ -145,8 +146,8 @@ property access. JSON values are not separately filtered inside a visible
 property.
 
 These are prototype rules, not a complete security boundary. Look, movement,
-object examination, and messaging remain permissive. The JavaScript
-experiment delegates property reads to these same checks and exposes denials
+object examination, and messaging remain permissive. The JavaScript and Lua
+experiments delegate property reads to these same checks and expose denials
 as script-visible errors. A separate jCasbin policy limits script exit
 invocation to active, unquelled WIZARD personas.
 
@@ -285,8 +286,8 @@ This is not a commitment to reproduce legacy SETUID/HARDUID flag behavior.
 Trust administration, the treatment of trust revocation for running code,
 details of group permissions, and authority for scheduled jobs remain open.
 The existing schema does not yet store execution eligibility or an exit's
-selection. An initial context, authorized property-read path, and isolated
-JavaScript experiment exist. Single-script exit invocation has a dedicated
+selection. An initial context, authorized property-read path, GraalJS runtime
+and in-process Lua experiment exist. Single-script exit invocation has a dedicated
 WIZARD-only policy; nested delegation is not implemented. See
 [execution](execution.md).
 

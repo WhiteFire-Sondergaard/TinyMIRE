@@ -20,6 +20,7 @@ final class ExperimentalWorld implements World {
     private final LoginService login;
     private final ServerConfig.ScriptConfig scripting;
     private final JavaScriptRuntime javaScript;
+    private final LuaRuntime lua;
 
     ExperimentalWorld(Database database, WorldAuthorization authorization) {
         this(database, authorization, ServerConfig.AuthenticationConfig.defaults());
@@ -37,6 +38,7 @@ final class ExperimentalWorld implements World {
         this.scripting = scripting;
         ScriptExecutionCoordinator coordinator = new ScriptExecutionCoordinator(scripting);
         this.javaScript = new JavaScriptRuntime(this, coordinator);
+        this.lua = scripting.luaLibrary() == null ? null : new LuaRuntime(this, coordinator, scripting.luaLibrary());
     }
 
     void verify() throws SQLException {
@@ -76,6 +78,16 @@ final class ExperimentalWorld implements World {
                     """); ResultSet rows = names.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
                     throw new SQLException("Missing object name constraints; apply object-names-migration.sql");
+                }
+            }
+            if (lua != null) {
+                try (PreparedStatement language = connection.prepareStatement("""
+                        SELECT EXISTS (SELECT 1 FROM pg_enum
+                          WHERE enumtypid='script_language_enum'::regtype AND enumlabel='LUA')
+                        """); ResultSet rows = language.executeQuery()) {
+                    if (!rows.next() || !rows.getBoolean(1)) {
+                        throw new SQLException("Missing Lua language; apply lua-language-migration.sql");
+                    }
                 }
             }
         }
@@ -582,7 +594,7 @@ final class ExperimentalWorld implements World {
                         SELECT CASE WHEN link.destination_kind = 'HOME' THEN p.home_id
                                     ELSE link.destination_id END,
                                destination.object_type::text,
-                               COALESCE(s.is_enabled AND revision.language::text = 'JS', false)
+                               COALESCE(s.is_enabled AND revision.revision_id IS NOT NULL, false)
                         FROM exit_links link JOIN personas p ON p.object_id = ?
                         LEFT JOIN objects destination ON destination.id =
                           CASE WHEN link.destination_kind = 'HOME' THEN p.home_id ELSE link.destination_id END
@@ -654,8 +666,18 @@ final class ExperimentalWorld implements World {
             }
         }
         try {
-            JavaScriptRuntime.Output output = javaScript.execute(execution);
-            return new MoveOutcome(MoveResult.SCRIPT, output.standard(), output.error());
+            return switch (execution.frame().revision().language()) {
+                case JS -> {
+                    JavaScriptRuntime.Output output = javaScript.execute(execution);
+                    yield new MoveOutcome(MoveResult.SCRIPT, output.standard(), output.error());
+                }
+                case LUA -> {
+                    if (lua == null) yield new MoveOutcome(MoveResult.UNAVAILABLE);
+                    LuaRuntime.Output output = lua.execute(execution);
+                    yield new MoveOutcome(MoveResult.SCRIPT, output.standard(), output.error());
+                }
+                default -> new MoveOutcome(MoveResult.UNAVAILABLE);
+            };
         } catch (ScriptExecutionCoordinator.BusyException e) {
             return new MoveOutcome(MoveResult.SCRIPT_BUSY);
         } catch (ScriptExecutionCoordinator.DeadlineException e) {
@@ -664,6 +686,9 @@ final class ExperimentalWorld implements World {
         } catch (PolyglotException e) {
             LOG.log(Level.WARNING, "Script execution failed", e);
             return new MoveOutcome(e.isResourceExhausted() ? MoveResult.SCRIPT_LIMIT : MoveResult.SCRIPT_FAILED);
+        } catch (LuaRuntime.Failure e) {
+            LOG.log(Level.WARNING, "Lua script execution failed", e);
+            return new MoveOutcome(e.resourceLimit() ? MoveResult.SCRIPT_LIMIT : MoveResult.SCRIPT_FAILED);
         } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
             LOG.log(Level.WARNING, "Unable to initialize or run script", e);
             return new MoveOutcome(MoveResult.SCRIPT_FAILED);

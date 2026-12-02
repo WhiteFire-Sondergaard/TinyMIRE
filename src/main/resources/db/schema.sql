@@ -78,6 +78,7 @@ END $$;
 DO $$ BEGIN
     CREATE TYPE script_language_enum AS ENUM (
         'JS',       -- Primary modern TinyMIRE JavaScript engine
+        'LUA',      -- Experimental Lua engine
         'MUF',      -- Legacy Multi-User Forth (compatibility/migration support)
         'MPI'       -- Legacy Message Parsing Interpreter (compatibility/migration support)
     );
