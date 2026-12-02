@@ -6,11 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.graalvm.polyglot.Context;
@@ -24,79 +19,37 @@ final class JavaScriptRuntime {
 
     record Output(String standard, String error) { }
 
-    static final class BusyException extends RuntimeException { }
-    static final class DeadlineException extends RuntimeException { }
-
     private final ExperimentalWorld world;
-    private final ServerConfig.ScriptConfig config;
-    private final Semaphore slots;
+    private final ScriptExecutionCoordinator coordinator;
 
     JavaScriptRuntime(ExperimentalWorld world) {
         this(world, ServerConfig.ScriptConfig.defaults());
     }
 
     JavaScriptRuntime(ExperimentalWorld world, ServerConfig.ScriptConfig config) {
+        this(world, new ScriptExecutionCoordinator(config));
+    }
+
+    JavaScriptRuntime(ExperimentalWorld world, ScriptExecutionCoordinator coordinator) {
         this.world = Objects.requireNonNull(world);
-        this.config = Objects.requireNonNull(config);
-        this.slots = new Semaphore(config.maxConcurrent());
+        this.coordinator = Objects.requireNonNull(coordinator);
     }
 
     Output execute(ExecutionContext execution) {
         Objects.requireNonNull(execution);
-        if (!slots.tryAcquire()) {
-            throw new BusyException();
-        }
-        CompletableFuture<Output> result = new CompletableFuture<>();
         Cancellation cancellation = new Cancellation();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(config.wallSeconds());
-        try {
-            Thread.ofPlatform().daemon().name("script-execution").start(() -> {
-                Output output = null;
-                Throwable failure = null;
-                try {
-                    output = evaluate(execution, cancellation);
-                } catch (RuntimeException | Error e) {
-                    failure = e;
-                    if (cancellation.cancelled()
-                            && !(e instanceof PolyglotException polyglot && polyglot.isCancelled())
-                            && !(e instanceof DeadlineException)) {
-                        LOG.log(Level.WARNING, "Script failed after cancellation", e);
-                    }
-                } finally {
-                    slots.release();
+        return coordinator.execute(() -> {
+            try {
+                return evaluate(execution, cancellation);
+            } catch (RuntimeException | Error e) {
+                if (cancellation.cancelled()
+                        && !(e instanceof PolyglotException polyglot && polyglot.isCancelled())
+                        && !(e instanceof ScriptExecutionCoordinator.DeadlineException)) {
+                    LOG.log(Level.WARNING, "Script failed after cancellation", e);
                 }
-                if (failure == null) {
-                    result.complete(output);
-                } else {
-                    result.completeExceptionally(failure);
-                }
-            });
-        } catch (RuntimeException | Error e) {
-            slots.release();
-            throw e;
-        }
-        try {
-            long remaining = deadline - System.nanoTime();
-            if (remaining <= 0) {
-                throw new TimeoutException();
+                throw e;
             }
-            return result.get(remaining, TimeUnit.NANOSECONDS);
-        } catch (TimeoutException e) {
-            cancellation.cancel();
-            throw new DeadlineException();
-        } catch (InterruptedException e) {
-            cancellation.cancel();
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Script execution interrupted.", e);
-        } catch (ExecutionException e) {
-            if (e.getCause() instanceof RuntimeException runtime) {
-                throw runtime;
-            }
-            if (e.getCause() instanceof Error error) {
-                throw error;
-            }
-            throw new IllegalStateException("Unexpected script execution failure.", e.getCause());
-        }
+        }, cancellation::cancel);
     }
 
     private Output evaluate(ExecutionContext execution, Cancellation cancellation) {
@@ -123,7 +76,7 @@ final class JavaScriptRuntime {
                 .option("sandbox.MaxErrorStreamSize", "16KB")
                 .build()) {
             if (!cancellation.register(context)) {
-                throw new DeadlineException();
+                throw new ScriptExecutionCoordinator.DeadlineException();
             }
             try {
                 context.getBindings("js").putMember("world", new WorldAccess(world, execution, cancellation));

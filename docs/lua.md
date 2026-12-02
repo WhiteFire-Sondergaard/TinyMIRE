@@ -344,8 +344,9 @@ revision contract identical across language adapters.
 
 ## Server integration plan and handoff
 
-**Status:** Direction chosen, nothing integrated. The maintainer decided to
-pursue Lua as an experimental in-server language, partly because the admin
+**Status:** The shared execution coordinator has been extracted for use by
+language adapters, but Lua is not integrated or available for execution. The
+maintainer decided to pursue Lua as an experimental in-server language, partly because the admin
 community is interested in it, while **keeping the GraalJS runtime unchanged**.
 The chosen approach is Lua 5.5.1 built from the verified upstream archive plus
 the maintained [patch](../native/lua/pattern-budget.patch), called from Java 25
@@ -444,12 +445,11 @@ document are not evidence; the numbers here are the only measurements.
   SQL, so a Lua revision is reported as unavailable. Dispatch on the pinned
   revision's language instead, and keep the existing transaction-lock and
   authorization order. `ExecutionContext` already snapshots the language.
-* `JavaScriptRuntime` bundles admission, the wall deadline, cancellation and
-  the GraalJS context. Extract the shared parts (the `script.maxConcurrent`
-  semaphore, `script.wallSeconds` deadline, slot release only after cleanup,
-  and the `BusyException`/`DeadlineException` types, currently nested in
-  `JavaScriptRuntime` and caught in `ExperimentalWorld.move`) so one limit
-  applies across languages. Map Lua budget, memory and failure results to
+* `ScriptExecutionCoordinator` owns admission, the wall deadline and the
+  busy/deadline exceptions; JavaScript retains its runtime-specific
+  cancellation. It releases the slot only after execution and cleanup finish.
+  Pass the same coordinator to the future Lua adapter so one limit applies
+  across languages. Map Lua budget, memory and failure results to
   the existing `MoveResult` values (`SCRIPT_LIMIT`, `SCRIPT_FAILED`,
   `SCRIPT_BUSY`, `SCRIPT_TIMEOUT`); `MudServer.move` already messages them.
   Keep the 16 KiB output limits and the control-character stripping that
@@ -463,13 +463,14 @@ document are not evidence; the numbers here are the only measurements.
 * Publishing does no syntax validation for JavaScript
   ([built-in commands](builtin-commands.md)); do not add Lua validation unless
   it is cheap and bounded, since compiling untrusted source is itself work.
-* Tests live in `ExperimentalWorldIntegrationTest` (JS cases around the
-  `javaScript...` tests) and need a disposable database through
+* `ScriptExecutionCoordinatorTest` tests admission, deadlines and cleanup
+  without PostgreSQL. Tests in `ExperimentalWorldIntegrationTest` (including
+  the `javaScript...` tests) need a disposable database through
   `TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG`; `MudServerTest` has a stub `World`.
   Native tests should run without PostgreSQL where possible. The repository
-  `database.properties` is Git-ignored and may point at a real world: **never
-  use it**, and there is no `database.test.properties` yet, so ask the
-  maintainer for a disposable test database before running integration tests.
+  `database.properties` and any existing test configuration may point at a
+  real world: **never use them without confirmation**. Ask the maintainer for
+  a disposable test database before running integration tests.
 
 ### Proposed first Lua API
 

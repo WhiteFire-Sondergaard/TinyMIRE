@@ -35,7 +35,8 @@ final class ExperimentalWorld implements World {
         this.authorization = authorization;
         this.login = new LoginService(database, config);
         this.scripting = scripting;
-        this.javaScript = new JavaScriptRuntime(this, scripting);
+        ScriptExecutionCoordinator coordinator = new ScriptExecutionCoordinator(scripting);
+        this.javaScript = new JavaScriptRuntime(this, coordinator);
     }
 
     void verify() throws SQLException {
@@ -655,9 +656,9 @@ final class ExperimentalWorld implements World {
         try {
             JavaScriptRuntime.Output output = javaScript.execute(execution);
             return new MoveOutcome(MoveResult.SCRIPT, output.standard(), output.error());
-        } catch (JavaScriptRuntime.BusyException e) {
+        } catch (ScriptExecutionCoordinator.BusyException e) {
             return new MoveOutcome(MoveResult.SCRIPT_BUSY);
-        } catch (JavaScriptRuntime.DeadlineException e) {
+        } catch (ScriptExecutionCoordinator.DeadlineException e) {
             LOG.warning("Script exceeded its wall-clock deadline");
             return new MoveOutcome(MoveResult.SCRIPT_TIMEOUT);
         } catch (PolyglotException e) {

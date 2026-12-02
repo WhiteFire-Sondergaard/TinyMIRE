@@ -541,21 +541,21 @@ public class ExperimentalWorldIntegrationTest {
             try {
                 long started = System.nanoTime();
                 Future<?> first = workers.submit(() ->
-                        assertThrows(JavaScriptRuntime.DeadlineException.class, () -> runtime.execute(context)));
+                        assertThrows(ScriptExecutionCoordinator.DeadlineException.class, () -> runtime.execute(context)));
                 assertTrue("Host call did not start", entered.await(5, TimeUnit.SECONDS));
-                assertThrows(JavaScriptRuntime.BusyException.class, () -> runtime.execute(context));
+                assertThrows(ScriptExecutionCoordinator.BusyException.class, () -> runtime.execute(context));
                 first.get(5, TimeUnit.SECONDS);
                 long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
                 assertTrue("Deadline elapsed too early: " + elapsed, elapsed >= 1800);
                 assertTrue("Deadline elapsed too late: " + elapsed, elapsed < 4000);
-                assertThrows(JavaScriptRuntime.BusyException.class, () -> runtime.execute(context));
+                assertThrows(ScriptExecutionCoordinator.BusyException.class, () -> runtime.execute(context));
                 release.countDown();
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
                 while (true) {
                     try {
                         assertEquals("null\n", runtime.execute(context).standard());
                         break;
-                    } catch (JavaScriptRuntime.BusyException e) {
+                    } catch (ScriptExecutionCoordinator.BusyException e) {
                         if (System.nanoTime() >= deadline) {
                             fail("Script capacity was not released after the host call stopped");
                         }
@@ -633,14 +633,14 @@ public class ExperimentalWorldIntegrationTest {
             assertFalse("Interrupted caller did not return", caller.isAlive());
             assertTrue(failure.get() instanceof IllegalStateException);
             assertTrue(interruptRestored.get());
-            assertThrows(JavaScriptRuntime.BusyException.class, () -> runtime.execute(context));
+            assertThrows(ScriptExecutionCoordinator.BusyException.class, () -> runtime.execute(context));
             release.countDown();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (true) {
                 try {
                     assertEquals("null\n", runtime.execute(context).standard());
                     break;
-                } catch (JavaScriptRuntime.BusyException e) {
+                } catch (ScriptExecutionCoordinator.BusyException e) {
                     if (System.nanoTime() >= deadline) {
                         fail("Interrupted execution did not release its slot");
                     }
