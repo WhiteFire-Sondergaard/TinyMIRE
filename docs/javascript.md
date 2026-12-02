@@ -263,6 +263,36 @@ call overhead differ, and this one loop does not represent real scripts,
 database work, or sustained throughput. It does show that the GraalJS
 sandbox should not be assumed faster without workload-specific testing.
 
+#### Targeted regex cancellation probe
+
+A later disposable standalone probe used the pinned 25.6.5.1 Community
+isolate on OpenJDK 25.0.5.1, with the current runtime's in-process
+`UNTRUSTED` limits, including a one-second CPU limit and 100,000 statements.
+Each synthetic case ran in a separate host process with a 12-second external
+timeout; it did not use TinyMIRE's world API or a database. The harness
+created the regex and subject before timing a separate guest evaluation that
+called `test` inside JavaScript `try`/`catch`. Context creation and setup are
+excluded from the wall timings, though they can consume the context CPU budget.
+
+An unanchored `/(.*?)\$/` search on 32,000 `a` characters returned no match
+in 11.5 ms. The backreference pattern `/^(a+)+\1b$/`, tested on `a` characters
+followed by `c`, returned no match with 20 `a` characters in 229 ms. With
+30 and 60 `a` characters, it instead raised a host `PolyglotException`
+reporting the 1,000 ms CPU limit and both resource exhaustion and cancellation,
+after 1,026 ms and 1,038 ms wall time respectively. Guest `catch` did not
+handle that cancellation. Closing those cancelled contexts also raised a
+resource-exhaustion exception in the standalone harness.
+
+These are individual observations, not a complexity proof or a comprehensive
+regex-cancellation guarantee. The patterns have different semantics and
+neither this experiment nor the native Lua probe is a controlled comparison
+of engine performance. TRegex's [upstream description](https://github.com/oracle/graal/blob/master/regex/README.md)
+describes automaton-based matching for many expressions and a backtracking
+fallback for others, including backreferences; it is not evidence that a
+particular expression selected a specific path in this pinned version.
+Other patterns, construction costs, memory use, host calls and wall-clock
+behavior remain to be tested.
+
 #### External isolate boundary probe
 
 In a separate Linux x86-64 experiment with 25.6.5.1, the external isolate

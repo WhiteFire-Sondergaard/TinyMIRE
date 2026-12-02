@@ -7,6 +7,8 @@ can invoke it through a single-script room exit. There is no MUF runtime,
 general script API, event system, scheduler, or production-ready scripting
 boundary. See the [current JavaScript API and runtime evaluation](javascript.md)
 for what works and its limits.
+For a preliminary alternative-language comparison, see
+[Lua evaluation](lua.md).
 
 The design should accommodate more than one extension language, without
 assuming that every language uses the same syntax, type system, module

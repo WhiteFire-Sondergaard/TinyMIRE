@@ -56,6 +56,8 @@ services are not implemented.
   MUF capability research, and migration planning.
 - [JavaScript evaluation and API](docs/javascript.md) — current experimental
   API, GraalJS and QuickJS comparison, security, and sandbox maturity.
+- [Lua evaluation](docs/lua.md) — preliminary Lua runtime, pattern-matching,
+  resource-limit, and embedding research.
 - [Lock expressions](docs/locks.md) — legacy behavior and a plan for
   player-controlled game conditions.
 - [Acceptance scenarios](docs/scenarios.md) — example behaviors and open
