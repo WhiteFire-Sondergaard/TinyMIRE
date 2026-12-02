@@ -69,3 +69,14 @@ Design documents distinguish established direction from proposals and open
 questions. They are intended for review, not a promise that every discussed
 feature has been implemented. [Copilot project instructions](.github/copilot-instructions.md)
 provide a short orientation and local legacy-reference paths for new chats.
+
+## AI Research and Code Generation
+
+This project makes heavy use of large language models (LLMs) for both research and code generation. The models most frequently used include (but are not limited to):
+
+- **Google Gemini:** Primarily used for research and initial schema generation during design discussions.
+- **OpenAI GPT models (via VS Code and GitHub Copilot):** Primary tools for design review and code implementation.
+- **Anthropic Claude models (via VS Code and GitHub Copilot):** Used as a secondary option for design review and implementation when GPT falls short.
+
+**Project Policy on AI Discussions:**  
+Using AI tools is a deliberate choice for this repository. If you strongly object to AI-assisted development, this project is likely not for you. Debates, lectures, or harassment regarding the ethics of AI are off-topic here; any threatening or abusive comments will be blocked and reported.
