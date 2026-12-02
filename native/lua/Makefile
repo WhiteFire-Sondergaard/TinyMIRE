@@ -6,9 +6,12 @@ ARCHIVE := $(BUILD)/$(LUA_ARCHIVE)
 CC ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 
-.PHONY: test
-test: $(BUILD)/probe
+.PHONY: test shim
+test: $(BUILD)/probe $(BUILD)/shim-test
 	timeout 20s $(BUILD)/probe
+	timeout 20s $(BUILD)/shim-test
+
+shim: $(BUILD)/libtinymire-lua.so $(BUILD)/LUA-LICENSE
 
 $(ARCHIVE):
 	mkdir -p $(BUILD)
@@ -19,9 +22,20 @@ $(ARCHIVE):
 $(SOURCE)/.patched: $(ARCHIVE) pattern-budget.patch
 	mkdir -p $(BUILD)
 	tar -xzf $(ARCHIVE) -C $(BUILD)
-	cd $(SOURCE) && patch -p1 < ../../../native/lua/pattern-budget.patch
+	cd $(SOURCE) && patch -p1 < $(abspath pattern-budget.patch)
 	touch $@
 
-$(BUILD)/probe: probe.c $(SOURCE)/.patched
+$(BUILD)/probe: probe.c Makefile $(SOURCE)/.patched
 	$(CC) $(CFLAGS) -std=c11 -pthread -I$(SOURCE)/src -o $@ probe.c \
 		$(filter-out $(SOURCE)/src/lua.c $(SOURCE)/src/luac.c $(SOURCE)/src/onelua.c,$(wildcard $(SOURCE)/src/*.c)) -lm
+
+$(BUILD)/libtinymire-lua.so: shim.c shim.h Makefile $(SOURCE)/.patched
+	$(CC) $(CFLAGS) -std=c11 -fPIC -fvisibility=hidden -shared -I$(SOURCE)/src -o $@ shim.c \
+		$(filter-out $(addprefix $(SOURCE)/src/,lua.c luac.c onelua.c linit.c ldblib.c liolib.c loslib.c loadlib.c),$(wildcard $(SOURCE)/src/*.c)) -lm
+
+$(BUILD)/LUA-LICENSE: LUA-LICENSE
+	cp $< $@
+
+$(BUILD)/shim-test: shim-test.c shim.h Makefile $(BUILD)/libtinymire-lua.so $(BUILD)/LUA-LICENSE
+	$(CC) $(CFLAGS) -std=c11 -pthread -I. -o $@ shim-test.c -L$(BUILD) \
+		-Wl,-rpath,'$$ORIGIN' -ltinymire-lua

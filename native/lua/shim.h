@@ -1,0 +1,39 @@
+#ifndef TINYMIRE_LUA_SHIM_H
+#define TINYMIRE_LUA_SHIM_H
+
+#include <stddef.h>
+
+#if defined(__GNUC__)
+#define TINYMIRE_LUA_API __attribute__((visibility("default")))
+#else
+#define TINYMIRE_LUA_API
+#endif
+
+typedef struct tinymire_lua tinymire_lua;
+
+enum tinymire_lua_status {
+  TINYMIRE_LUA_OK = 0,
+  TINYMIRE_LUA_ERROR = 1,
+  TINYMIRE_LUA_MEMORY = 2,
+  TINYMIRE_LUA_BUDGET = 3,
+  TINYMIRE_LUA_CANCELLED = 4,
+  TINYMIRE_LUA_OUTPUT_LIMIT = 5,
+  TINYMIRE_LUA_INVALID = 6
+};
+
+/*
+ * Create, run, read results and close on the same thread. A state runs at
+ * most once. Only cancel is thread-safe; the caller must keep the state
+ * alive until all concurrent cancel calls have returned. Output and message
+ * are byte spans, not NUL-terminated strings, valid until close. On failure,
+ * output may contain a partial result and must not be delivered to a user.
+ */
+TINYMIRE_LUA_API int tinymire_lua_create(size_t memory_limit, size_t work_budget,
+                                         tinymire_lua **result);
+TINYMIRE_LUA_API int tinymire_lua_run(tinymire_lua *state, const char *source, size_t length);
+TINYMIRE_LUA_API void tinymire_lua_cancel(tinymire_lua *state);
+TINYMIRE_LUA_API const char *tinymire_lua_output(const tinymire_lua *state, size_t *length);
+TINYMIRE_LUA_API const char *tinymire_lua_message(const tinymire_lua *state, size_t *length);
+TINYMIRE_LUA_API void tinymire_lua_close(tinymire_lua *state);
+
+#endif

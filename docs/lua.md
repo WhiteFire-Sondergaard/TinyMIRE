@@ -1,7 +1,8 @@
 # Lua as an extension language: preliminary evaluation
 
-**Status:** Research and a standalone native probe, not a runtime integration
-or a decision to replace JavaScript. The only implemented script runtime remains
+**Status:** Research, a standalone native probe and an experimental native
+shim, not a server runtime integration or a decision to replace JavaScript.
+The only implemented server script runtime remains
 the [experimental GraalJS runtime](javascript.md). The language-neutral API
 and authority requirements are in [extensions](extensions.md). The plan for
 an experimental in-server Lua runtime is in
@@ -22,8 +23,8 @@ LuaJava, and the existing GraalJS Community isolate are plausible comparison
 candidates. A native worker adds a protocol and platform packaging, much like
 the QuickJS option. JNI or the Java foreign-function API could avoid a
 separate protocol, but would put native execution in the server process and
-need separate review. None of the Lua approaches has been implemented or
-selected.
+need separate review. An in-process FFM approach has been selected for an
+experiment; the native shim is not yet connected to the server.
 
 ## Patterns and regular expressions
 
@@ -182,9 +183,9 @@ The [upstream Lua 5.5.1 bug list](https://www.lua.org/bugs.html#5.5.1)
 also includes reports involving weak tables during emergency collection and
 error formatting with finalizers. Their relevance and fixes must be evaluated
 against the actual restricted build. The patch has not been subjected
-to comprehensive differential or fuzz testing, and no FFM binding, server
-integration, API, shared admission control or external cancellation has been
-implemented. Existing JavaScript execution is unchanged.
+to comprehensive differential or fuzz testing. The independent shim described
+below supports atomic cancellation, but no FFM binding, server integration or
+Lua world API has been implemented. Existing JavaScript execution is unchanged.
 
 The earlier [JavaScript measurements](javascript.md#javascript-runtime-evaluation)
 include both fresh processes and warm-host tests, different versions and
@@ -344,10 +345,10 @@ revision contract identical across language adapters.
 
 ## Server integration plan and handoff
 
-**Status:** The shared execution coordinator has been extracted for use by
-language adapters, but Lua is not integrated or available for execution. The
-maintainer decided to pursue Lua as an experimental in-server language, partly because the admin
-community is interested in it, while **keeping the GraalJS runtime unchanged**.
+**Status:** A standalone native shim and a shared execution coordinator exist,
+but Lua is not integrated or available for server execution. The maintainer
+decided to pursue Lua as an experimental in-server language, partly because the
+admin community is interested in it, while **keeping GraalJS execution**.
 The chosen approach is Lua 5.5.1 built from the verified upstream archive plus
 the maintained [patch](../native/lua/pattern-budget.patch), called from Java 25
 through the foreign function and memory (FFM) API and a small C shim. LuaJava
@@ -360,11 +361,16 @@ document are not evidence; the numbers here are the only measurements.
 
 * [`native/lua/`](../native/lua/): `source.mk` pins the version and SHA-256,
   `pattern-budget.patch` modifies `lstrlib.c` and `lgc.c`, `probe.c` is a C
-  harness, `Makefile` builds it under `target/lua-probe/`. Run
-  `make -C native/lua test`. For sanitizers use
-  `make -C native/lua -W probe.c CFLAGS='-O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer' test`
-  (`-W probe.c` forces a rebuild). All probe cases passed in both
-  configurations on Linux x86-64 with GCC; ThreadSanitizer did not run here.
+  harness, and `shim.c`/`shim.h` define the independent native shim.
+  `make -C native/lua shim` builds `target/lua-probe/libtinymire-lua.so` and
+  copies `LUA-LICENSE` beside it. This is a local Linux build, not an
+  application distribution or Maven integration. The library exports only
+  the shim API; on the tested Linux x86-64 host it links glibc and libm.
+  Run `make -C native/lua test` for both the probe and shim tests.
+  For address and undefined-behavior sanitizers use
+  `make -C native/lua -W probe.c -W shim.c CFLAGS='-O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer' test`;
+  force both files again without `CFLAGS` to restore the normal build.
+  ThreadSanitizer did not run on this host.
 * `probe.c` is the reference for the intended native behavior: an allocator
   ceiling in `lua_newstate`, one shared budget consumed by a count hook and by
   `tinymire_pattern_step` calls from the patched matcher, a persistent
@@ -376,16 +382,41 @@ document are not evidence; the numbers here are the only measurements.
 * The probe opens every standard library and then removes globals. It is not
   the sandbox to ship; see below.
 
+### Standalone shim
+
+The shim exposes create, one text-only run, atomic cancel, bounded output and
+error-message byte spans, and close. Create, run, result reads and close must
+use the same platform thread. The caller must ensure all concurrent cancel
+calls have returned before close; cancel only sets an atomic flag. The shim
+uses the counting allocator, a shared matcher/hook budget, and a persistent
+terminal reason. Guest `pcall` cannot turn a recorded limit into success.
+Compilation, initialization, other native library functions and cleanup are
+not universally preemptible. A caller must discard partial output on failure.
+The 16 KiB output buffer and 1 KiB error buffer are outside Lua's allocator
+limit; that limit is not a process memory ceiling. Budget and memory limits
+are supplied by the caller and are not calibrated.
+
+The shim opens only base, string, table, math, utf8 and coroutine libraries.
+It removes file and dynamic loading, `collectgarbage`, `warn`, `string.dump`
+and `coroutine.close`, and replaces `print` with bounded capture. It does not
+open `io`, `os`, `package` or `debug`; binary chunks are refused. Removing
+`coroutine.close` does not resolve all upstream coroutine bug reports, including
+paths exercised by `coroutine.wrap`. No Java callbacks, world handles, stderr
+stream, FFM binding, server wiring or hard wall-clock stop exist yet. Do not
+use this shim to run arbitrary server scripts until the remaining gaps are
+addressed and the Java boundary is tested.
+
+The shim tests cover whitelist and byte output, exact output limit, invalid
+chunks, allocation and initialization failures, protected calls and
+coroutines, matcher budgets, cancellation, and repeated state cleanup.
+They are not comprehensive differential, fuzz, or data-race testing.
+
 ### Known gaps to close in the native layer
 
-1. **Library whitelist.** Do not call `luaL_openlibs`. Open only the base
-   library (then remove `dofile`, `loadfile`, `load` unless deliberately
-   restricted to text chunks and a fixed environment, `collectgarbage`, and
-   `print`, replacing the last with a bounded host writer), plus `string`,
-   `table`, `math`, `utf8` and `coroutine`. Do not open `io`, `os`, `package`
-   or `debug`. Load the script with mode `"t"` so binary chunks are refused,
-   and remove `string.dump`. Decide on `coroutine.close`: upstream's
-   [bug list](https://www.lua.org/bugs.html#5.5.1) has open 5.5.1 reports.
+1. **Library whitelist.** The shim implements the whitelist described above.
+   Review its restrictions and the remaining `coroutine.wrap` close paths
+   against upstream's [bug list](https://www.lua.org/bugs.html#5.5.1)
+   before server integration.
 2. **Other unmetered C loops.** Only the matcher is metered. Review and test
    `string.rep`, `string.format`, `string.pack`/`unpack`, `table.concat`,
    `table.sort`, `table.unpack`, `table.move`, `utf8` functions and large
@@ -393,14 +424,15 @@ document are not evidence; the numbers here are the only measurements.
    ceiling bounds memory, not time. Meter them in the patch or limit their
    arguments.
 3. **Coroutines.** Hooks are per Lua thread and copied at creation. The probe
-   covers one coroutine created after the hook was set and one resumed after
-   exhaustion. Add cases for coroutines created and resumed in loops, errors
-   crossing `coroutine.wrap`, and `coroutine.close`; or remove the library.
+   and shim cover some resumed coroutines and `coroutine.wrap`. Add cases for
+   coroutines created and resumed in loops and investigate upstream close
+   paths; or remove the library.
 4. **Finalizers.** The `lgc.c` rules above must hold. Host finalizers must not
    run guest code or block. Prefer host handles that need no finalizer at all.
 5. **Native cancellation and failure.** A pattern or library call inside C
-   cannot be interrupted except through budget checks. The only hard stop for
-   anything else is a wall deadline that abandons the state. A native crash
+   cannot be interrupted except through budget checks. A wall deadline can
+   return to the caller but cannot stop such a call; the executing thread and
+   its state and slot must remain alive until cleanup finishes. A native crash
    takes down the JVM; consider that accepted for the experiment, but say so.
    `lua_close` also needs bounded time and must run on the executing thread.
 6. **Data-race check.** Re-run the cancellation tests under ThreadSanitizer on
