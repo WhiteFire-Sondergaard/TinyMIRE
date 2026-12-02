@@ -1802,6 +1802,8 @@ public class ExperimentalWorldIntegrationTest {
                 assertTrue(command(client, "go north").contains("Room: Garden"));
                 assertTrue(command(client, "go nowhere").contains("No such exit"));
                 assertTrue(command(client, "frobnicate hello").contains("Unknown command"));
+                assertTrue(command(wizard, "@open south;s=#" + objectId("Garden")).contains("Exit created:"));
+                assertTrue(command(client, "s").contains("Room: Garden"));
                 String openedLook = command(wizard, "@open look=#" + objectId("Garden"));
                 assertTrue("Unexpected @open response: " + openedLook, openedLook.contains("Exit created:"));
                 assertTrue(command(client, "look").contains("Room: Garden"));

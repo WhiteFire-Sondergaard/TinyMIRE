@@ -143,9 +143,14 @@ the same chain. Within either class the nearest room wins. Same-room ties are
 ambiguous unless the room has `room.randomize_exit_ambiguity`, in which case
 one matching exit is selected randomly.
 
-Built-ins normally use their exact-name, alias, and prefix rules. An eligible
-built-in can be intercepted only by an exit with `exit.override_builtin`;
-protected built-ins bypass exit matching. The explicit `go <exit>` built-in
-remains available. Future dispatch, event handling, and scheduling still need
-to preserve command privacy and the same authorization boundaries across both
-user commands and scripts.
+Built-ins normally use their exact-name, alias, and prefix rules. An exact
+built-in name or explicit alias can be intercepted only by an exit with
+`exit.override_builtin`, when the built-in is eligible. Prefixes of protected
+built-ins bypass exit matching. If a token only prefix-matches an eligible
+built-in but exactly matches an exit name or alias, the exit is tried first;
+the built-in prefix is the fallback when no exit matches. Thus `s` can match
+an exit alias such as `south;s` without authorizing interception of the exact
+`say` command. The explicit `go <exit>` built-in remains available. Future
+dispatch, event handling, and scheduling still need to preserve command
+privacy and the same authorization boundaries across both user commands and
+scripts.

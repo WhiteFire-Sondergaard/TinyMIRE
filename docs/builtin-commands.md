@@ -22,11 +22,16 @@ exits are searched first across that chain; within either priority class, the
 nearest room wins. Same-room matches are ambiguous by default. A room granted
 `room.randomize_exit_ambiguity` instead chooses randomly among same-room ties.
 
-An exit can override a built-in only if that command is marked overridable and
-the exit has `exit.override_builtin`. Non-overridable built-ins always win.
-Currently `help`, `look`, `go`, `say`, `pose`, and `examine` are eligible;
-connection, editing, building, scripting, capability, and quit commands are
-protected. `go <exit>` remains available without an override grant.
+An exit can override an exact built-in name or explicit alias only if that
+command is marked overridable and the exit has `exit.override_builtin`.
+Protected built-ins, including their prefixes, always win. If an input is only
+a prefix of an eligible built-in but exactly matches an exit name or alias,
+the exit gets the first chance; if no exit matches, the built-in prefix is
+used. For example, `s` can invoke an exit named `south;s` without an override
+grant, while `s` still abbreviates `say` when no exit matches. Currently
+`help`, `look`, `go`, `say`, `pose`, and `examine` are eligible; connection,
+editing, building, scripting, capability, and quit commands are protected.
+`go <exit>` remains available without an override grant.
 
 | Command | Availability |
 | --- | --- |

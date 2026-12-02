@@ -76,6 +76,12 @@ final class CommandMatcher {
         return commands.stream().anyMatch(command -> command.name().equals(commandName) && command.overridable());
     }
 
+    boolean isExactMatch(String input) {
+        String verb = input.toLowerCase(Locale.ROOT);
+        return commands.stream().anyMatch(command -> command.name().equals(verb)
+                || command.aliases().contains(verb));
+    }
+
     boolean hasProtectedCandidate(String input) {
         String verb = input.toLowerCase(Locale.ROOT);
         if (verb.isEmpty()) {
@@ -91,12 +97,4 @@ final class CommandMatcher {
                         || command.aliases().stream().anyMatch(alias -> alias.startsWith(verb))));
     }
 
-    boolean hasCandidate(String input) {
-        String verb = input.toLowerCase(Locale.ROOT);
-        if (verb.isEmpty()) {
-            return false;
-        }
-        return commands.stream().anyMatch(command -> command.name().startsWith(verb)
-                || command.aliases().stream().anyMatch(alias -> alias.startsWith(verb)));
-    }
 }

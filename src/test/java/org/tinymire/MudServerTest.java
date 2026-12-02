@@ -96,6 +96,7 @@ public class MudServerTest {
             command(second, "connect Test ignored");
             assertTrue(command(first, "  :waves: hello").contains("You waves: hello"));
             assertTrue(readUntil(second, "You waves: hello\r\n").contains("You waves: hello"));
+            assertTrue(command(first, "s hello").contains("You say, \"hello\""));
             assertTrue(command(first, "\"hello \"there\"").contains("You say, \"hello \"there\"\""));
             assertTrue(readUntil(second, "You say, \"hello \"there\"\"\r\n").contains("You say, \"hello \"there\"\""));
             assertTrue(command(first, ":").contains("Pose what?"));
@@ -136,6 +137,30 @@ public class MudServerTest {
     }
 
     @Test(timeout = 10000)
+    public void exactExitAliasBeatsAnEligibleBuiltinPrefixWithoutOverrideGrant() throws Exception {
+        TestWorld world = new TestWorld("s");
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), world);
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            command(client, "connect Test ignored");
+            assertTrue(command(client, "s").contains("Exit matched."));
+            assertFalse(world.sMoveRequiredBuiltinOverride);
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+    }
+
+    @Test(timeout = 10000)
     public void nonOverridableBuiltinsCannotBeCapturedByExits() throws Exception {
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), new TestWorld("quit"));
         Thread serverThread = new Thread(() -> {
@@ -150,6 +175,32 @@ public class MudServerTest {
             readUntil(client, "Connect with: connect <persona> <password>\r\n");
             command(client, "connect Test ignored");
             client.getOutputStream().write("quit\r\n".getBytes(StandardCharsets.UTF_8));
+            client.getOutputStream().flush();
+            String output = readUntil(client, "Goodbye!\r\n");
+            assertFalse(output.contains("Exit matched."));
+            assertEquals(-1, client.getInputStream().read());
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+    }
+
+    @Test(timeout = 10000)
+    public void protectedBuiltinPrefixesCannotBeCapturedByExits() throws Exception {
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), new TestWorld("q"));
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            command(client, "connect Test ignored");
+            client.getOutputStream().write("q\r\n".getBytes(StandardCharsets.UTF_8));
             client.getOutputStream().flush();
             String output = readUntil(client, "Goodbye!\r\n");
             assertFalse(output.contains("Exit matched."));
@@ -426,6 +477,7 @@ public class MudServerTest {
     private static final class TestWorld implements World {
         private final UUID persona = UUID.randomUUID();
         private final String exitName;
+        private volatile boolean sMoveRequiredBuiltinOverride;
 
         private TestWorld() {
             this(null);
@@ -465,6 +517,9 @@ public class MudServerTest {
 
         @Override
         public MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride) {
+            if (name.equals("s")) {
+                sMoveRequiredBuiltinOverride = requireBuiltinOverride;
+            }
             if (requireBuiltinOverride) {
                 return name.equals(exitName)
                         ? new MoveOutcome(MoveResult.SCRIPT, "Exit matched.", "")

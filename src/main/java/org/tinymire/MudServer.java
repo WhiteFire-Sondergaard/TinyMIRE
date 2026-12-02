@@ -275,12 +275,11 @@ final class MudServer implements Closeable {
         }
         CommandMatcher.Result match = COMMANDS.match(verb);
         if (player.actor != null) {
-            boolean hasBuiltinCandidate = match.command() != null || COMMANDS.hasCandidate(verb);
             boolean protectedBuiltin = match.command() == null
                     ? COMMANDS.hasProtectedCandidate(verb)
                     : !COMMANDS.overridable(match.command());
             if (!protectedBuiltin) {
-                if (tryMove(player, verb, hasBuiltinCandidate)) {
+                if (tryMove(player, verb, COMMANDS.isExactMatch(verb))) {
                     return true;
                 }
             }

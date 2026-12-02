@@ -21,6 +21,9 @@ public class CommandMatcherTest {
         assertEquals(new CommandMatcher.Result(CommandMatcher.Status.MATCH, "go"), matcher.match("go"));
         assertEquals(new CommandMatcher.Result(CommandMatcher.Status.AMBIGUOUS, null), matcher.match("g"));
         assertEquals(new CommandMatcher.Result(CommandMatcher.Status.UNKNOWN, null), matcher.match("unknown"));
+        assertTrue(matcher.isExactMatch("go"));
+        assertTrue(matcher.isExactMatch("@ex"));
+        assertFalse(matcher.isExactMatch("ex"));
     }
 
     @Test
@@ -38,7 +41,5 @@ public class CommandMatcherTest {
         assertEquals(new CommandMatcher.Result(CommandMatcher.Status.MATCH, "describe"), matcher.match("des"));
         assertTrue(matcher.hasProtectedCandidate("de"));
         assertFalse(matcher.hasProtectedCandidate("des"));
-        assertTrue(matcher.hasCandidate("de"));
-        assertFalse(matcher.hasCandidate("unknown"));
     }
 }
