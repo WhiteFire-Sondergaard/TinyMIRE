@@ -592,6 +592,12 @@ final class ExperimentalWorld implements World {
 
     @Override
     public MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride) throws SQLException {
+        return move(actor, name, requireBuiltinOverride, null);
+    }
+
+    @Override
+    public MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride, CommandInput input)
+            throws SQLException {
         ExecutionContext execution;
         try (Connection connection = database.connect()) {
             connection.setAutoCommit(false);
@@ -708,7 +714,8 @@ final class ExperimentalWorld implements World {
                         return new MoveOutcome(MoveResult.UNAVAILABLE);
                     }
                     try {
-                        execution = ExecutionContext.start(connection, actor, target, exitId);
+                        execution = ExecutionContext.start(connection, actor, target, exitId,
+                                input == null ? null : new ExecutionContext.Command(input, name), true);
                     } catch (ScriptPermissionException e) {
                         connection.rollback();
                         return new MoveOutcome(MoveResult.UNAVAILABLE);

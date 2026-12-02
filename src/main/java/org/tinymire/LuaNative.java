@@ -16,6 +16,8 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.logging.Level;
@@ -43,6 +45,15 @@ final class LuaNative {
     private static final long TYPE_LENGTH_OFFSET = PROPERTY.byteOffset(MemoryLayout.PathElement.groupElement("typeLength"));
     private static final long VALUE_OFFSET = PROPERTY.byteOffset(MemoryLayout.PathElement.groupElement("value"));
     private static final long VALUE_LENGTH_OFFSET = PROPERTY.byteOffset(MemoryLayout.PathElement.groupElement("valueLength"));
+    private static final MemoryLayout CONTEXT_FIELD = MemoryLayout.structLayout(
+            ValueLayout.ADDRESS.withName("path"), ValueLayout.ADDRESS.withName("value"),
+            ValueLayout.JAVA_LONG.withName("length"), ValueLayout.JAVA_INT.withName("type"),
+            ValueLayout.JAVA_INT.withName("status"));
+    private static final long CONTEXT_PATH = CONTEXT_FIELD.byteOffset(MemoryLayout.PathElement.groupElement("path"));
+    private static final long CONTEXT_VALUE = CONTEXT_FIELD.byteOffset(MemoryLayout.PathElement.groupElement("value"));
+    private static final long CONTEXT_LENGTH = CONTEXT_FIELD.byteOffset(MemoryLayout.PathElement.groupElement("length"));
+    private static final long CONTEXT_TYPE = CONTEXT_FIELD.byteOffset(MemoryLayout.PathElement.groupElement("type"));
+    private static final long CONTEXT_STATUS = CONTEXT_FIELD.byteOffset(MemoryLayout.PathElement.groupElement("status"));
     private static final FunctionDescriptor READER = FunctionDescriptor.of(ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
             ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS);
@@ -53,10 +64,22 @@ final class LuaNative {
     }
 
     record Result(int status, String output, String message) { }
+    enum ContextType {
+        STRING(0), HANDLE(1), BOOLEAN(2);
+        final int nativeValue;
+        ContextType(int nativeValue) { this.nativeValue = nativeValue; }
+    }
+    enum ContextStatus {
+        AVAILABLE(0), NOT_APPLICABLE(1), UNAVAILABLE(2), WITHHELD(3);
+        final int nativeValue;
+        ContextStatus(int nativeValue) { this.nativeValue = nativeValue; }
+    }
+    record ContextField(String path, String value, ContextType type, ContextStatus status) { }
 
     private final Linker linker;
     private final MethodHandle create;
     private final MethodHandle setReader;
+    private final MethodHandle setContext;
     private final MethodHandle run;
     private final MethodHandle cancel;
     private final MethodHandle output;
@@ -76,6 +99,8 @@ final class LuaNative {
                     ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
             setReader = downcall(library, "tinymire_lua_set_property_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            setContext = downcall(library, "tinymire_lua_set_context", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
             run = downcall(library, "tinymire_lua_run", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
             cancel = downcall(library, "tinymire_lua_cancel", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
@@ -96,6 +121,10 @@ final class LuaNative {
     }
 
     Result execute(String source, PropertyReader reader, Cancellation cancellation) {
+        return execute(source, reader, cancellation, List.of());
+    }
+
+    Result execute(String source, PropertyReader reader, Cancellation cancellation, List<ContextField> fields) {
         try (Arena arena = Arena.ofConfined(); Callback callback = new Callback(reader)) {
             MemorySegment resultPointer = arena.allocate(ValueLayout.ADDRESS);
             int createStatus;
@@ -123,6 +152,30 @@ final class LuaNative {
                     if (readerStatus != OK) {
                         throw new IllegalStateException("Unable to install Lua property callback: " + readerStatus);
                     }
+                    if (!fields.isEmpty()) {
+                        MemorySegment entries = arena.allocate(CONTEXT_FIELD, fields.size());
+                        for (int i = 0; i < fields.size(); i++) {
+                            ContextField field = fields.get(i);
+                            MemorySegment entry = entries.asSlice(i * CONTEXT_FIELD.byteSize(), CONTEXT_FIELD);
+                            entry.set(ValueLayout.ADDRESS, CONTEXT_PATH, arena.allocateFrom(field.path()));
+                            byte[] value = field.value() == null ? null : field.value().getBytes(StandardCharsets.UTF_8);
+                            MemorySegment data = value == null ? MemorySegment.NULL : arena.allocate(Math.max(1, value.length), 1);
+                            if (value != null) MemorySegment.copy(value, 0, data, ValueLayout.JAVA_BYTE, 0, value.length);
+                            entry.set(ValueLayout.ADDRESS, CONTEXT_VALUE, data);
+                            entry.set(ValueLayout.JAVA_LONG, CONTEXT_LENGTH, value == null ? 0 : value.length);
+                            entry.set(ValueLayout.JAVA_INT, CONTEXT_TYPE, field.type().nativeValue);
+                            entry.set(ValueLayout.JAVA_INT, CONTEXT_STATUS, field.status().nativeValue);
+                        }
+                        int contextStatus;
+                        try {
+                            contextStatus = (int) setContext.invokeExact(state, entries, (long) fields.size());
+                        } catch (Throwable e) {
+                            throw nativeFailure(e);
+                        }
+                        if (contextStatus != OK) {
+                            throw new IllegalStateException("Unable to install Lua context: " + contextStatus);
+                        }
+                    }
                     byte[] bytes = source.getBytes(StandardCharsets.UTF_8);
                     MemorySegment text = arena.allocate(Math.max(1, bytes.length), 1);
                     MemorySegment.copy(bytes, 0, text, ValueLayout.JAVA_BYTE, 0, bytes.length);
@@ -144,6 +197,53 @@ final class LuaNative {
                 }
             }
         }
+    }
+
+    static List<ContextField> contextFields(ExecutionContext execution) {
+        List<ContextField> fields = new ArrayList<>();
+        ExecutionContext.Command command = execution.command();
+        add(fields, "origin.kind", command == null ? null : "command", ContextType.STRING,
+                command == null ? ContextStatus.UNAVAILABLE : ContextStatus.AVAILABLE);
+        add(fields, "origin.chain", null, ContextType.STRING, ContextStatus.UNAVAILABLE);
+        add(fields, "invocation.kind", execution.exitInvocation() ? "exit" : null, ContextType.STRING,
+                execution.exitInvocation() ? ContextStatus.AVAILABLE : ContextStatus.UNAVAILABLE);
+        object(fields, "invocation.trigger", execution.process().trigger(),
+                execution.process().trigger() == null ? ContextStatus.NOT_APPLICABLE : ContextStatus.AVAILABLE);
+        object(fields, "invocation.caller", null,
+                execution.exitInvocation() ? ContextStatus.NOT_APPLICABLE : ContextStatus.UNAVAILABLE);
+        object(fields, "initiator", execution.process().invoker(), ContextStatus.AVAILABLE);
+        object(fields, "location", execution.process().location(),
+                execution.process().location() == null ? ContextStatus.NOT_APPLICABLE : ContextStatus.AVAILABLE);
+        object(fields, "script", execution.frame().revision().script(), ContextStatus.AVAILABLE);
+        add(fields, "script.revisionId", execution.frame().revision().id().toString(),
+                ContextType.STRING, ContextStatus.AVAILABLE);
+        object(fields, "script.owner", execution.frame().principal(), ContextStatus.AVAILABLE);
+        object(fields, "authority.principal", execution.frame().principal(), ContextStatus.AVAILABLE);
+        add(fields, "authority.mode", "scriptOwner", ContextType.STRING, ContextStatus.AVAILABLE);
+        add(fields, "process.id", execution.process().id().toString(), ContextType.STRING, ContextStatus.AVAILABLE);
+        add(fields, "event", null, ContextType.STRING,
+                execution.exitInvocation() ? ContextStatus.NOT_APPLICABLE : ContextStatus.UNAVAILABLE);
+        boolean validLine = command != null && !command.input().truncated() && !command.input().rejected();
+        add(fields, "command.line", validLine ? command.input().line() : null, ContextType.STRING,
+                validLine ? ContextStatus.AVAILABLE : ContextStatus.UNAVAILABLE);
+        add(fields, "command.name", command == null ? null : command.matchedName(), ContextType.STRING,
+                command == null ? ContextStatus.UNAVAILABLE : ContextStatus.AVAILABLE);
+        add(fields, "command.arguments", null, ContextType.STRING, ContextStatus.UNAVAILABLE);
+        add(fields, "command.truncated", command == null ? null : command.input().truncated() ? "1" : "0",
+                ContextType.BOOLEAN, command == null ? ContextStatus.UNAVAILABLE : ContextStatus.AVAILABLE);
+        add(fields, "command.rejected", command == null ? null : command.input().rejected() ? "1" : "0",
+                ContextType.BOOLEAN, command == null ? ContextStatus.UNAVAILABLE : ContextStatus.AVAILABLE);
+        return List.copyOf(fields);
+    }
+
+    private static void object(List<ContextField> fields, String path, UUID id, ContextStatus status) {
+        String value = id == null ? null : id.toString();
+        add(fields, path + ".id", value, ContextType.STRING, status);
+        add(fields, path + ".object", value, ContextType.HANDLE, status);
+    }
+
+    private static void add(List<ContextField> fields, String path, String value, ContextType type, ContextStatus status) {
+        fields.add(new ContextField(path, value, type, status));
     }
 
     private static String readBytes(Arena arena, MemorySegment state, MethodHandle reader) {

@@ -553,6 +553,9 @@ public class ExperimentalWorldIntegrationTest {
                 world.scriptCommand(explorer, "language", "#" + script, "lua"));
         assertEquals(World.ScriptLanguage.LUA, world.openScript(explorer, "#" + script).language());
         String source = """
+                assert(context.origin == nil)
+                assert(context:status('origin.kind') == 'unavailable')
+                assert(context:status('command.line') == 'unavailable')
                 local own=world:object('%s'):property('/_secret')
                 assert(own.type=='STRING' and own.value=='owner value')
                 assert(world:object('%s'):property('/missing')==nil)
@@ -586,6 +589,46 @@ public class ExperimentalWorldIntegrationTest {
         execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
         LuaRuntime.Failure denied = assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(pinned));
         assertTrue(denied.getMessage(), denied.getMessage().contains("Property access denied."));
+    }
+
+    @Test
+    public void luaExitContextCapturesInvocationWithoutChangingAuthority() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        UUID script = publishJavaScript("ContextScript", explorer, wizard, "").frame().revision().script();
+        world.scriptCommand(explorer, "language", "#" + script, "lua");
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, """
+                assert(context.origin.kind == 'command')
+                assert(context.invocation.kind == 'exit')
+                assert(context.initiator.id == '%s')
+                assert(context.location.id == '%s')
+                assert(context.script.id == '%s')
+                assert(context.script.owner.id == '%s')
+                assert(context.authority.principal.id == '%s')
+                assert(context.invocation.trigger.id == '%s')
+                assert(context.invocation.trigger.object:property('/missing') == nil)
+                assert(context:status('invocation.caller.id') == 'notApplicable')
+                assert(context.command.arguments == nil)
+                assert(context:status('command.arguments') == 'unavailable')
+                print(context.command.line, context.command.name, context.command.truncated, context.command.rejected)
+                """.formatted(wizard, objectId("Start/Limbo"), script, explorer, explorer, "TRIGGER"));
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        world.build(wizard, "@open", "ctx;context=" + reference("ContextScript"));
+        UUID trigger = objectId("ctx;context");
+        String source = world.openScript(explorer, "#" + script).source().replace("TRIGGER", trigger.toString());
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(2, 10, Path.of(library)));
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "  CoNtExT extra\tCoNtExT\tfalse\tfalse\n", ""),
+                enabled.move(wizard, "CoNtExT", false, new World.CommandInput("  CoNtExT extra", false, false)));
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "nil\tctx\ttrue\tfalse\n", ""),
+                enabled.move(wizard, "ctx", false, new World.CommandInput("ctx", true, false)));
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "nil\tctx\tfalse\ttrue\n", ""),
+                enabled.move(wizard, "ctx", false, new World.CommandInput("ctx", false, true)));
     }
 
     @Test(timeout = 20000)
@@ -699,11 +742,15 @@ public class ExperimentalWorldIntegrationTest {
             assertTrue(command(client, "@program #language demo=LUA").contains("Draft language set to LUA."));
             send(client, "@program #edit demo\n");
             readUntil(client, "Editing demo. Use .h for help.\r\n");
-            send(client, "print('hello\\27[31m')\n.end\n");
+            send(client, "print('hello\\27[31m')\n"
+                    + "print(context.command.line..'|'..context.command.name..'|'..context:status('command.arguments'))\n.end\n");
             readUntil(client, "Draft saved; editor closed.\r\n");
             assertTrue(command(client, "@program #publish demo").contains("Published revision"));
             assertTrue(command(client, "@open run=demo").contains("Exit created"));
-            assertTrue(command(client, "go run").contains("hello[31m\r\n"));
+            String viaGo = command(client, "go run");
+            assertTrue(viaGo.contains("hello[31m\r\n"));
+            assertTrue(viaGo.contains("go run|run|unavailable\r\n"));
+            assertTrue(command(client, "run extra").contains("run extra|run|unavailable\r\n"));
         } finally {
             server.close();
             serverThread.join(3000);

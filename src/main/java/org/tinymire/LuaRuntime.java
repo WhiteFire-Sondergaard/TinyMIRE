@@ -37,7 +37,8 @@ final class LuaRuntime {
         LuaNative.Cancellation cancellation = nativeLibrary.new Cancellation();
         return coordinator.execute(() -> {
             LuaNative.Result result = nativeLibrary.execute(execution.frame().revision().source(),
-                    (target, path) -> world.readScriptProperty(execution, target, path), cancellation);
+                    (target, path) -> world.readScriptProperty(execution, target, path), cancellation,
+                    LuaNative.contextFields(execution));
             return switch (result.status()) {
                 case LuaNative.OK -> new Output(result.output(), "");
                 case LuaNative.MEMORY, LuaNative.BUDGET, LuaNative.OUTPUT_LIMIT ->

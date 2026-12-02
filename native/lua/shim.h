@@ -35,6 +35,27 @@ struct tinymire_lua_property {
   size_t value_length;
 };
 
+enum tinymire_context_type {
+  TINYMIRE_CONTEXT_STRING = 0,
+  TINYMIRE_CONTEXT_HANDLE = 1,
+  TINYMIRE_CONTEXT_BOOLEAN = 2
+};
+
+enum tinymire_context_status {
+  TINYMIRE_CONTEXT_AVAILABLE = 0,
+  TINYMIRE_CONTEXT_NOT_APPLICABLE = 1,
+  TINYMIRE_CONTEXT_UNAVAILABLE = 2,
+  TINYMIRE_CONTEXT_WITHHELD = 3
+};
+
+struct tinymire_context_field {
+  const char *path;
+  const char *value;
+  size_t value_length;
+  int type;
+  int status;
+};
+
 /*
  * Result spans must remain valid until the next callback or state close.
  * The callback must not throw, longjmp, or call Lua. Its arguments are
@@ -55,6 +76,9 @@ TINYMIRE_LUA_API int tinymire_lua_create(size_t memory_limit, size_t work_budget
                                          tinymire_lua **result);
 TINYMIRE_LUA_API int tinymire_lua_set_property_reader(tinymire_lua *state,
     tinymire_lua_property_reader reader, void *userdata);
+/* Fields and their strings are borrowed and must remain valid until state close. */
+TINYMIRE_LUA_API int tinymire_lua_set_context(tinymire_lua *state,
+    const struct tinymire_context_field *fields, size_t count);
 TINYMIRE_LUA_API int tinymire_lua_run(tinymire_lua *state, const char *source, size_t length);
 TINYMIRE_LUA_API void tinymire_lua_cancel(tinymire_lua *state);
 TINYMIRE_LUA_API const char *tinymire_lua_output(const tinymire_lua *state, size_t *length);

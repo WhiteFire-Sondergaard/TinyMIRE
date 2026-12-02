@@ -8,6 +8,8 @@ standalone probes, which must not be confused with server measurements.
 ## Current experimental API
 
 Enable the native library as described in [usage](usage.md#enable-experimental-lua).
+Rebuild the library after updating TinyMIRE so that it includes the current
+context adapter.
 An unquelled WIZARD can then test a published Lua revision through a
 single-script room exit:
 
@@ -41,10 +43,67 @@ checks the script owner's current authority, not the invoker's. Missing values
 return `nil`; denied reads raise a catchable `Property access denied.` error.
 Properties have textual `type` and `value` fields, including JSON text for
 arrays and dictionaries, as in JavaScript. There are no structured collection
-conversions, writes, messaging, invoker access or cross-language calls.
+conversions, writes, messaging or cross-language calls.
 Property paths are limited to 64 KiB of UTF-8; a property result larger than
 the 8 MiB state ceiling is rejected. Java/JDBC allocations for a read are not
 included in that ceiling.
+
+### Invocation context
+
+The global `context` is a read-only view of the server's invocation snapshot.
+For the currently supported script exit:
+
+```lua
+print(context.origin.kind)                 -- command
+print(context.invocation.kind)             -- exit
+print(context.initiator.id)               -- persona UUID
+print(context.invocation.trigger.id)      -- exit UUID
+print(context.script.id, context.script.revisionId)
+print(context.authority.principal.id)     -- script owner's UUID
+print(context.command.line, context.command.name)
+print(context:status("command.arguments")) -- unavailable
+```
+
+| Field | Meaning |
+| --- | --- |
+| `origin.kind` | `"command"` when invoked through the command dispatcher. |
+| `origin.chain` | Unavailable: causal chains are not implemented. |
+| `invocation.kind` | `"exit"` for the supported exit path. |
+| `invocation.trigger` | The triggering exit. |
+| `invocation.caller` | Not applicable to a direct exit invocation. |
+| `initiator` | The invoking persona. |
+| `location` | The invoking persona's location captured when the execution starts. |
+| `script` | The script object; `script.revisionId` is the pinned revision UUID and `script.owner` is its owner at invocation. |
+| `authority.principal`, `authority.mode` | The selected principal and `"scriptOwner"`. Property reads still check that principal's current permissions. |
+| `process.id` | The generated execution UUID, not a world object. |
+| `event` | Not applicable to the currently supported exit invocation. |
+| `command.line` | The full accepted Telnet input line, before command parsing, without its line terminator. It is unavailable if input was truncated or rejected. Telnet processing can transform input, for example by expanding tabs. |
+| `command.name` | The entered exit name or alias used for matching, preserving its case. For `go north`, this is `north`, not `go`. |
+| `command.arguments` | Unavailable: exit arguments are not parsed yet. |
+| `command.truncated`, `command.rejected` | Booleans reporting the input reader's truncation and rejected-character flags. |
+
+Object-valued fields expose `.id`, a canonical UUID string, and `.object`, a
+Lua handle usable with the existing `:property()` API. The ID is the stable
+way to compare identities; handles made by separate accesses need not compare
+equal. A handle does not grant authority. The context and its nested values
+are protected userdata, but Lua code can reassign its own `context` global;
+that does not alter server-held identities or authorization.
+
+An absent value is `nil`. `context:status("field.path")` returns `available`,
+`notApplicable`, `unavailable`, or `withheld`. Unknown fields and status
+paths raise an error.
+Known nested paths can be checked even when their parent is `nil`. A group is
+available if any of its fields are available; otherwise its status reflects
+its unavailable fields, with `withheld` taking precedence over `unavailable`
+and then `notApplicable`. The current exit API does not produce `withheld`,
+but reserves it for future disclosure rules. Values and statuses are
+snapshots; a present `false` or empty string is not an absent value.
+
+Only command dispatch supplies the full command line. Internal test calls that
+invoke movement without command input report command information and origin as
+unavailable rather than inventing it. Direct exit dispatch currently ignores
+words after the first word; `go` matches its whole remaining argument as the
+exit name. This API does not change those rules or implement exit arguments.
 
 `print` captures tab-separated values and a newline; successful output is sent
 only to the invoking connection with control characters stripped. Output is
@@ -574,8 +633,8 @@ current-state authorization with script-owner authority.
   designed, including empty collections and the distinction from `nil`.
 * Output is captured and bounded exactly like JavaScript's; add a message
   service API only if it maps to an existing server service.
-* Do not expose invoker or trigger authority, Java objects, UUID generation
-  or the execution context to scripts.
+* The read-only invocation context exposes identities, not invoker or trigger
+  authority. Do not expose Java objects or UUID generation to scripts.
 
 ### Verification and remaining work
 

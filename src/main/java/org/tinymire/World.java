@@ -11,6 +11,7 @@ interface World {
     record RoomAudience(UUID room, String speaker, List<UUID> recipients) { }
     enum ScriptLanguage { JS, LUA, MUF, MPI }
     record ScriptDraft(UUID id, String name, ScriptLanguage language, String source) { }
+    record CommandInput(String line, boolean truncated, boolean rejected) { }
     enum MoveResult {
         MOVED, NOT_FOUND, AMBIGUOUS, UNAVAILABLE, DENIED,
         SCRIPT, SCRIPT_FAILED, SCRIPT_LIMIT, SCRIPT_BUSY, SCRIPT_TIMEOUT
@@ -27,6 +28,10 @@ interface World {
     MoveOutcome move(UUID actor, String name) throws SQLException;
     default MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride) throws SQLException {
         return requireBuiltinOverride ? new MoveOutcome(MoveResult.NOT_FOUND) : move(actor, name);
+    }
+    default MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride, CommandInput input)
+            throws SQLException {
+        return move(actor, name, requireBuiltinOverride);
     }
     List<String> examine(UUID actor, String target, String pattern) throws SQLException;
     String changeProperty(UUID actor, PropertyCommand command) throws SQLException;

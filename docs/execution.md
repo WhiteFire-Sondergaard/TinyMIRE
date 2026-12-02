@@ -13,6 +13,81 @@ primitives for sections that should not be interrupted. MPI has a more
 limited mechanism, `{delay:}`. These are legacy behaviors to understand;
 they are not a commitment to reproduce the same scheduler or primitives.
 
+### Legacy invocation context: MUF and MPI
+
+The following observations are from the locally available
+`/home/wfire/Tap/Code/muck_master/` source tree, at Git revision
+`2c08baef12b496bf14809cce4d2d71369a0d5e40`, and the separately supplied
+`/home/wfire/Tap/Ingame_Documentation/man.txt` and `mpihelp.txt`. Source paths
+in this subsection are relative to that legacy tree. The manuals, source,
+configuration, and deployed world may differ; these examples are not an
+exhaustive account of every entry point or a TinyMIRE compatibility promise.
+They supplement, rather than replace, the historical-checkout research in
+[extensions](extensions.md#evidence-and-limits) and
+[MPI](mpi.md#evidence-and-scope).
+
+**MUF's initial frame.** `interp` initializes `ME` to the supplied player,
+`LOC` to the supplied location, `TRIGGER` to the supplied source object, and
+`COMMAND` to `match_cmdname`; it pushes `match_args` as the initial stack
+string. It also creates a process ID and records the original source
+separately as `fr->trig` (`src/interp.c:120-217`). These are values provided
+by the particular caller, not an independently typed reason for execution.
+`ME`, `LOC`, `TRIGGER`, and `COMMAND` are writable MUF variables;
+`TRIG` returns the separately recorded original trigger, `PROG` the current
+program, and `CALLER` the previous program in the call stack or the initial
+source for a top-level invocation (`src/p_stack.c:215-239`).
+
+For ordinary cross-program `CALL`, the interpreter keeps the running frame
+and stack, tracks the called program, and copies its per-program variable
+set (`src/interp.c:618-695`). The manual says `ME`, `LOC`, `TRIGGER`, and
+other variables are inherited (`man.txt`, `CALL`). By contrast, `INTERP`
+starts a new interpreter invocation with a caller-supplied program, trigger
+and stack string, and the player's then-current location
+(`src/p_stack.c:569-594`). Those two operations should not be treated as
+equivalent when investigating caller or variable behavior.
+
+| Legacy entry path | Context supplied or observable in the inspected source |
+| --- | --- |
+| Exit linked to a program | The exit invokes the program with the player, player's current location, and exit as source, in foreground mode (`src/move.c:460`). The manual describes `COMMAND` as the matched command or alias and the initial stack string as its arguments (`man.txt`, `COMMAND`). |
+| Property event | For the MUF branch of `propqueue`, the initial stack string is `toparg` and `COMMAND` is `"Queued event."` (`src/timequeue.c:893-901`). For example, movement supplies `"Depart"` for `_depart`, with the old location and the movement exit as trigger (`src/move.c:207-216`). The object bearing the property and the trigger are separate inputs and need not be the same. In this source the shown `propqueue` branch calls `interp` directly in background mode, despite the manual describing these property programs as queued; do not infer timing from the marker alone. |
+| Listener | `listenqueue` schedules a MUF program with `toparg` as its stack string and `"(_Listen)"` as `COMMAND`; it may instead schedule MPI (`src/timequeue.c:932-1016`). The queue restores its saved command and argument before starting MUF (`src/timequeue.c:484-493`). |
+| Explicit `QUEUE` | The primitive schedules the specified program and string with trigger `NOTHING` and command `"Queued Event."`; it uses `LOC` if that variable contains an object, otherwise the player's location (`src/p_misc.c:140-170`). |
+| Autostart | At database load, qualifying autostart programs are compiled; successful compilation also queues a qualifying program with its owner as player, `NOTHING` as location and trigger, `"Startup"` as stack string, and `"Queued Event."` as command (`src/db.c:1383-1389`, `src/compile.c:463-468`). Thus this compilation path is not by itself proof that the server just started. |
+| MPI `{muf:...}` | The supplied MPI argument becomes the MUF stack string; `COMMAND` is the current MPI `how` value followed by `"(MPI)"`. The MPI permission object becomes the MUF source and the player's current location is supplied (`src/mfuns2.c:1286-1310`). This is a string convention, not a separate MUF caller type. |
+| Message-property program | `exec_or_notify` may evaluate MPI in the property text first, then use its result as the MUF stack string and `whatcalled` as `COMMAND`, with the property object as source (`src/look.c:152-205`). |
+
+Capitalization and punctuation above are literal for the cited paths; they
+are not a complete list of marker strings. A program can also run with a
+user-supplied string that resembles a marker. Consequently, checking
+`COMMAND`, the initial stack string, trigger type, or missing location alone
+is not a reliable general-purpose origin test.
+
+**MPI's context.** The parser is supplied a player, message object (`what`),
+permission object (`perms`), explanatory `how` text, and message-type flags
+(`src/msgparse.c:16-29`). The common `do_parse_mesg` wrapper supplies `what`
+as `perms` (`src/msgparse.c:1287-1296`); keep the two concepts distinct
+when analyzing the underlying evaluator. The reference matcher maps `this`
+to `what`, `me` to the player, and `here` to the player's location at
+matching time (`src/msgparse.c:548-560`).
+
+`do_parse_mesg_2` initializes the string variables `how`, `cmd`, and `arg`
+from its `abuf`, `match_cmdname`, and `match_args`, respectively, and
+restores the command and argument globals after parsing
+(`src/msgparse.c:1235-1280`). MPI variables can be shadowed with `with` or
+changed with `set`; they are not immutable provenance. The help describes
+`how` examples such as `"(@desc)"` and command/argument use in exit messages
+(`mpihelp.txt`, `&HOW`, `&CMD`, `&ARG`). Values depend on the caller:
+`PARSEPROP`, for example, accepts the `how` string from MUF
+(`src/p_props.c:687-752`; `man.txt`, `PARSEPROP`).
+
+The timequeue assigns `"(MPIlisten)"`, `"(MPIdelay)"`, or `"(MPIqueue)"`
+as `how` when it evaluates the corresponding queued MPI work, while restoring
+the saved command and argument (`src/timequeue.c:440-460`). The delay
+function saves its current `cmd` and `arg` and listener/public flags
+(`src/mfuns2.c:1240-1255`); see
+[MPI scheduling findings](mpi.md#verified-helpcode-differences-and-compatibility-hazards)
+for the separate question of when its expression is evaluated.
+
 JavaScript and MPI need a shared server-managed execution context and may
 call each other. Processes, callbacks, delayed work, and events must retain
 the appropriate invoker, effective principal, trigger, and request context
@@ -56,7 +131,9 @@ and cleanup actually finish. PostgreSQL property reads also have statement,
 lock, and network timeouts.
 
 An opt-in Lua 5.5.1 adapter uses the same coordinator and property
-authorization with a fresh native state. Its libraries and work budget differ
+authorization with a fresh native state. It exposes a read-only invocation
+snapshot including identities, the exit and available command information;
+see [Lua](lua.md#invocation-context). Its libraries and work budget differ
 from GraalJS; see [Lua](lua.md) for restrictions and limitations.
 
 An unquelled WIZARD can invoke a single enabled, published JavaScript or Lua

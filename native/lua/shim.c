@@ -18,6 +18,7 @@
 #define WORLD_METATABLE "tinymire.world"
 #define HANDLE_METATABLE "tinymire.handle"
 #define PROPERTY_METATABLE "tinymire.property"
+#define CONTEXT_METATABLE "tinymire.context"
 
 typedef struct {
   char uuid[UUID_LENGTH];
@@ -29,6 +30,11 @@ typedef struct {
   char data[];
 } Property;
 
+typedef struct {
+  size_t length;
+  char path[];
+} ContextNode;
+
 struct tinymire_lua {
   lua_State *lua;
   size_t used;
@@ -39,6 +45,8 @@ struct tinymire_lua {
   atomic_int cancelled;
   tinymire_lua_property_reader property_reader;
   void *property_userdata;
+  const struct tinymire_context_field *context_fields;
+  size_t context_count;
   size_t output_length;
   char output[OUTPUT_LIMIT];
   size_t message_length;
@@ -227,6 +235,91 @@ static int world_index(lua_State *L) {
   return 1;
 }
 
+static int context_field_status(tinymire_lua *state, const char *path, size_t length, int *group) {
+  int status = -1;
+  *group = 0;
+  for (size_t i = 0; i < state->context_count; i++) {
+    const struct tinymire_context_field *field = &state->context_fields[i];
+    size_t field_length = strlen(field->path);
+    if (field_length == length && memcmp(field->path, path, length) == 0)
+      return field->status;
+    if (field_length > length && memcmp(field->path, path, length) == 0
+        && field->path[length] == '.') {
+      *group = 1;
+      if (field->status == TINYMIRE_CONTEXT_AVAILABLE) return TINYMIRE_CONTEXT_AVAILABLE;
+      if (field->status > status) status = field->status;
+    }
+  }
+  return status;
+}
+
+static int context_status(lua_State *L) {
+  luaL_checkudata(L, 1, CONTEXT_METATABLE);
+  size_t length;
+  const char *path = luaL_checklstring(L, 2, &length);
+  int group;
+  int status = context_field_status(get_state(L), path, length, &group);
+  static const char *names[] = {"available", "notApplicable", "unavailable", "withheld"};
+  if (status < 0 || status > TINYMIRE_CONTEXT_WITHHELD)
+    return luaL_error(L, "Unknown context field.");
+  lua_pushstring(L, names[status]);
+  return 1;
+}
+
+static void push_context_node(lua_State *L, const char *path, size_t length) {
+  ContextNode *node = lua_newuserdatauv(L, sizeof(*node) + length + 1, 0);
+  node->length = length;
+  memcpy(node->path, path, length);
+  node->path[length] = '\0';
+  luaL_setmetatable(L, CONTEXT_METATABLE);
+}
+
+static int context_index(lua_State *L) {
+  ContextNode *node = luaL_checkudata(L, 1, CONTEXT_METATABLE);
+  size_t length;
+  const char *key = luaL_checklstring(L, 2, &length);
+  if (node->length == 0 && length == 6 && memcmp(key, "status", 6) == 0) {
+    lua_pushcfunction(L, context_status);
+    return 1;
+  }
+  if (length == 0 || node->length + length + 1 > 256 || memchr(key, '.', length) != NULL) {
+    return luaL_error(L, "Unknown context field.");
+  }
+  char path[258];
+  memcpy(path, node->path, node->length);
+  size_t prefix = node->length;
+  if (prefix != 0) path[prefix++] = '.';
+  memcpy(path + prefix, key, length);
+  size_t path_length = prefix + length;
+  tinymire_lua *state = get_state(L);
+  int group;
+  int status = context_field_status(state, path, path_length, &group);
+  if (status < 0) return luaL_error(L, "Unknown context field.");
+  if (status != TINYMIRE_CONTEXT_AVAILABLE) {
+    lua_pushnil(L);
+    return 1;
+  }
+  if (group) {
+    push_context_node(L, path, path_length);
+    return 1;
+  }
+  for (size_t i = 0; i < state->context_count; i++) {
+    const struct tinymire_context_field *field = &state->context_fields[i];
+    if (strlen(field->path) != path_length || memcmp(field->path, path, path_length) != 0) continue;
+    if (field->type == TINYMIRE_CONTEXT_HANDLE) {
+      ObjectHandle *handle = lua_newuserdatauv(L, sizeof(*handle), 0);
+      memcpy(handle->uuid, field->value, UUID_LENGTH);
+      luaL_setmetatable(L, HANDLE_METATABLE);
+    } else if (field->type == TINYMIRE_CONTEXT_BOOLEAN) {
+      lua_pushboolean(L, field->value[0] == '1');
+    } else {
+      lua_pushlstring(L, field->value, field->value_length);
+    }
+    return 1;
+  }
+  return luaL_error(L, "Invalid context field.");
+}
+
 static void add_metatable(lua_State *L, const char *name, lua_CFunction index) {
   luaL_newmetatable(L, name);
   lua_pushcfunction(L, index);
@@ -282,6 +375,11 @@ static int initialize(lua_State *L) {
     (void)lua_newuserdatauv(L, 1, 0);
     luaL_setmetatable(L, WORLD_METATABLE);
     lua_setglobal(L, "world");
+  }
+  if (get_state(L)->context_fields != NULL) {
+    add_metatable(L, CONTEXT_METATABLE, context_index);
+    push_context_node(L, "", 0);
+    lua_setglobal(L, "context");
   }
   return 0;
 }
@@ -344,6 +442,31 @@ int tinymire_lua_set_property_reader(tinymire_lua *state,
   if (state == NULL || state->ran || reader == NULL) return TINYMIRE_LUA_INVALID;
   state->property_reader = reader;
   state->property_userdata = userdata;
+  return TINYMIRE_LUA_OK;
+}
+
+int tinymire_lua_set_context(tinymire_lua *state,
+    const struct tinymire_context_field *fields, size_t count) {
+  if (state == NULL || state->ran || fields == NULL || count == 0
+      || count > 128 || state->property_reader == NULL) return TINYMIRE_LUA_INVALID;
+  for (size_t i = 0; i < count; i++) {
+    const struct tinymire_context_field *field = &fields[i];
+    if (field->path == NULL || field->path[0] == '\0'
+        || strlen(field->path) > 256 || field->type < TINYMIRE_CONTEXT_STRING
+        || field->type > TINYMIRE_CONTEXT_BOOLEAN || field->status < TINYMIRE_CONTEXT_AVAILABLE
+        || field->status > TINYMIRE_CONTEXT_WITHHELD
+        || (field->status == TINYMIRE_CONTEXT_AVAILABLE && field->value == NULL)
+        || (field->status == TINYMIRE_CONTEXT_AVAILABLE && field->type == TINYMIRE_CONTEXT_HANDLE
+            && field->value_length != UUID_LENGTH)
+        || (field->status == TINYMIRE_CONTEXT_AVAILABLE && field->type == TINYMIRE_CONTEXT_BOOLEAN
+            && (field->value_length != 1 || (field->value[0] != '0' && field->value[0] != '1'))))
+      return TINYMIRE_LUA_INVALID;
+    for (size_t j = 0; j < i; j++) {
+      if (strcmp(field->path, fields[j].path) == 0) return TINYMIRE_LUA_INVALID;
+    }
+  }
+  state->context_fields = fields;
+  state->context_count = count;
   return TINYMIRE_LUA_OK;
 }
 

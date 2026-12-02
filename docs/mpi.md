@@ -93,6 +93,12 @@ An invocation supplies variables including `how`, `cmd`, and `arg`.
 variable. `func` defines an invocation-local function through the macro
 mechanism. The old implementation uses global/static variable, function, and
 evaluation state; that is unsuitable as a concurrency model for TinyMIRE.
+For detailed context values and cross-language entry paths checked against the
+newer legacy tree, see
+[legacy invocation context](execution.md#legacy-invocation-context-muf-and-mpi).
+The agreed cross-language direction, including MPI's familiar naming and
+compatibility concerns, is in
+[invocation context direction](extensions.md#invocation-context-direction).
 
 Macros are text templates, not ordinary functions with already evaluated
 values. In a macro body, `{:1}` through `{:9}` are replaced with the

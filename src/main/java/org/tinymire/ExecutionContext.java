@@ -9,16 +9,21 @@ import java.util.UUID;
 
 /** Server-owned identity and source snapshot for a single initial invocation. */
 final class ExecutionContext {
-    record Process(UUID id, UUID invoker, UUID trigger) { }
+    record Process(UUID id, UUID invoker, UUID trigger, UUID location) { }
     record Revision(UUID script, UUID id, World.ScriptLanguage language, String source) { }
     record Frame(UUID principal, Revision revision) { }
+    record Command(World.CommandInput input, String matchedName) { }
 
     private final Process process;
     private final Frame frame;
+    private final Command command;
+    private final boolean exitInvocation;
 
-    private ExecutionContext(Process process, Frame frame) {
+    private ExecutionContext(Process process, Frame frame, Command command, boolean exitInvocation) {
         this.process = process;
         this.frame = frame;
+        this.command = command;
+        this.exitInvocation = exitInvocation;
     }
 
     Process process() {
@@ -29,11 +34,35 @@ final class ExecutionContext {
         return frame;
     }
 
+    Command command() {
+        return command;
+    }
+
+    boolean exitInvocation() {
+        return exitInvocation;
+    }
+
     static ExecutionContext start(Connection connection, UUID invoker, UUID script, UUID trigger)
+            throws SQLException {
+        return start(connection, invoker, script, trigger, null, false);
+    }
+
+    static ExecutionContext start(Connection connection, UUID invoker, UUID script, UUID trigger, Command command,
+            boolean exitInvocation)
             throws SQLException {
         Objects.requireNonNull(invoker, "invoker");
         Objects.requireNonNull(script, "script");
         ExperimentalWorld.requirePersona(connection, invoker, false);
+        UUID location;
+        try (PreparedStatement query = connection.prepareStatement("SELECT location_id FROM objects WHERE id=?")) {
+            query.setObject(1, invoker);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) {
+                    throw new IllegalArgumentException("Execution invoker does not exist.");
+                }
+                location = rows.getObject(1, UUID.class);
+            }
+        }
         if (trigger != null) {
             try (PreparedStatement query = connection.prepareStatement(
                     "SELECT 1 FROM objects WHERE id=? AND object_type <> 'USER'")) {
@@ -68,8 +97,8 @@ final class ExecutionContext {
                 requirePrincipal(connection, principal);
                 Revision revision = new Revision(script, revisionId,
                         World.ScriptLanguage.valueOf(rows.getString(4)), rows.getString(5));
-                return new ExecutionContext(new Process(UUID.randomUUID(), invoker, trigger),
-                        new Frame(principal, revision));
+                return new ExecutionContext(new Process(UUID.randomUUID(), invoker, trigger, location),
+                        new Frame(principal, revision), command, exitInvocation);
             }
         }
     }

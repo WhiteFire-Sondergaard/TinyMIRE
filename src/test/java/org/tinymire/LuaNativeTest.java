@@ -3,9 +3,12 @@ package org.tinymire;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
+import static org.tinymire.LuaNative.ContextStatus.*;
+import static org.tinymire.LuaNative.ContextType.*;
 
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -56,6 +59,47 @@ public class LuaNativeTest {
         }, lua.new Cancellation());
         assertEquals(result.message(), LuaNative.OK, result.status());
         assertEquals("first\tcaf\u00e9\n", result.output());
+    }
+
+    @Test
+    public void contextProvidesReadOnlyValuesHandlesAndAvailability() {
+        String id = "01234567-89ab-cdef-0123-456789abcdef";
+        List<LuaNative.ContextField> fields = List.of(
+                new LuaNative.ContextField("origin.kind", "command", STRING, AVAILABLE),
+                new LuaNative.ContextField("initiator.id", id, STRING, AVAILABLE),
+                new LuaNative.ContextField("initiator.object", id, HANDLE, AVAILABLE),
+                new LuaNative.ContextField("command.line", "  run caf\u00e9", STRING, AVAILABLE),
+                new LuaNative.ContextField("command.empty", "", STRING, AVAILABLE),
+                new LuaNative.ContextField("command.truncated", "0", BOOLEAN, AVAILABLE),
+                new LuaNative.ContextField("command.arguments", null, STRING, UNAVAILABLE),
+                new LuaNative.ContextField("invocation.caller.id", null, STRING, NOT_APPLICABLE),
+                new LuaNative.ContextField("invocation.caller.object", null, HANDLE, NOT_APPLICABLE),
+                new LuaNative.ContextField("event", null, STRING, WITHHELD));
+        LuaNative.Result result = lua.execute("""
+                assert(context.origin.kind == 'command')
+                assert(context.initiator.id == '01234567-89ab-cdef-0123-456789abcdef')
+                assert(context.initiator.object:property('/ok').value == 'read')
+                assert(context.command.line == '  run caf\\195\\169')
+                assert(context.command.empty == '' and context:status('command.empty') == 'available')
+                assert(context.command.truncated == false)
+                assert(context.command.arguments == nil)
+                assert(context:status('command.arguments') == 'unavailable')
+                assert(context.invocation == nil)
+                assert(context:status('invocation.caller.id') == 'notApplicable')
+                assert(context.event == nil and context:status('event') == 'withheld')
+                assert(context:status('initiator') == 'available')
+                assert(not pcall(function() return context:status('command.typo') end))
+                assert(not pcall(function() return context.command.typo end))
+                assert(not pcall(function() context.initiator.id = 'forged' end))
+                assert(not pcall(function() rawset(context.command, 'line', 'forged') end))
+                print('ok')
+                """, (target, path) -> {
+            assertEquals(UUID.fromString(id), target);
+            assertEquals("/ok", path);
+            return Optional.of(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.STRING, "read"));
+        }, lua.new Cancellation(), fields);
+        assertEquals(result.message(), LuaNative.OK, result.status());
+        assertEquals("ok\n", result.output());
     }
 
     @Test(timeout = 10000)

@@ -73,6 +73,10 @@ These are not all requirements for the first runtime slice. The mapping below
 separates language facilities from server capabilities and identifies
 dependencies and dangerous operations.
 
+For the current legacy checkout's MUF invocation variables, caller behavior,
+and concrete exit, event, startup, and MPI entry paths, see
+[legacy invocation context](execution.md#legacy-invocation-context-muf-and-mpi).
+
 ## MUF-to-extension capability map
 
 The legacy names in the tables are source evidence, not proposed extension
@@ -227,6 +231,47 @@ to side effects on failure. Different engines may enforce limits differently;
 none should be assumed safe merely because another one passed its tests.
 Publication, dependencies, and API versions must identify both language and
 revision. These are design requirements, not implemented cross-language APIs.
+
+### Invocation context direction
+
+The server creates the authoritative context and each language exposes an
+idiomatic read-only view. Distinguish the root origin from the immediate
+invocation and make both easy to inspect. A bounded causal chain should
+preserve intervening steps when available and indicate truncation; scheduling
+must not imply that an old connection remains live. Define propagation,
+disclosure and authority separately for each future event, call and job.
+
+Use descriptive grouped names in Lua and JavaScript. Lua object references
+offer a stable ID and a convenient handle; a handle grants no authority.
+The Lua prototype exposes a `context` global now; future named entry points
+may also receive the same view as an argument. JavaScript exposure, its
+object-reference presentation, and named entry points are not implemented.
+
+For unavailable fields, Lua uses `nil` and JavaScript should use `null`, with
+a separate status query distinguishing `notApplicable`, `unavailable`, and
+`withheld` where disclosure permits. `available` includes values such as
+`false` and the empty string. A status lookup of an invalid field is an error,
+not an unavailable result; known nested fields can be queried even if their
+parent is absent. If revealing that a value is withheld would itself disclose
+restricted information, return a non-disclosing status instead. Values and
+statuses describe a server-supplied snapshot, not guest-supplied authority.
+See the [implemented Lua contract](lua.md#invocation-context) for its current
+fields and limitations.
+
+For command invocations, retain the accepted full input line, the entered
+name or alias matched to the exit, and the separately parsed argument text.
+Do not reconstruct a full line from normalized fields. Distinguish incomplete
+or unavailable input and avoid automatically propagating or logging private
+text. Exit argument parsing is future work; the current Lua API reports
+arguments as unavailable.
+
+MPI should retain legacy context variables and reference meanings. New
+context operations should use short, familiar names such as `origin`,
+`caller`, `trigger`, `program`, and `event`, without equating MPI's `this`
+with a potentially different event trigger or reusing `how` for a new
+meaning. New built-in names can shadow existing MPI macros and require a
+compatibility review. MPI syntax, missing-value representation, object
+references and projection of future contexts remain open.
 
 ### Entry points, libraries, and ergonomics
 

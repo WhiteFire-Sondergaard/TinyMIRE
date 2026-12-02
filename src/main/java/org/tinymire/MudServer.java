@@ -279,7 +279,7 @@ final class MudServer implements Closeable {
                     ? COMMANDS.hasProtectedCandidate(verb)
                     : !COMMANDS.overridable(match.command());
             if (!protectedBuiltin) {
-                if (tryMove(player, verb, COMMANDS.isExactMatch(verb))) {
+                if (tryMove(player, verb, COMMANDS.isExactMatch(verb), input)) {
                     return true;
                 }
             }
@@ -325,7 +325,7 @@ final class MudServer implements Closeable {
                 if (argument.isEmpty()) {
                     player.sendLine("Go where?");
                 } else {
-                    move(player, argument);
+                    move(player, argument, input);
                 }
                 break;
             case "say":
@@ -615,15 +615,17 @@ final class MudServer implements Closeable {
         }
     }
 
-    private void move(Player player, String exit) throws IOException {
-        if (!tryMove(player, exit, false)) {
+    private void move(Player player, String exit, TelnetConnection.InputLine input) throws IOException {
+        if (!tryMove(player, exit, false, input)) {
             player.sendLine("No such exit here.");
         }
     }
 
-    private boolean tryMove(Player player, String exit, boolean requireBuiltinOverride) throws IOException {
+    private boolean tryMove(Player player, String exit, boolean requireBuiltinOverride,
+            TelnetConnection.InputLine input) throws IOException {
         try {
-            World.MoveOutcome outcome = world.move(player.actor, exit, requireBuiltinOverride);
+            World.MoveOutcome outcome = world.move(player.actor, exit, requireBuiltinOverride,
+                    new World.CommandInput(input.text(), input.truncated(), input.rejected()));
             switch (outcome.result()) {
                 case MOVED -> showRoom(player);
                 case NOT_FOUND -> {
