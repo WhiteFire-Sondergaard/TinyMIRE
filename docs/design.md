@@ -115,10 +115,10 @@ against private-message interception would all need design. The current
 starter implements only a small fixed command switch.
 
 TinyMUCK normally leaves a bare line rather than displaying a prompt, and
-recognizes exit names without requiring a `go` prefix. Preserve these behaviors
-as considerations for future command dispatch. A customizable JavaScript shell
-could optionally provide a prompt, but its design remains open. The current
-prototype displays no prompt and requires `go <exit>`.
+recognizes exit names without requiring a `go` prefix. The current prototype
+checks current-room exits before built-in commands and retains `go <exit>` as a
+legacy form. It displays no prompt. A customizable JavaScript shell could
+optionally provide a prompt, but its design remains open.
 
 ## Import and compatibility
 

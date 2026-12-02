@@ -273,6 +273,9 @@ final class MudServer implements Closeable {
         if (verb.isEmpty()) {
             return true;
         }
+        if (player.actor != null && tryMove(player, verb)) {
+            return true;
+        }
         CommandMatcher.Result match = COMMANDS.match(verb);
         switch (match.status()) {
             case UNKNOWN -> {
@@ -606,11 +609,19 @@ final class MudServer implements Closeable {
     }
 
     private void move(Player player, String exit) throws IOException {
+        if (!tryMove(player, exit)) {
+            player.sendLine("No such exit here.");
+        }
+    }
+
+    private boolean tryMove(Player player, String exit) throws IOException {
         try {
             World.MoveOutcome outcome = world.move(player.actor, exit);
             switch (outcome.result()) {
                 case MOVED -> showRoom(player);
-                case NOT_FOUND -> player.sendLine("No such exit here.");
+                case NOT_FOUND -> {
+                    return false;
+                }
                 case AMBIGUOUS -> player.sendLine("More than one exit has that name.");
                 case UNAVAILABLE -> player.sendLine("That exit has no supported destination.");
                 case DENIED -> player.sendLine("The experimental policy denied that move.");
@@ -626,9 +637,11 @@ final class MudServer implements Closeable {
                 case SCRIPT_BUSY -> player.sendLine("The script execution limit is reached; try again later.");
                 case SCRIPT_TIMEOUT -> player.sendLine("Script exceeded its wall-clock deadline; see server log.");
             }
+            return true;
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to move in experimental world", e);
             player.sendLine("Unable to move; see server log.");
+            return true;
         }
     }
 

@@ -16,6 +16,12 @@ commands may do so.
 The explicit alias `@c` continues to mean `@create`; `@ca` abbreviates
 `@capability`.
 
+After connecting, the first word of each input line is checked against exits
+in the current room before it is matched as a built-in command. An exit takes
+precedence when its name or alias exactly matches, including when that input
+would otherwise match a built-in prefix. If no exit matches, normal built-in
+matching applies.
+
 | Command | Availability |
 | --- | --- |
 | `help` | Before and after connecting |
@@ -86,8 +92,9 @@ go north
 
 Moves through an exit in the current room and displays the destination room.
 Exit names or any semicolon-separated aliases must match exactly, ignoring case;
-the `go` command is currently required rather than entering the exit name
-alone. Movement persists across reconnects.
+the `go` command is also available for legacy command-line use. Exits can
+instead be entered directly by name; exit lookup takes precedence over built-in
+commands. Movement persists across reconnects.
 
 Single links to rooms and `HOME` work. An unquelled WIZARD can also run a
 single linked, enabled script with a published JavaScript or enabled Lua

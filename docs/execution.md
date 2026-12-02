@@ -137,7 +137,11 @@ particular retry, delivery, or restart guarantee has been chosen.
 
 ## Command dispatch
 
-The possibility of a shell-like command layer, including its relationship to
-exit lookup and legacy `game.c` behavior, is recorded in [design](design.md).
-Dispatch, event handling, and scheduling need to preserve command privacy and
-the same authorization boundaries across both user commands and scripts.
+After a persona connects, dispatch checks the first word against exits in the
+current room before matching built-in commands; a matching exit takes
+precedence. If no exit matches, built-ins use their normal exact-name, alias,
+and prefix rules. The explicit `go <exit>` built-in remains available. This
+preserves the basic legacy exit-first flow without introducing the proposed
+shell-like command layer. Future dispatch, event handling, and scheduling still
+need to preserve command privacy and the same authorization boundaries across
+both user commands and scripts.

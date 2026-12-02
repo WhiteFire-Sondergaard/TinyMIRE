@@ -110,6 +110,32 @@ public class MudServerTest {
     }
 
     @Test(timeout = 10000)
+    public void exitsTakePrecedenceAndBuiltinsAndGoRemainAvailable() throws Exception {
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), new TestWorld("look"));
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            command(client, "connect Test ignored");
+            assertTrue(command(client, "look").contains("Exit matched."));
+            assertTrue(command(client, "help").contains("Commands: help, look, go"));
+            assertTrue(command(client, "go north").contains("Room: Test room"));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
+    @Test(timeout = 10000)
     public void emitsNoPromptAfterWelcomeCommandsOrMessages() throws Exception {
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), new TestWorld());
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -373,6 +399,15 @@ public class MudServerTest {
 
     private static final class TestWorld implements World {
         private final UUID persona = UUID.randomUUID();
+        private final String exitName;
+
+        private TestWorld() {
+            this(null);
+        }
+
+        private TestWorld(String exitName) {
+            this.exitName = exitName;
+        }
 
         @Override
         public boolean isAddressBlocked(InetAddress address) {
@@ -391,7 +426,11 @@ public class MudServerTest {
 
         @Override
         public MoveOutcome move(UUID actor, String name) {
+            if (name.equals(exitName)) {
+                return new MoveOutcome(MoveResult.SCRIPT, "Exit matched.", "");
+            }
             return new MoveOutcome(switch (name) {
+                case "north" -> MoveResult.MOVED;
                 case "busy" -> MoveResult.SCRIPT_BUSY;
                 case "timeout" -> MoveResult.SCRIPT_TIMEOUT;
                 default -> MoveResult.NOT_FOUND;
