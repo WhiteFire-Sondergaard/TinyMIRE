@@ -1,9 +1,11 @@
 # Lua as an extension language: preliminary evaluation
 
-**Status:** Research and small local probes, not a runtime integration or a
-decision to replace JavaScript. The only implemented script runtime remains
+**Status:** Research and a standalone native probe, not a runtime integration
+or a decision to replace JavaScript. The only implemented script runtime remains
 the [experimental GraalJS runtime](javascript.md). The language-neutral API
-and authority requirements are in [extensions](extensions.md).
+and authority requirements are in [extensions](extensions.md). The plan for
+an experimental in-server Lua runtime is in
+[server integration](#server-integration-plan-and-handoff).
 
 ## Assessment
 
@@ -102,6 +104,87 @@ describes count events while executing Lua functions. Wall-clock or process
 supervision, or a separately bounded implementation of pattern operations,
 is still necessary. This probe does not establish how LuaJ, Luau, or any
 other implementation behaves.
+
+### Patched Lua 5.5.1 probe
+
+The standalone experiment under [`native/lua/`](../native/lua/) downloads the exact Lua 5.5.1
+source archive and verifies the SHA-256 published by Lua before applying
+[`pattern-budget.patch`](../native/lua/pattern-budget.patch). Run
+`make -C native/lua test` on Linux with a C
+compiler, make, curl, sha256sum, patch, tar and timeout installed. It builds
+under `target/lua-probe/`; it does not connect to a world or Java. The Lua
+source's MIT notice is reproduced in [`LUA-LICENSE`](../native/lua/LUA-LICENSE). The probe opens
+all standard libraries and runs fixed test programs: it is **not a sandbox**
+and must not be used to execute arbitrary scripts.
+
+The patch changes `lstrlib.c` and `lgc.c`. In `lstrlib.c` it charges a shared
+counter for VM hooks and selected matcher work,
+including pattern scans, backtracking, balanced matches, character classes,
+capture comparisons and plain searches. It deliberately replaces the native
+plain-search implementation with a metered byte-by-byte search, so plain
+search performance may differ substantially from stock Lua. It also meters
+replacement and capture copying in `gsub` and other matching paths. This is
+an experimental patch, not proof that every native operation is bounded.
+
+With a 500,000-unit shared budget and an 8 MiB Lua-allocation ceiling on the
+local Linux x86-64 build, the tests passed for normal matching,
+`find`, `match`, `gmatch`, `gsub`, pathological plain search, protected calls,
+two coroutine cases, an allocation ceiling, and a to-be-closed variable when
+the instruction budget expires. The allocator measured Lua-requested bytes
+only. Repeated hook errors and the shared counter terminated the tested
+protected-call and coroutine programs; per-coroutine hook state and other
+cleanup cases still need more investigation.
+
+**Finalizers.** Stock Lua 5.5.1's `GCTM` in `src/lgc.c` sets
+`L->allowhook = 0` while running a `__gc` finalizer, so an instruction hook
+does not bound a script-supplied finalizer. The probe confirmed this against
+unpatched Lua: a two-million-iteration table finalizer finished although the
+same loop exceeds the hook budget. A malicious infinite finalizer could
+therefore occupy a server thread, including during automatic collection or
+state closure.
+
+The patch therefore changes `lgc.c` in two places:
+
+* `luaC_checkfinalizer` does not register **tables** for finalization. Scripts
+  can only create tables; userdata comes from C code. Lua libraries and the
+  host keep finalizers on userdata (for example `luaL_Buffer` boxes, which
+  need `__gc` to release their memory), so those still work. Registration is
+  silent, matching Lua's existing rule that an object without `__gc` when its
+  metatable is set is never finalized, so `setmetatable({}, {__gc = f})` does
+  not raise an error.
+* `GCTM` calls a finalizer only if it is a C function. A Lua closure, or a
+  non-function value that could resolve through `__call`, is skipped. This
+  covers a host metatable that is exposed to scripts and then given a Lua
+  `__gc`.
+
+The probe checks that bounded and infinite script finalizers never run, that
+`__index`, `__close` and `__metatable` still behave normally, and that
+host userdata with a native `__gc` is finalized during explicit and automatic
+collection and state closure after instruction exhaustion or allocation
+failure. A deliberately leaked host metatable no longer lets a script run a
+Lua finalizer, but it does let a script **replace or skip** the native one,
+which could leak the host resource. Normal operation therefore still requires
+never exposing a host metatable, in addition to the `__metatable` field. The
+probe also removes the `debug`, `package`, `require` and `io` globals. It
+passed normally and under address and undefined-behavior sanitizers on this
+machine; ThreadSanitizer crashed at startup even on a minimal C11 thread
+program here, so a data-race check is untested.
+
+This is **not** a complete argument that finalizers are safe. A C-function
+finalizer that calls back into Lua, such as a library function applied to an
+object with a `__call` metamethod, would run guest code with hooks disabled.
+Scripts cannot attach a C finalizer to a table, nor change one on a protected
+host userdata, but that relies on no other path exposing a metatable. Host
+finalizers must also not run guest code or block. This remains a narrow
+fixed-program experiment, not a reviewed sandbox.
+
+The [upstream Lua 5.5.1 bug list](https://www.lua.org/bugs.html#5.5.1)
+also includes reports involving weak tables during emergency collection and
+error formatting with finalizers. Their relevance and fixes must be evaluated
+against the actual restricted build. The patch has not been subjected
+to comprehensive differential or fuzz testing, and no FFM binding, server
+integration, API, shared admission control or external cancellation has been
+implemented. Existing JavaScript execution is unchanged.
 
 The earlier [JavaScript measurements](javascript.md#javascript-runtime-evaluation)
 include both fresh processes and warm-host tests, different versions and
@@ -258,3 +341,171 @@ catchable errors, coroutines, allocation failures, denied host operations,
 blocked calls, cancellation, worker cleanup and crash recovery. Inspect the
 exact runtime and distribution licenses. Keep authority and the published
 revision contract identical across language adapters.
+
+## Server integration plan and handoff
+
+**Status:** Direction chosen, nothing integrated. The maintainer decided to
+pursue Lua as an experimental in-server language, partly because the admin
+community is interested in it, while **keeping the GraalJS runtime unchanged**.
+The chosen approach is Lua 5.5.1 built from the verified upstream archive plus
+the maintained [patch](../native/lua/pattern-budget.patch), called from Java 25
+through the foreign function and memory (FFM) API and a small C shim. LuaJava
+was rejected because it does not expose `lua_sethook` or `lua_setallocf`.
+Maintaining the patch across the infrequent Lua releases was accepted. Earlier
+chat summaries and any session notes outside the repository that predate this
+document are not evidence; the numbers here are the only measurements.
+
+### What exists
+
+* [`native/lua/`](../native/lua/): `source.mk` pins the version and SHA-256,
+  `pattern-budget.patch` modifies `lstrlib.c` and `lgc.c`, `probe.c` is a C
+  harness, `Makefile` builds it under `target/lua-probe/`. Run
+  `make -C native/lua test`. For sanitizers use
+  `make -C native/lua -W probe.c CFLAGS='-O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer' test`
+  (`-W probe.c` forces a rebuild). All probe cases passed in both
+  configurations on Linux x86-64 with GCC; ThreadSanitizer did not run here.
+* `probe.c` is the reference for the intended native behavior: an allocator
+  ceiling in `lua_newstate`, one shared budget consumed by a count hook and by
+  `tinymire_pattern_step` calls from the patched matcher, a persistent
+  exhausted flag that re-arms the hook at one instruction, an atomic cancel
+  flag checked by both, protected host userdata, and cross-thread
+  cancellation of a running state. Budget units (1 per matcher step, 1000 per
+  hook call) and the limits (500,000 units, 8 MiB) are arbitrary probe values,
+  **not calibrated** to the JavaScript runtime's one-second CPU limit.
+* The probe opens every standard library and then removes globals. It is not
+  the sandbox to ship; see below.
+
+### Known gaps to close in the native layer
+
+1. **Library whitelist.** Do not call `luaL_openlibs`. Open only the base
+   library (then remove `dofile`, `loadfile`, `load` unless deliberately
+   restricted to text chunks and a fixed environment, `collectgarbage`, and
+   `print`, replacing the last with a bounded host writer), plus `string`,
+   `table`, `math`, `utf8` and `coroutine`. Do not open `io`, `os`, `package`
+   or `debug`. Load the script with mode `"t"` so binary chunks are refused,
+   and remove `string.dump`. Decide on `coroutine.close`: upstream's
+   [bug list](https://www.lua.org/bugs.html#5.5.1) has open 5.5.1 reports.
+2. **Other unmetered C loops.** Only the matcher is metered. Review and test
+   `string.rep`, `string.format`, `string.pack`/`unpack`, `table.concat`,
+   `table.sort`, `table.unpack`, `table.move`, `utf8` functions and large
+   concatenations for CPU that an instruction hook cannot see. The allocator
+   ceiling bounds memory, not time. Meter them in the patch or limit their
+   arguments.
+3. **Coroutines.** Hooks are per Lua thread and copied at creation. The probe
+   covers one coroutine created after the hook was set and one resumed after
+   exhaustion. Add cases for coroutines created and resumed in loops, errors
+   crossing `coroutine.wrap`, and `coroutine.close`; or remove the library.
+4. **Finalizers.** The `lgc.c` rules above must hold. Host finalizers must not
+   run guest code or block. Prefer host handles that need no finalizer at all.
+5. **Native cancellation and failure.** A pattern or library call inside C
+   cannot be interrupted except through budget checks. The only hard stop for
+   anything else is a wall deadline that abandons the state. A native crash
+   takes down the JVM; consider that accepted for the experiment, but say so.
+   `lua_close` also needs bounded time and must run on the executing thread.
+6. **Data-race check.** Re-run the cancellation tests under ThreadSanitizer on
+   a machine where it works.
+
+### FFM boundary rules
+
+* A Lua state is single-threaded. Create, run and close each state on one
+  platform thread, as `JavaScriptRuntime` does with its `script-execution`
+  thread, and signal cancellation only through an atomic flag in the shim.
+* Never let a Lua error unwind (`longjmp`) through a JVM frame, and never let
+  a Java exception unwind through Lua. Host functions exposed to Lua should be
+  C functions in the shim that call a Java upcall, copy the result, return a
+  status, and **raise the Lua error from C** afterwards. Catch every Java
+  exception in the upcall and convert it to a status code.
+* Use `lua_pcall` from the shim for the entry point and return a status and
+  bounded message to Java. Copy strings into native or Java memory before the
+  state is closed.
+* The shim owns the allocator accounting, budget, cancel flag, output buffers
+  and upcall stubs. Keep the exported C surface small (create, run, cancel,
+  close, and a status/message reader) and give every native resource a single
+  owner with a deterministic close in a `finally`.
+* Run with native access enabled deliberately: Java 25 warns or restricts
+  FFM use otherwise. Verify and document the mechanism (for an executable JAR,
+  the `Enable-Native-Access` manifest attribute; for tests, Surefire
+  `argLine`).
+* Packaging is **Linux x86-64 only at first**, built with `make` and loaded
+  from a configured path. Decide how Maven builds it without adding a
+  proprietary or unreviewed plugin, and review any build plugin's license.
+  The packaged result must include `LUA-LICENSE`. Fail startup clearly when
+  the library is missing, and keep JavaScript working when Lua is not built.
+
+### Server touchpoints
+
+* `World.ScriptLanguage` (`World.java`) lacks `LUA`; `script_language_enum` in
+  `src/main/resources/db/schema.sql` also needs it, with a new migration file
+  for existing disposable databases (`ALTER TYPE ... ADD VALUE`, which cannot
+  be used in the same transaction that adds it) and an entry in
+  [usage](usage.md). Update the schema comment that calls JavaScript the
+  primary engine only if the maintainer decides so.
+* `ExperimentalWorld.move` hard-codes `revision.language::text = 'JS'` in its
+  SQL, so a Lua revision is reported as unavailable. Dispatch on the pinned
+  revision's language instead, and keep the existing transaction-lock and
+  authorization order. `ExecutionContext` already snapshots the language.
+* `JavaScriptRuntime` bundles admission, the wall deadline, cancellation and
+  the GraalJS context. Extract the shared parts (the `script.maxConcurrent`
+  semaphore, `script.wallSeconds` deadline, slot release only after cleanup,
+  and the `BusyException`/`DeadlineException` types, currently nested in
+  `JavaScriptRuntime` and caught in `ExperimentalWorld.move`) so one limit
+  applies across languages. Map Lua budget, memory and failure results to
+  the existing `MoveResult` values (`SCRIPT_LIMIT`, `SCRIPT_FAILED`,
+  `SCRIPT_BUSY`, `SCRIPT_TIMEOUT`); `MudServer.move` already messages them.
+  Keep the 16 KiB output limits and the control-character stripping that
+  `MudServer.sendScriptOutput` applies.
+* **No command can currently change a draft's language.** `@program #create`
+  uses the schema default (`JS`), `ScriptEditor.language` is final and
+  `saveScript` just writes it back. Decide a command (for example
+  `@program #language <script>=<JS|LUA>` authorized as `edit_script`) or
+  editor command, and update [built-in commands](builtin-commands.md).
+  Publishing already copies the draft's language into the immutable revision.
+* Publishing does no syntax validation for JavaScript
+  ([built-in commands](builtin-commands.md)); do not add Lua validation unless
+  it is cheap and bounded, since compiling untrusted source is itself work.
+* Tests live in `ExperimentalWorldIntegrationTest` (JS cases around the
+  `javaScript...` tests) and need a disposable database through
+  `TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG`; `MudServerTest` has a stub `World`.
+  Native tests should run without PostgreSQL where possible. The repository
+  `database.properties` is Git-ignored and may point at a real world: **never
+  use it**, and there is no `database.test.properties` yet, so ask the
+  maintainer for a disposable test database before running integration tests.
+
+### Proposed first Lua API
+
+Parity with the JavaScript API first, shaped for method syntax. These names
+are proposals. All access goes through the same
+`ExperimentalWorld.readScriptProperty(execution, id, path)` and so the same
+current-state authorization with script-owner authority.
+
+* A global `world` host object. `world:object(uuid)` validates a canonical
+  UUID string and returns a **handle**: opaque userdata holding only the UUID,
+  with a protected metatable (`__metatable`), no `__gc` and no mutable
+  state. A handle grants no authority; each call authorizes the target.
+* `handle:property(path)` returns `nil` when absent, otherwise a read-only
+  property object with `type` and textual `value`, as in
+  [JavaScript](javascript.md#current-experimental-api). Denial is a catchable
+  Lua error with the same generic message.
+* Defer arrays, dictionaries and typed values until the Lua representation is
+  designed: table is the main objection to Lua here, so keep empty
+  collections, `nil` and array/dictionary distinction explicit before
+  exposing them.
+* Output is captured and bounded exactly like JavaScript's; add a message
+  service API only if it maps to an existing server service.
+* Do not expose invoker or trigger authority, Java objects, UUID generation
+  or the execution context to scripts.
+
+### Verification before calling it working
+
+Cover, with disposable fixtures only: a published Lua revision running through
+a single-script exit as an unquelled WIZARD and denied for others; a pinned
+revision continuing after the draft changes; property read success, absence,
+denial, revoked principal and invalid UUID; budget exhaustion, allocation
+failure, deep recursion, pathological patterns through `find`, `match`,
+`gmatch` and `gsub`; protected-call retry loops; coroutines; output limits;
+wall-deadline timeout while the native state is running and while a host call
+is blocked; admission rejection and slot release after failure; repeated
+create/close cycles for leaks; and that every existing JavaScript test still
+passes. Then update [usage](usage.md), [execution](execution.md),
+[extensions](extensions.md), [built-in commands](builtin-commands.md) and the
+README status sentence.

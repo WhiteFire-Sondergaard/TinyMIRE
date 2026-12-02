@@ -1,0 +1,252 @@
+--- a/src/lgc.c	2026-07-24 03:23:06.000000000 -0700
++++ b/src/lgc.c	2026-12-01 18:15:27.175969953 -0800
+@@ -972,7 +972,8 @@
+   lua_assert(!g->gcemergency);
+   setgcovalue(L, &v, udata2finalize(g));
+   tm = luaT_gettmbyobj(L, &v, TM_GC);
+-  if (!notm(tm)) {  /* is there a finalizer? */
++  /* TinyMIRE: finalizers run with hooks disabled, so only call C functions */
++  if (!notm(tm) && (ttislcf(tm) || ttisCclosure(tm))) {  /* is there a finalizer? */
+     TStatus status;
+     lu_byte oldah = L->allowhook;
+     lu_byte oldgcstp  = g->gcstp;
+@@ -1069,6 +1070,7 @@
+   global_State *g = G(L);
+   if (tofinalize(o) ||                 /* obj. is already marked... */
+       gfasttm(g, mt, TM_GC) == NULL ||    /* or has no finalizer... */
++      novariant(o->tt) == LUA_TTABLE ||   /* TinyMIRE: or is a script-creatable table */
+       (g->gcstp & GCSTPCLS))                   /* or closing state? */
+     return;  /* nothing to be done */
+   else {  /* move 'o' to 'finobj' list */
+--- a/src/lstrlib.c	2026-07-24 03:23:07.000000000 -0700
++++ b/src/lstrlib.c	2026-12-01 18:15:27.174319579 -0800
+@@ -356,6 +356,7 @@
+ #define CAP_UNFINISHED	(-1)
+ #define CAP_POSITION	(-2)
+ 
++extern void tinymire_pattern_step (lua_State *L, size_t cost);
+ 
+ typedef struct MatchState {
+   const char *src_init;  /* init of source string */
+@@ -412,6 +413,7 @@
+     case '[': {
+       if (*p == '^') p++;
+       do {  /* look for a ']' */
++        tinymire_pattern_step(ms->L, 1);
+         if (l_unlikely(p == ms->p_end))
+           luaL_error(ms->L, "malformed pattern (missing ']')");
+         if (*(p++) == L_ESC && p < ms->p_end)
+@@ -446,13 +448,14 @@
+ }
+ 
+ 
+-static int matchbracketclass (int c, const char *p, const char *ec) {
++static int matchbracketclass (MatchState *ms, int c, const char *p, const char *ec) {
+   int sig = 1;
+   if (*(p+1) == '^') {
+     sig = 0;
+     p++;  /* skip the '^' */
+   }
+   while (++p < ec) {
++    tinymire_pattern_step(ms->L, 1);
+     if (*p == L_ESC) {
+       p++;
+       if (match_class(c, cast_uchar(*p)))
+@@ -471,6 +474,7 @@
+ 
+ static int singlematch (MatchState *ms, const char *s, const char *p,
+                         const char *ep) {
++  tinymire_pattern_step(ms->L, 1);
+   if (s >= ms->src_end)
+     return 0;
+   else {
+@@ -478,7 +482,7 @@
+     switch (*p) {
+       case '.': return 1;  /* matches any char */
+       case L_ESC: return match_class(c, cast_uchar(*(p+1)));
+-      case '[': return matchbracketclass(c, p, ep-1);
++      case '[': return matchbracketclass(ms, c, p, ep-1);
+       default:  return (cast_uchar(*p) == c);
+     }
+   }
+@@ -495,6 +499,7 @@
+     int e = *(p+1);
+     int cont = 1;
+     while (++s < ms->src_end) {
++      tinymire_pattern_step(ms->L, 1);
+       if (*s == e) {
+         if (--cont == 0) return s+1;
+       }
+@@ -560,12 +565,15 @@
+ 
+ static const char *match_capture (MatchState *ms, const char *s, int l) {
+   size_t len;
++  size_t i;
+   l = check_capture(ms, l);
+   len = cast_sizet(ms->capture[l].len);
+-  if ((size_t)(ms->src_end-s) >= len &&
+-      memcmp(ms->capture[l].init, s, len) == 0)
+-    return s+len;
+-  else return NULL;
++  if ((size_t)(ms->src_end-s) < len) return NULL;
++  for (i = 0; i < len; i++) {
++    tinymire_pattern_step(ms->L, 1);
++    if (ms->capture[l].init[i] != s[i]) return NULL;
++  }
++  return s+len;
+ }
+ 
+ 
+@@ -573,6 +581,7 @@
+   if (l_unlikely(ms->matchdepth-- == 0))
+     luaL_error(ms->L, "pattern too complex");
+   init: /* using goto to optimize tail recursion */
++  tinymire_pattern_step(ms->L, 1);
+   if (p != ms->p_end) {  /* end of pattern? */
+     switch (*p) {
+       case '(': {  /* start capture */
+@@ -608,8 +617,8 @@
+               luaL_error(ms->L, "missing '[' after '%%f' in pattern");
+             ep = classend(ms, p);  /* points to what is next */
+             previous = (s == ms->src_init) ? '\0' : *(s - 1);
+-            if (!matchbracketclass(cast_uchar(previous), p, ep - 1) &&
+-               matchbracketclass(cast_uchar(*s), p, ep - 1)) {
++            if (!matchbracketclass(ms, cast_uchar(previous), p, ep - 1) &&
++               matchbracketclass(ms, cast_uchar(*s), p, ep - 1)) {
+               p = ep; goto init;  /* return match(ms, s, ep); */
+             }
+             s = NULL;  /* match failed */
+@@ -672,22 +681,18 @@
+ 
+ 
+ 
+-static const char *lmemfind (const char *s1, size_t l1,
++static const char *lmemfind (lua_State *L, const char *s1, size_t l1,
+                                const char *s2, size_t l2) {
+   if (l2 == 0) return s1;  /* empty strings are everywhere */
+   else if (l2 > l1) return NULL;  /* avoids a negative 'l1' */
+   else {
+-    const char *init;  /* to search for a '*s2' inside 's1' */
+-    l2--;  /* 1st char will be checked by 'memchr' */
+-    l1 = l1-l2;  /* 's2' cannot be found after that */
+-    while (l1 > 0 && (init = (const char *)memchr(s1, *s2, l1)) != NULL) {
+-      init++;   /* 1st char is already checked */
+-      if (memcmp(init, s2+1, l2) == 0)
+-        return init-1;
+-      else {  /* correct 'l1' and 's1' to try again */
+-        l1 -= ct_diff2sz(init - s1);
+-        s1 = init;
++    size_t i, j;
++    for (i = 0; i <= l1 - l2; i++) {
++      for (j = 0; j < l2; j++) {
++        tinymire_pattern_step(L, 1);
++        if (s1[i + j] != s2[j]) break;
+       }
++      if (j == l2) return s1 + i;
+     }
+     return NULL;  /* not found */
+   }
+@@ -729,8 +734,10 @@
+                                                     const char *e) {
+   const char *cap;
+   ptrdiff_t l = get_onecapture(ms, i, s, e, &cap);
+-  if (l != CAP_POSITION)
++  if (l != CAP_POSITION) {
++    tinymire_pattern_step(ms->L, cast_sizet(l));
+     lua_pushlstring(ms->L, cap, cast_sizet(l));
++  }
+   /* else position was already pushed */
+ }
+ 
+@@ -746,13 +753,13 @@
+ 
+ 
+ /* check whether pattern has no special characters */
+-static int nospecials (const char *p, size_t l) {
+-  size_t upto = 0;
+-  do {
+-    if (strpbrk(p + upto, SPECIALS))
++static int nospecials (lua_State *L, const char *p, size_t l) {
++  size_t upto;
++  for (upto = 0; upto < l; upto++) {
++    tinymire_pattern_step(L, 1);
++    if (p[upto] != '\0' && strchr(SPECIALS, p[upto]))
+       return 0;  /* pattern has a special character */
+-    upto += strlen(p + upto) + 1;  /* may have more after \0 */
+-  } while (upto <= l);
++  }
+   return 1;  /* no special chars found */
+ }
+ 
+@@ -789,9 +796,9 @@
+     return 1;
+   }
+   /* explicit request or no special characters? */
+-  if (find && (lua_toboolean(L, 4) || nospecials(p, lp))) {
++  if (find && (lua_toboolean(L, 4) || nospecials(L, p, lp))) {
+     /* do a plain search */
+-    const char *s2 = lmemfind(s + init, ls - init, p, lp);
++    const char *s2 = lmemfind(L, s + init, ls - init, p, lp);
+     if (s2) {
+       lua_pushinteger(L, ct_diff2S(s2 - s) + 1);
+       lua_pushinteger(L, cast_st2S(ct_diff2sz(s2 - s) + lp));
+@@ -883,20 +890,30 @@
+   lua_State *L = ms->L;
+   const char *news = lua_tolstring(L, 3, &l);
+   const char *p;
+-  while ((p = (char *)memchr(news, L_ESC, l)) != NULL) {
++  while (l > 0) {
++    size_t i;
++    for (i = 0; i < l && news[i] != L_ESC; i++)
++      tinymire_pattern_step(L, 1);
++    if (i == l) break;
++    tinymire_pattern_step(L, 1);
++    p = news + i;
+     luaL_addlstring(b, news, ct_diff2sz(p - news));
+     p++;  /* skip ESC */
+     if (*p == L_ESC)  /* '%%' */
+       luaL_addchar(b, *p);
+-    else if (*p == '0')  /* '%0' */
++    else if (*p == '0') {  /* '%0' */
++        tinymire_pattern_step(L, ct_diff2sz(e - s));
+         luaL_addlstring(b, s, ct_diff2sz(e - s));
++    }
+     else if (isdigit(cast_uchar(*p))) {  /* '%n' */
+       const char *cap;
+       ptrdiff_t resl = get_onecapture(ms, *p - '1', s, e, &cap);
+       if (resl == CAP_POSITION)
+         luaL_addvalue(b);  /* add position to accumulated result */
+-      else
++      else {
++        tinymire_pattern_step(L, cast_sizet(resl));
+         luaL_addlstring(b, cap, cast_sizet(resl));
++      }
+     }
+     else
+       luaL_error(L, "invalid use of '%c' in replacement string", L_ESC);
+@@ -935,6 +952,7 @@
+   }
+   if (!lua_toboolean(L, -1)) {  /* nil or false? */
+     lua_pop(L, 1);  /* remove value */
++    tinymire_pattern_step(L, ct_diff2sz(e - s));
+     luaL_addlstring(b, s, ct_diff2sz(e - s));  /* keep original text */
+     return 0;  /* no changes */
+   }
+@@ -942,6 +960,9 @@
+     return luaL_error(L, "invalid replacement value (a %s)",
+                          luaL_typename(L, -1));
+   else {
++    size_t len;
++    lua_tolstring(L, -1, &len);
++    tinymire_pattern_step(L, len);
+     luaL_addvalue(b);  /* add result to accumulator */
+     return 1;  /* something changed */
+   }
+@@ -985,6 +1006,7 @@
+   if (!changed)  /* no changes? */
+     lua_pushvalue(L, 1);  /* return original string */
+   else {  /* something changed */
++    tinymire_pattern_step(L, ct_diff2sz(ms.src_end - src));
+     luaL_addlstring(&b, src, ct_diff2sz(ms.src_end - src));
+     luaL_pushresult(&b);  /* create and return new string */
+   }

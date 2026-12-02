@@ -1,0 +1,4 @@
+LUA_VERSION := 5.5.1
+LUA_ARCHIVE := lua-$(LUA_VERSION).tar.gz
+LUA_URL := https://www.lua.org/ftp/$(LUA_ARCHIVE)
+LUA_SHA256 := 1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce
