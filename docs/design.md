@@ -29,9 +29,9 @@ The current application is a Telnet prototype for local testing, backed by
 PostgreSQL world objects; the schema is not automatically applied. It supports
 password authentication, persona selection, looking, limited room movement,
 examining and building objects, property editing, live room speech, and script
-editing and publication. An unquelled WIZARD can test a single enabled, published
-JavaScript destination through a room exit. This is experimental: substantial
-authorization remains permissive, and there is no MPI engine, importer,
+editing and publication. An unquelled WIZARD can test a single enabled,
+published JavaScript or opt-in Lua destination through a room exit. This is
+experimental: substantial authorization remains permissive, and there is no MPI engine, importer,
 complete security policy, or implementation of the other proposed messaging
 services. See [usage](usage.md), [database](database.md), and
 [execution](execution.md) for precise limits.
@@ -139,10 +139,10 @@ produce a report, and leave the original database untouched.
 
 Existing MUF programs will require rewriting, currently intended primarily in
 JavaScript. The [extension-language design](extensions.md) also considers
-other languages without committing to implementing them. MPI remains
-relevant for existing descriptions and related content; JavaScript and MPI
+other languages; an opt-in Lua runtime is available for experiments. MPI
+remains relevant for existing descriptions and related content; JavaScript and MPI
 are intended to share server-managed execution contexts and may call each
-other. An experimental JavaScript runtime is available to administrators
+other. Experimental JavaScript and Lua runtimes are available to administrators
 through single-script exits; no MPI engine is implemented. The schema's MUF
 language tag is only a representation, not an undertaking to execute legacy MUF.
 

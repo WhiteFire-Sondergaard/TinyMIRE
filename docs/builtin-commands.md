@@ -90,8 +90,10 @@ the `go` command is currently required rather than entering the exit name
 alone. Movement persists across reconnects.
 
 Single links to rooms and `HOME` work. An unquelled WIZARD can also run a
-single linked, enabled script with a published JavaScript revision; the
-persona remains in the current room. See the [JavaScript API](javascript.md#current-experimental-api).
+single linked, enabled script with a published JavaScript or enabled Lua
+revision; the persona remains in the current room. See the
+[JavaScript](javascript.md#current-experimental-api) and
+[Lua](lua.md#current-experimental-api) APIs.
 Unlinked, multiple-destination, other non-room, and ambiguous exits are
 rejected. Locks and other legacy movement rules are not enforced.
 

@@ -332,20 +332,40 @@ host; lower it to match available resources.
 ### Enable experimental Lua
 
 Lua is disabled unless `script.luaLibrary` is configured. On Linux x86-64,
-build the verified Lua source and shim with:
+build the verified Lua source and shim from the project root (this needs
+`make`, a C compiler, `curl`, `sha256sum`, `tar`, and `patch`):
 
 ```sh
 make -C native/lua shim
 ```
 
-Set `script.luaLibrary` to the resulting `target/lua-probe/libtinymire-lua.so`;
-relative paths are resolved relative to the server configuration file. Keep the
-generated `LUA-LICENSE` beside the native library when distributing it.
+Set `script.luaLibrary` in the **server configuration used to launch the
+server**, not the database configuration. For a server configuration in the
+project root, the built library can be selected with:
+
+```properties
+script.luaLibrary=target/lua-probe/libtinymire-lua.so
+```
+
+By default the server reads `server.properties` in its working directory;
+an alternate server configuration is the first launch argument, as described
+above. Relative library paths are resolved relative to that server
+configuration file, not the working directory. Restart the server after
+changing the setting. Existing disposable databases created before Lua was
+added also need the [Lua language migration](#setting-up-a-disposable-world).
+Keep the generated `LUA-LICENSE` beside the native library when distributing it.
 An invalid or missing configured library fails startup; omitting the setting
 leaves JavaScript available. The executable JAR enables native access through
 its manifest; classpath-based launches need
 `--enable-native-access=ALL-UNNAMED`. See [Lua](lua.md) for its restricted API,
 limits and remaining native-operation risks.
+
+If a Lua exit reports `That exit has no supported destination.`, check that
+Lua is enabled in the running server's configuration. The same message can
+also mean that the exit has no single supported destination, the script is
+disabled or has no published revision, or the script owner is unavailable.
+Use `examine <exit>` to inspect its destinations and
+`@program #versions <script>` to check the published revision.
 
 For native and Java Lua tests:
 

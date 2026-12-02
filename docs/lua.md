@@ -24,7 +24,9 @@ go run
 
 Changing the draft language does not publish it. The published revision's
 language and source are pinned at invocation. If Lua is disabled, a Lua
-destination is unavailable; it never falls back to JavaScript.
+destination is unavailable; it never falls back to JavaScript. Set the language
+before opening the editor: an editor already open on the draft retains its
+original language and can overwrite a later language change when saved.
 
 The world API uses canonical UUID strings, not dbrefs:
 
@@ -385,27 +387,27 @@ These source notices and metadata are preliminary evidence, not a completed
 review of the exact native JARs, their bundled libraries, platform system
 dependencies, notices and redistribution obligations.
 
-LuaJava is worth a focused prototype, particularly for direct Java callbacks
-and scripting ergonomics. It is not yet a demonstrated replacement for
-GraalJS's configured isolation and per-execution controls. First establish
-whether the required restrictions and cancellation can be implemented
-without an unacceptable native fork; then compare both in-process and
-supervised-worker configurations against the current runtime.
+This preliminary assessment considered a LuaJava prototype for direct Java
+callbacks and scripting ergonomics. The subsequent integration instead chose
+the native shim described below; LuaJava has not been demonstrated as a
+replacement for GraalJS's configured isolation and per-execution controls.
 
-## Next comparison
+## Remaining comparison
 
-Before switching the default language, prototype one concrete Lua embedding
-alongside the existing GraalJS implementation. Use disposable fixtures and
-the same host operations, output limits, concurrency and wall deadlines.
-Measure cold process and warm invocation separately, real memory (including
-worker and JVM), startup, repeated calls, property-read latency and
-concurrent load. Test native pattern and other expensive library calls,
-catchable errors, coroutines, allocation failures, denied host operations,
-blocked calls, cancellation, worker cleanup and crash recovery. Inspect the
-exact runtime and distribution licenses. Keep authority and the published
-revision contract identical across language adapters.
+The in-process Lua integration now exists alongside GraalJS, but has not been
+benchmarked against it or a supervised-worker alternative. Before switching
+the default language, use disposable fixtures and comparable host operations,
+output limits, concurrency and wall deadlines. Measure cold process and warm
+invocation separately, real memory (including worker and JVM), startup,
+repeated calls, property-read latency and concurrent load. Test native pattern
+and other expensive library calls,
+catchable errors, allocation failures, denied host operations, blocked calls
+and cancellation; assess coroutines if re-enabled and worker cleanup and crash
+recovery if a worker is implemented. Inspect the exact runtime and distribution
+licenses. Keep authority and the published revision contract identical across
+language adapters.
 
-## Server integration plan and handoff
+## Server integration and remaining work
 
 **Status:** Lua is integrated experimentally with the shared execution
 coordinator, protected host callbacks and opt-in native-library configuration.
@@ -514,10 +516,9 @@ They are not comprehensive differential, fuzz, or data-race testing.
   buffers. Java owns the upcall stub and callback-result arena, and closes them
   after the native state is closed. Keep the exported C surface small and
   give every native resource a single owner with deterministic cleanup.
-* Run with native access enabled deliberately: Java 25 warns or restricts
-  FFM use otherwise. Verify and document the mechanism (for an executable JAR,
-  the `Enable-Native-Access` manifest attribute; for tests, Surefire
-  `argLine`).
+* Native access is enabled by the executable JAR's `Enable-Native-Access`
+  manifest attribute and Surefire's `argLine`. Classpath launches need
+  `--enable-native-access=ALL-UNNAMED`.
 * Packaging is **Linux x86-64 only at first**, built separately with `make` and
   loaded from a configured path. The native output includes `LUA-LICENSE`.
   Configuring a missing library fails startup; omitting it leaves JavaScript
@@ -542,9 +543,9 @@ They are not comprehensive differential, fuzz, or data-race testing.
   `edit_script` authorization. An open editor retains its snapshot and may
   overwrite the language on save. Publishing copies the saved language into
   the immutable revision.
-* Publishing does no syntax validation for JavaScript
-  ([built-in commands](builtin-commands.md)); do not add Lua validation unless
-  it is cheap and bounded, since compiling untrusted source is itself work.
+* Publishing does no syntax validation for JavaScript or Lua
+  ([built-in commands](builtin-commands.md)). Any future validation must
+  account for the work involved in compiling source.
 * `ScriptExecutionCoordinatorTest` tests admission, deadlines and cleanup
   without PostgreSQL. Tests in `ExperimentalWorldIntegrationTest` (including
   the `javaScript...` tests) need a disposable database through
