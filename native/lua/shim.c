@@ -15,10 +15,16 @@
 #define UUID_LENGTH 36
 #define PATH_LIMIT (64 * 1024)
 #define TYPE_LIMIT 32
+#define MODULE_SOURCE_LIMIT (1024 * 1024)
 #define WORLD_METATABLE "tinymire.world"
 #define HANDLE_METATABLE "tinymire.handle"
 #define PROPERTY_METATABLE "tinymire.property"
 #define CONTEXT_METATABLE "tinymire.context"
+
+enum { TABLE_CONCAT, TABLE_UNPACK, TABLE_MOVE };
+
+static char module_cache_key;
+static char module_loading_key;
 
 typedef struct {
   char uuid[UUID_LENGTH];
@@ -45,6 +51,8 @@ struct tinymire_lua {
   atomic_int cancelled;
   tinymire_lua_property_reader property_reader;
   void *property_userdata;
+  tinymire_lua_module_reader module_reader;
+  void *module_userdata;
   const struct tinymire_context_field *context_fields;
   size_t context_count;
   size_t output_length;
@@ -148,6 +156,129 @@ static int bounded_repeat(lua_State *L) {
   return 1;
 }
 
+static int bounded_string_operation(lua_State *L) {
+  int arguments = lua_gettop(L);
+  int result_only = lua_toboolean(L, lua_upvalueindex(2));
+  consume_budget(L, 1);
+  for (int i = 1; i <= arguments; i++) {
+    if (!(result_only && i == 1) && lua_type(L, i) == LUA_TSTRING)
+      consume_budget(L, lua_rawlen(L, i));
+  }
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_insert(L, 1);
+  lua_call(L, arguments, LUA_MULTRET);
+  int results = lua_gettop(L);
+  consume_budget(L, (size_t)results);
+  for (int i = 1; i <= results; i++) {
+    if (lua_type(L, i) == LUA_TSTRING)
+      consume_budget(L, lua_rawlen(L, i));
+  }
+  return results;
+}
+
+static void consume_range(lua_State *L, lua_Integer first, lua_Integer last) {
+  if (last >= first) {
+    lua_Unsigned difference = (lua_Unsigned)last - (lua_Unsigned)first;
+    tinymire_lua *state = get_state(L);
+    if (difference >= state->remaining)
+      stop_execution(L, state, TINYMIRE_LUA_BUDGET);
+    consume_budget(L, (size_t)difference + 1);
+  } else {
+    consume_budget(L, 1);
+  }
+}
+
+static int bounded_table_range(lua_State *L) {
+  int arguments = lua_gettop(L);
+  int operation = (int)lua_tointeger(L, lua_upvalueindex(2));
+  if (operation == TABLE_CONCAT) {
+    lua_Integer length = luaL_len(L, 1);
+    consume_range(L, luaL_optinteger(L, 3, 1), luaL_optinteger(L, 4, length));
+  } else if (operation == TABLE_UNPACK) {
+    lua_Integer length = luaL_len(L, 1);
+    consume_range(L, luaL_optinteger(L, 2, 1), luaL_optinteger(L, 3, length));
+  } else {
+    consume_range(L, luaL_checkinteger(L, 2), luaL_checkinteger(L, 3));
+  }
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_insert(L, 1);
+  lua_call(L, arguments, LUA_MULTRET);
+  int results = lua_gettop(L);
+  for (int i = 1; i <= results; i++) {
+    if (lua_type(L, i) == LUA_TSTRING)
+      consume_budget(L, lua_rawlen(L, i));
+  }
+  return results;
+}
+
+static int bounded_table_shift(lua_State *L) {
+  int arguments = lua_gettop(L);
+  int insert = lua_tointeger(L, lua_upvalueindex(2)) != 0;
+  lua_Integer length = luaL_len(L, 1);
+  lua_Integer position = insert && arguments == 2 ? length
+      : luaL_optinteger(L, 2, length);
+  if (position >= 1 && position <= length)
+    consume_range(L, position, length);
+  else
+    consume_budget(L, 1);
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_insert(L, 1);
+  lua_call(L, arguments, LUA_MULTRET);
+  return lua_gettop(L);
+}
+
+static int bounded_table_create(lua_State *L) {
+  int arguments = lua_gettop(L);
+  lua_Integer array = luaL_checkinteger(L, 1);
+  lua_Integer hash = luaL_optinteger(L, 2, 0);
+  if (array > 0) consume_range(L, 1, array);
+  if (hash > 0) consume_range(L, 1, hash);
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_insert(L, 1);
+  lua_call(L, arguments, LUA_MULTRET);
+  return lua_gettop(L);
+}
+
+static int bounded_table_pack(lua_State *L) {
+  int arguments = lua_gettop(L);
+  consume_budget(L, (size_t)arguments + 1);
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_insert(L, 1);
+  lua_call(L, arguments, LUA_MULTRET);
+  return lua_gettop(L);
+}
+
+static int sort_compare(lua_State *L) {
+  consume_budget(L, 1);
+  if (lua_type(L, 1) == LUA_TSTRING && lua_type(L, 2) == LUA_TSTRING) {
+    size_t a = lua_rawlen(L, 1);
+    size_t b = lua_rawlen(L, 2);
+    consume_budget(L, a < b ? a : b);
+  }
+  if (lua_isnil(L, lua_upvalueindex(1))) {
+    lua_pushboolean(L, lua_compare(L, 1, 2, LUA_OPLT));
+  } else {
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_pushvalue(L, 1);
+    lua_pushvalue(L, 2);
+    lua_call(L, 2, 1);
+  }
+  return 1;
+}
+
+static int bounded_table_sort(lua_State *L) {
+  int arguments = lua_gettop(L);
+  if (luaL_len(L, 1) > 1 && arguments >= 2 && !lua_isnil(L, 2))
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_pushvalue(L, 1);
+  if (arguments >= 2) lua_pushvalue(L, 2);
+  else lua_pushnil(L);
+  lua_pushcclosure(L, sort_compare, 1);
+  lua_call(L, 2, 0);
+  return 0;
+}
+
 static int property_index(lua_State *L) {
   Property *property = luaL_checkudata(L, 1, PROPERTY_METATABLE);
   size_t length;
@@ -204,11 +335,7 @@ static int handle_index(lua_State *L) {
   return 1;
 }
 
-static int world_object(lua_State *L) {
-  luaL_checkudata(L, 1, WORLD_METATABLE);
-  luaL_checktype(L, 2, LUA_TSTRING);
-  size_t length;
-  const char *uuid = lua_tolstring(L, 2, &length);
+static int valid_uuid(const char *uuid, size_t length) {
   int valid = length == UUID_LENGTH;
   for (size_t i = 0; valid && i < UUID_LENGTH; i++) {
     unsigned char c = (unsigned char)uuid[i];
@@ -217,7 +344,73 @@ static int world_object(lua_State *L) {
     else
       valid = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
   }
-  luaL_argcheck(L, valid, 2, "target must be a canonical UUID");
+  return valid;
+}
+
+static int require_module(lua_State *L) {
+  luaL_checktype(L, 1, LUA_TSTRING);
+  size_t length;
+  const char *name = lua_tolstring(L, 1, &length);
+  luaL_argcheck(L, valid_uuid(name, length), 1, "library must be a canonical UUID");
+  char uuid[UUID_LENGTH + 1];
+  for (size_t i = 0; i < UUID_LENGTH; i++)
+    uuid[i] = name[i] >= 'A' && name[i] <= 'F' ? (char)(name[i] + ('a' - 'A')) : name[i];
+  uuid[UUID_LENGTH] = '\0';
+
+  lua_settop(L, 1);
+  lua_rawgetp(L, LUA_REGISTRYINDEX, &module_cache_key);
+  lua_pushlstring(L, uuid, UUID_LENGTH);
+  lua_rawget(L, 2);
+  if (lua_type(L, -1) == LUA_TLIGHTUSERDATA && lua_touserdata(L, -1) == &module_loading_key)
+    return luaL_error(L, "Cyclic Lua library require.");
+  if (!lua_isnil(L, -1))
+    return 1;
+  lua_pop(L, 1);
+
+  tinymire_lua *state = get_state(L);
+  consume_budget(L, 1);
+  struct tinymire_lua_module module = {0};
+  int status = state->module_reader(state->module_userdata, uuid, UUID_LENGTH, &module);
+  consume_budget(L, 1);
+  if (status == TINYMIRE_MODULE_UNAVAILABLE)
+    return luaL_error(L, "Lua library unavailable.");
+  if (status != TINYMIRE_MODULE_FOUND || module.source == NULL
+      || module.source_length > MODULE_SOURCE_LIMIT)
+    return luaL_error(L, "Unable to load Lua library.");
+
+  lua_pushlstring(L, uuid, UUID_LENGTH);
+  lua_pushlightuserdata(L, &module_loading_key);
+  lua_rawset(L, 2);
+  char chunk[UUID_LENGTH + 10];
+  memcpy(chunk, "@library:", 9);
+  memcpy(chunk + 9, uuid, UUID_LENGTH + 1);
+  status = luaL_loadbufferx(L, module.source, module.source_length, chunk, "t");
+  if (status == LUA_OK) {
+    lua_pushlstring(L, uuid, UUID_LENGTH);
+    status = lua_pcall(L, 1, 1, 0);
+  }
+  if (status != LUA_OK) {
+    lua_pushlstring(L, uuid, UUID_LENGTH);
+    lua_pushnil(L);
+    lua_rawset(L, 2);
+    return lua_error(L);
+  }
+  if (lua_isnil(L, -1)) {
+    lua_pop(L, 1);
+    lua_pushboolean(L, 1);
+  }
+  lua_pushlstring(L, uuid, UUID_LENGTH);
+  lua_pushvalue(L, -2);
+  lua_rawset(L, 2);
+  return 1;
+}
+
+static int world_object(lua_State *L) {
+  luaL_checkudata(L, 1, WORLD_METATABLE);
+  luaL_checktype(L, 2, LUA_TSTRING);
+  size_t length;
+  const char *uuid = lua_tolstring(L, 2, &length);
+  luaL_argcheck(L, valid_uuid(uuid, length), 2, "target must be a canonical UUID");
   ObjectHandle *handle = lua_newuserdatauv(L, sizeof(*handle), 0);
   memcpy(handle->uuid, uuid, UUID_LENGTH);
   luaL_setmetatable(L, HANDLE_METATABLE);
@@ -339,10 +532,24 @@ static void open_library(lua_State *L, const char *name, lua_CFunction open) {
   lua_pop(L, 1);
 }
 
+static void wrap_operation(lua_State *L, const char *name, lua_CFunction wrapper) {
+  lua_getfield(L, -1, name);
+  lua_pushcclosure(L, wrapper, 1);
+  lua_setfield(L, -2, name);
+}
+
+static void wrap_table_operation(lua_State *L, const char *name, lua_CFunction wrapper, int operation) {
+  lua_getfield(L, -1, name);
+  lua_pushinteger(L, operation);
+  lua_pushcclosure(L, wrapper, 2);
+  lua_setfield(L, -2, name);
+}
+
 static int initialize(lua_State *L) {
   open_library(L, LUA_GNAME, luaopen_base);
   open_library(L, LUA_STRLIBNAME, luaopen_string);
   open_library(L, LUA_MATHLIBNAME, luaopen_math);
+  open_library(L, LUA_TABLIBNAME, luaopen_table);
   remove_global(L, "dofile");
   remove_global(L, "loadfile");
   remove_global(L, "load");
@@ -351,16 +558,34 @@ static int initialize(lua_State *L) {
   remove_global(L, "setmetatable");
   lua_pushcfunction(L, script_print);
   lua_setglobal(L, "print");
+  if (get_state(L)->module_reader != NULL) {
+    lua_newtable(L);
+    lua_rawsetp(L, LUA_REGISTRYINDEX, &module_cache_key);
+    lua_pushcfunction(L, require_module);
+    lua_setglobal(L, "require");
+  }
   lua_getglobal(L, LUA_STRLIBNAME);
-  static const char *removed[] = {"byte", "char", "dump", "format", "lower", "reverse",
+  lua_pushnil(L);
+  lua_setfield(L, -2, "dump");
+  static const char *bounded[] = {"byte", "char", "format", "lower", "reverse",
                                   "sub", "upper", "pack", "packsize", "unpack", NULL};
-  for (const char **name = removed; *name != NULL; name++) {
-    lua_pushnil(L);
+  for (const char **name = bounded; *name != NULL; name++) {
+    lua_getfield(L, -1, *name);
+    lua_pushboolean(L, strcmp(*name, "byte") == 0 || strcmp(*name, "sub") == 0);
+    lua_pushcclosure(L, bounded_string_operation, 2);
     lua_setfield(L, -2, *name);
   }
-  lua_getfield(L, -1, "rep");
-  lua_pushcclosure(L, bounded_repeat, 1);
-  lua_setfield(L, -2, "rep");
+  wrap_operation(L, "rep", bounded_repeat);
+  lua_pop(L, 1);
+  lua_getglobal(L, LUA_TABLIBNAME);
+  wrap_table_operation(L, "concat", bounded_table_range, TABLE_CONCAT);
+  wrap_table_operation(L, "unpack", bounded_table_range, TABLE_UNPACK);
+  wrap_table_operation(L, "move", bounded_table_range, TABLE_MOVE);
+  wrap_table_operation(L, "insert", bounded_table_shift, 1);
+  wrap_table_operation(L, "remove", bounded_table_shift, 0);
+  wrap_operation(L, "create", bounded_table_create);
+  wrap_operation(L, "pack", bounded_table_pack);
+  wrap_operation(L, "sort", bounded_table_sort);
   lua_pop(L, 1);
   lua_getglobal(L, LUA_MATHLIBNAME);
   lua_pushnil(L);
@@ -442,6 +667,14 @@ int tinymire_lua_set_property_reader(tinymire_lua *state,
   if (state == NULL || state->ran || reader == NULL) return TINYMIRE_LUA_INVALID;
   state->property_reader = reader;
   state->property_userdata = userdata;
+  return TINYMIRE_LUA_OK;
+}
+
+int tinymire_lua_set_module_reader(tinymire_lua *state,
+    tinymire_lua_module_reader reader, void *userdata) {
+  if (state == NULL || state->ran || reader == NULL) return TINYMIRE_LUA_INVALID;
+  state->module_reader = reader;
+  state->module_userdata = userdata;
   return TINYMIRE_LUA_OK;
 }
 

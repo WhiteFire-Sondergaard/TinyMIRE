@@ -9,7 +9,7 @@ standalone probes, which must not be confused with server measurements.
 
 Enable the native library as described in [usage](usage.md#enable-experimental-lua).
 Rebuild the library after updating TinyMIRE so that it includes the current
-context adapter.
+context and library adapters.
 An unquelled WIZARD can then test a published Lua revision through a
 single-script room exit:
 
@@ -29,6 +29,73 @@ language and source are pinned at invocation. If Lua is disabled, a Lua
 destination is unavailable; it never falls back to JavaScript. Set the language
 before opening the editor: an editor already open on the draft retains its
 original language and can overwrite a later language change when saved.
+
+### Libraries
+
+`require("script-uuid")` loads the current published Lua revision of an
+enabled script object. Use the script's full canonical UUID, without `#`;
+hexadecimal case is ignored. Names, dbrefs, version labels, registered names,
+filesystem paths, `package`, and Lua's normal searchers are not supported.
+Registered-name lookup is a future goal.
+
+The library must have the same owner UUID as the top-level script, including
+group owners, or have the public `script.approved_library` object policy.
+The same top-level owner is used for nested imports; an approved library
+cannot bring in its owner's other unapproved libraries. Code in a library
+runs with the top-level script's authority and shares its `world`, `context`,
+output and execution limits.
+
+For example, create a Lua script, paste [cmdparse.lua](../lua/cmdparse.lua)
+into its editor, and publish it:
+
+```text
+@program #create cmdparse
+@program #language cmdparse=LUA
+@program #edit cmdparse
+<paste the library source>
+.end
+@program #publish cmdparse
+examine cmdparse
+```
+
+Use the **script object's UUID** shown by `examine`, not the published
+revision UUID, in the calling script:
+
+```lua
+local cmdparse = require("01234567-89ab-cdef-0123-456789abcdef")
+local parsed, err = cmdparse.parse(context.command.arguments, {
+    options = { verbose = { type = "flag" } }
+})
+```
+
+For a differently owned library, a grant manager may authorize a persona to
+approve a specific script (or use a broader supported scope), after which
+that persona can mark it:
+
+```text
+@capability #grant <approver>=script.approve_library object:<library>
+@capability #objectgrant <library>=script.approved_library *
+@capability #objectrevoke <library>=script.approved_library *
+```
+
+Grant managers and unquelled WIZARDs can also manage the approval directly.
+Approval applies to the script object, not a particular revision: future
+publications and ownership changes do not clear it. Approve only scripts whose
+future writers are trusted to run code with importing scripts' authority.
+
+Each execution has its own module cache. The first successful `require` of
+each UUID resolves and initializes its then-current published revision; later
+imports in that execution return the same value without rechecking approval.
+Revisions are not snapshotted as a whole graph at invocation. A later
+execution resolves again, so publication, disabling, ownership changes, or
+approval revocation affect its first import. Revocation does not unload code
+already imported. A module returning `nil` yields `true`; other first return
+values, including `false`, are cached. The canonical UUID is passed as the
+module chunk's first argument. Cycles, invalid UUIDs, unavailable libraries,
+syntax and runtime errors raise catchable Lua errors; failed loads are not
+cached. A library source is limited to 1 MiB of UTF-8. Compilation is not
+fully metered. Database and callback failures raise an error rather than
+returning a missing module.
 
 ### Editor completion
 
@@ -133,17 +200,28 @@ limited to 16 KiB, and partial output is discarded on failure. There is no
 Lua stderr API. Lua shares the configured admission and wall deadline with
 JavaScript. Its provisional independent limits are 8 MiB of Lua allocations
 and 500,000 work units, charged in 1,000-instruction hook intervals, patched
-matcher steps, property calls and bounded string repetition. These units are
-not calibrated to JavaScript's CPU limit.
+matcher steps, property calls, and selected string and table operations.
+These units are not calibrated to JavaScript's CPU limit.
 
-The initial library set is intentionally restricted: base and math (without
-`math.min`/`math.max`), plus `string.find`, `match`, `gmatch`, `gsub`, `len`
-and budgeted `rep`. `table`, `utf8`, `coroutine`, `setmetatable`, file and
-dynamic loading, `collectgarbage`, `warn`, `string.dump`, and the other
-string functions are unavailable. Removing `setmetatable` also prevents guest
-weak tables while the upstream emergency-collection bug is unresolved.
-These restrictions can be revisited after the affected operations and Lua
-bugs are reviewed and tested.
+The library set includes base, math (without `math.min`/`math.max`), the Lua
+table library, and the string library except `string.dump`. Dumping functions
+is withheld pending review of bytecode disclosure from libraries. `utf8`,
+`coroutine`, `setmetatable`, file and dynamic loading, `collectgarbage`, and
+`warn` remain unavailable. Removing `setmetatable` also prevents guest weak
+tables while the upstream emergency-collection bug is unresolved.
+
+String transformations and formatting charge input and result sizes; `byte`
+and `sub` charge their results rather than the whole input. Table operations
+charge for affected ranges, allocation sizes, and sort comparisons. These
+are conservative approximations: an operation may exhaust the budget even
+when the corresponding Lua operation would otherwise succeed. Some native
+work occurs before it can be charged or interrupted.
+
+The intended work budget need not account for every native operation
+precisely. A native function may be allowed to exceed the budget by a modest
+amount, provided its worst-case work and cancellation behavior are evaluated
+to avoid excessively long executions. Administrative logging of long-running
+script executions is a future goal; it is not implemented.
 
 The budget does not meter compilation, every VM/allocator operation or every
 host operation. Cancellation cannot immediately interrupt a blocked host
@@ -559,13 +637,14 @@ They are not comprehensive differential, fuzz, or data-race testing.
 1. **Library whitelist.** The restricted subset is described above. Review
    upstream's [bug list](https://www.lua.org/bugs.html#5.5.1) before
    restoring coroutines or guest metatables.
-2. **Other unmetered C loops.** Matcher work and string repetition are metered.
-   The listed unreviewed library operations are disabled. Review and test
-   `string.format`, `string.pack`/`unpack`, `table.concat`,
-   `table.sort`, `table.unpack`, `table.move`, `utf8` functions and large
-   concatenations for CPU that an instruction hook cannot see. The allocator
-   ceiling bounds memory, not time. Meter them in the patch or limit their
-   arguments.
+2. **Native library review.** String and table functions are enabled with
+   approximate charges and targeted tests, not a complete analysis of all
+   inputs or native loops. Review their worst-case work, cancellation, memory,
+   error paths and bytecode disclosure before testing with untrusted users.
+   In particular, assess `string.format`, `string.pack`/`unpack`,
+   `table.concat`, `table.sort`, `table.unpack`, `table.move` and large
+   concatenations. UTF-8 functions remain disabled. The allocator ceiling
+   bounds Lua allocations, not time or all process memory.
 3. **Coroutines.** The server shim does not expose coroutines. Hooks are per
    Lua thread and copied at creation; before restoring the library, test
    repeated creation and resumption and investigate upstream close paths.

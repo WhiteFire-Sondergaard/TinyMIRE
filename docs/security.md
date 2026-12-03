@@ -187,8 +187,9 @@ Revoking a grant removes that source of authority; it does not necessarily
 deny an action that another grant or compatibility rule permits. Applying
 checks to future running processes, and the interactions among grants,
 denials and general policy precedence, still need explicit
-rules. Capability storage and administration exist, but audit and delegated
-script-publishing and runtime enforcement do not.
+rules. Capability storage and administration exist, and Lua library approval
+is enforced as described below, but audit and delegated script-publishing
+eligibility and enforcement do not.
 
 Store principal and object-scope references using stable object UUIDs, not
 reusable dbrefs. Recycling a referenced object must never transfer a grant to
@@ -287,9 +288,13 @@ depends on the applicable policy.
 
 Module imports and nested calls must not bypass these boundaries. In
 particular, importing a library must not make an untrusted author's code run
-under someone else's authority. The trust and invocation checks for module
-graphs, explicit calls, callbacks, and language bridges need further design.
-This is not a commitment to reproduce legacy SETUID/HARDUID flag behavior.
+under someone else's authority. The experimental Lua loader permits the
+top-level owner's libraries or explicitly approved scripts, and applies that
+same rule to nested imports; see [Lua](lua.md#libraries). Approval trusts
+future writers and revisions of the whole script until it is revoked. Trust
+and invocation checks for other module graphs, explicit calls, callbacks,
+and language bridges need further design. This is not a commitment to
+reproduce legacy SETUID/HARDUID flag behavior.
 
 Trust administration, the treatment of trust revocation for running code,
 details of group permissions, and authority for scheduled jobs remain open.

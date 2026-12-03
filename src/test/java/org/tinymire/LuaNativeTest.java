@@ -6,14 +6,18 @@ import static org.junit.Assume.assumeTrue;
 import static org.tinymire.LuaNative.ContextStatus.*;
 import static org.tinymire.LuaNative.ContextType.*;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -25,6 +29,129 @@ public class LuaNativeTest {
         String path = System.getProperty("tinymire.lua.testLibrary");
         assumeTrue("Set tinymire.lua.testLibrary to run Lua native tests", path != null && !path.isBlank());
         lua = new LuaNative(Path.of(path));
+    }
+
+    @Test
+    public void cmdparseWorksWithTheRestrictedStandardLibraries() throws Exception {
+        String library = Files.readString(Path.of("lua", "cmdparse.lua"));
+        UUID libraryId = UUID.fromString("01234567-89ab-cdef-0123-456789abcdef");
+        LuaNative.Result result = lua.execute("""
+                local cmdparse = require('01234567-89ab-cdef-0123-456789abcdef')
+                local schema = {options = {
+                    verbose = {type = 'flag'}, count = {type = 'integer'},
+                    color = {type = 'string'}, command = {type = 'flag'}
+                }}
+                local parsed, err = cmdparse.parse('#verbose #count=12 "hello world"', schema)
+                assert(parsed, err)
+                assert(parsed.options.verbose and parsed.options.count == 12)
+                assert(parsed.args[1] == 'hello world')
+                assert(cmdparse.is_reference('#01234567-89AB-CDEF-0123-456789ABCDEF'))
+                local value, failure = cmdparse.parse('#co', schema)
+                assert(value == nil and failure:find("Ambiguous option", 1, true))
+                value, failure = cmdparse.parse('#count=abc', schema)
+                assert(value == nil and failure:find("expects an integer", 1, true))
+                local long = string.rep('a', 4096)
+                parsed, err = cmdparse.parse(long)
+                assert(parsed and parsed.args[1] == long, err)
+                """, (id, path) -> Optional.empty(), lua.new Cancellation(), List.of(),
+                id -> id.equals(libraryId) ? Optional.of(library) : Optional.empty());
+        assertEquals(result.message(), LuaNative.OK, result.status());
+    }
+
+    @Test
+    public void requireCachesPerExecutionAndRejectsCyclesAndInvalidModules() {
+        UUID value = UUID.fromString("01234567-89ab-cdef-0123-456789abcdef");
+        UUID empty = UUID.fromString("11234567-89ab-cdef-0123-456789abcdef");
+        UUID cycle = UUID.fromString("21234567-89ab-cdef-0123-456789abcdef");
+        UUID broken = UUID.fromString("31234567-89ab-cdef-0123-456789abcdef");
+        UUID binary = UUID.fromString("41234567-89ab-cdef-0123-456789abcdef");
+        Map<UUID, String> modules = Map.of(
+                value, "return {count=0}",
+                empty, "return nil",
+                cycle, "return require('21234567-89ab-cdef-0123-456789abcdef')",
+                broken, "error('library failure')",
+                binary, "\u001bLua");
+        AtomicInteger reads = new AtomicInteger();
+        LuaNative.ModuleReader reader = id -> {
+            reads.incrementAndGet();
+            return Optional.ofNullable(modules.get(id));
+        };
+        String script = """
+                local a=require('01234567-89AB-CDEF-0123-456789ABCDEF')
+                a.count=a.count+1
+                assert(require('01234567-89ab-cdef-0123-456789abcdef')==a and a.count==1)
+                assert(require('11234567-89ab-cdef-0123-456789abcdef')==true)
+                local ok,e=pcall(require, 'invalid')
+                assert(not ok and e:find('canonical UUID', 1, true))
+                ok,e=pcall(require, '51234567-89ab-cdef-0123-456789abcdef')
+                assert(not ok and e:find('unavailable', 1, true))
+                for i=1,2 do
+                  ok,e=pcall(require, '21234567-89ab-cdef-0123-456789abcdef')
+                  assert(not ok and e:find('Cyclic', 1, true))
+                  ok,e=pcall(require, '31234567-89ab-cdef-0123-456789abcdef')
+                  assert(not ok and e:find('library failure', 1, true))
+                end
+                ok,e=pcall(require, '41234567-89ab-cdef-0123-456789abcdef')
+                assert(not ok)
+                """;
+        for (int i = 0; i < 2; i++) {
+            LuaNative.Result result = lua.execute(script, (id, path) -> Optional.empty(),
+                    lua.new Cancellation(), List.of(), reader);
+            assertEquals(result.message(), LuaNative.OK, result.status());
+        }
+        assertEquals(16, reads.get());
+    }
+
+    @Test
+    public void requireKeepsLoadedValueUntilTheNextExecution() {
+        AtomicReference<String> source = new AtomicReference<>("return {version=1}");
+        LuaNative.ModuleReader reader = id -> Optional.of(source.get());
+        LuaNative.PropertyReader changeVersion = (id, path) -> {
+            source.set("return {version=2}");
+            return Optional.empty();
+        };
+        String script = """
+                local a=require('01234567-89ab-cdef-0123-456789abcdef')
+                world:object('01234567-89ab-cdef-0123-456789abcdef'):property('/switch')
+                assert(a==require('01234567-89ab-cdef-0123-456789abcdef'))
+                print(a.version)
+                """;
+        LuaNative.Result first = lua.execute(script, changeVersion, lua.new Cancellation(), List.of(), reader);
+        LuaNative.Result second = lua.execute(script, changeVersion, lua.new Cancellation(), List.of(), reader);
+        assertEquals(first.message(), LuaNative.OK, first.status());
+        assertEquals(second.message(), LuaNative.OK, second.status());
+        assertEquals("1\n", first.output());
+        assertEquals("2\n", second.output());
+    }
+
+    @Test(timeout = 10000)
+    public void cancellationWaitsForBlockedModuleReader() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        LuaNative.Cancellation cancellation = lua.new Cancellation();
+        try (var workers = Executors.newSingleThreadExecutor()) {
+            try {
+                var result = workers.submit(() -> lua.execute(
+                        "require('01234567-89ab-cdef-0123-456789abcdef')",
+                        (id, path) -> Optional.empty(), cancellation, List.of(), id -> {
+                            entered.countDown();
+                            try {
+                                release.await();
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                throw new SQLException("interrupted", e);
+                            }
+                            return Optional.of("return 1");
+                        }));
+                assertTrue(entered.await(3, TimeUnit.SECONDS));
+                cancellation.cancel();
+                assertTrue(!result.isDone());
+                release.countDown();
+                assertEquals(LuaNative.CANCELLED, result.get(3, TimeUnit.SECONDS).status());
+            } finally {
+                release.countDown();
+            }
+        }
     }
 
     @Test

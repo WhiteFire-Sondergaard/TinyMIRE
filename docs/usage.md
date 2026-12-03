@@ -267,6 +267,16 @@ psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/exit-arguments-migration.sql
 It adds the owner-manageable exit argument policy and HAVEN mapping; it does
 not run automatically. New schemas include both, and startup verifies them.
 
+Existing disposable databases need the Lua library capability migration before
+enabling Lua, applied after the object policy migration:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/lua-library-capabilities-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+New schemas include these capabilities. Rebuild the native Lua shim after
+updating the server so its module callback is available.
+
 Existing databases also need the object-name migration:
 
 ```sh

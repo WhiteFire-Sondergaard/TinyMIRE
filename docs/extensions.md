@@ -303,6 +303,15 @@ cache of parsed or compiled code must be version-aware and must not share
 mutable module state accidentally. Consider such optimizations only if
 needed, preserving the observable isolation contract.
 
+**Implemented Lua library resolution:** `require` loads an enabled script's
+published Lua revision by UUID when its owner is the top-level script's owner
+(including groups) or the script is approved. Nested imports use the same
+top-level owner. Approval applies to future publications until revoked.
+Each execution caches its own imported values; versions are selected on first
+import, not snapshotted across the whole graph. See [Lua](lua.md#libraries)
+for authorization, caching and failure semantics. Registered-name lookup
+remains a future alternative.
+
 Illustrative only, omitting unresolved method names and return types:
 
 ```javascript

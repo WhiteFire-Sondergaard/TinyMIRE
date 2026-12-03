@@ -136,6 +136,15 @@ history are deferred.
 See [security](security.md) and the
 [`@capability` command](builtin-commands.md#capability).
 
+**Future review:** These global advisory locks also serialize otherwise
+unrelated operations, including script property reads. Investigate narrower
+locking or other approaches while preserving database consistency and clearly
+defining authorization semantics. In particular, decide whether an update
+may proceed using slightly stale authorization when a grant, ownership, or
+activity changes concurrently. Do not remove the current coordination before
+its replacement and concurrency tests are in place. Normalization can reduce
+update anomalies and contention but does not by itself eliminate lock waits.
+
 `rooms` has an optional drop-to reference. `things` and `personas` have home
 references. These UUID foreign keys reference `objects`, but the schema does
 not generally constrain a home, location, or drop-to to an appropriate object
@@ -168,6 +177,14 @@ SQL callers can select an existing
 revision of the same script by updating the pointer; no rollback interface or
 authorization is implemented. Failed publication leaves the pointer and
 history unchanged when its transaction is rolled back.
+
+Lua library approval is represented by a public `script.approved_library`
+object policy, managed by grant administrators or personas holding
+`script.approve_library` for the target. It applies to the script rather than
+individual revisions. At the first import in an execution the server
+resolves the enabled script's current published Lua revision under the
+existing authorization locks; later imports use the execution-local cache.
+See [Lua](lua.md#libraries) for trust and revocation semantics.
 
 The prototype has an in-game editor and revision commands, described in
 [built-in commands](builtin-commands.md#program). Access requires control of

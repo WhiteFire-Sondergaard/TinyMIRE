@@ -79,6 +79,8 @@ final class ExperimentalAuthorization implements WorldAuthorization {
         enforcer.addPolicy("capability.has", "grant.view", "owner");
         enforcer.addPolicy("capability.has", "grant.view", "member_grant");
         enforcer.addPolicy("capability.has", "script.publish_delegated", "grant");
+        enforcer.addPolicy("capability.has", "script.approve_library", "grant");
+        enforcer.addPolicy("capability.has", "script.approved_library", "grant");
         enforcer.addPolicy("capability.has", "build.create", "wizard");
         enforcer.addPolicy("capability.has", "build.create", "grant");
         for (String capability : List.of("link.destination", "exit.destination", "room.parent",

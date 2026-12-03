@@ -132,6 +132,19 @@ final class ExperimentalWorld implements World {
                         throw new SQLException("Missing Lua language; apply lua-language-migration.sql");
                     }
                 }
+                try (PreparedStatement capabilities = connection.prepareStatement("""
+                        SELECT count(*) = 4 FROM capability_definitions d
+                        JOIN capability_allowed_scopes s ON s.capability=d.name
+                        WHERE NOT d.owner_manageable AND d.target_type='SCRIPT'
+                          AND ((d.name='script.approve_library' AND d.principal_type='PERSONA'
+                                AND s.scope_kind IN ('GLOBAL', 'OBJECT', 'GROUP_OWNED'))
+                            OR (d.name='script.approved_library' AND d.principal_type IS NULL
+                                AND s.scope_kind='OBJECT'))
+                        """); ResultSet rows = capabilities.executeQuery()) {
+                    if (!rows.next() || !rows.getBoolean(1)) {
+                        throw new SQLException("Missing Lua library capabilities; apply lua-library-capabilities-migration.sql");
+                    }
+                }
             }
         }
     }
@@ -271,21 +284,25 @@ final class ExperimentalWorld implements World {
 
     record ScriptProperty(PropertyCommand.Type type, String value) { }
 
+    private void configureScriptConnection(Connection connection) throws SQLException {
+        int wallMillis = scripting.wallSeconds() * 1000;
+        connection.setNetworkTimeout(Runnable::run, Math.min(10000, wallMillis));
+        connection.setAutoCommit(false);
+        try (PreparedStatement limits = connection.prepareStatement("""
+                SELECT set_config('statement_timeout', ?, true), set_config('lock_timeout', ?, true)
+                """)) {
+            limits.setString(1, Math.min(5000, wallMillis - 100) + "ms");
+            limits.setString(2, Math.min(3000, wallMillis - 200) + "ms");
+            limits.execute();
+        }
+    }
+
     Optional<ScriptProperty> readScriptProperty(ExecutionContext context, UUID target, String path)
             throws SQLException {
         String normalized = PropertyCommand.path(path);
         try (Connection connection = database.connect()) {
-            int wallMillis = scripting.wallSeconds() * 1000;
-            connection.setNetworkTimeout(Runnable::run, Math.min(10000, wallMillis));
-            connection.setAutoCommit(false);
+            configureScriptConnection(connection);
             try {
-                try (PreparedStatement limits = connection.prepareStatement("""
-                        SELECT set_config('statement_timeout', ?, true), set_config('lock_timeout', ?, true)
-                        """)) {
-                    limits.setString(1, Math.min(5000, wallMillis - 100) + "ms");
-                    limits.setString(2, Math.min(3000, wallMillis - 200) + "ms");
-                    limits.execute();
-                }
                 lockAuthorization(connection);
                 UUID principal = context.frame().principal();
                 ExecutionContext.requirePrincipal(connection, principal);
@@ -324,6 +341,51 @@ final class ExperimentalWorld implements World {
                 }
                 connection.commit();
                 return property;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
+    Optional<String> readLuaLibrary(ExecutionContext context, UUID library) throws SQLException {
+        try (Connection connection = database.connect()) {
+            configureScriptConnection(connection);
+            try {
+                lockAuthorization(connection);
+                UUID principal = context.frame().principal();
+                ExecutionContext.requirePrincipal(connection, principal);
+                Optional<String> source;
+                boolean sameOwner;
+                try (PreparedStatement query = connection.prepareStatement("""
+                        SELECT r.source_code, o.owner_id=? AS same_owner FROM scripts s
+                        JOIN objects o ON o.id=s.object_id
+                        JOIN script_revisions r ON r.script_id=s.object_id
+                          AND r.revision_id=s.published_revision_id
+                        WHERE s.object_id=? AND s.is_enabled AND r.language='LUA'
+                          AND (o.owner_id=? OR EXISTS (
+                            SELECT 1 FROM object_capability_policies p
+                            WHERE p.object_id=s.object_id AND p.capability='script.approved_library'
+                              AND p.principal_id IS NULL))
+                        """)) {
+                    query.setObject(1, principal);
+                    query.setObject(2, library);
+                    query.setObject(3, principal);
+                    try (ResultSet rows = query.executeQuery()) {
+                        source = rows.next() ? Optional.of(rows.getString(1)) : Optional.empty();
+                        sameOwner = source.isPresent() && rows.getBoolean(2);
+                    }
+                }
+                if (source.isPresent() && !sameOwner
+                        && !authorization.hasCapability(connection, principal, "script.approved_library", library)) {
+                    source = Optional.empty();
+                }
+                connection.commit();
+                return source;
             } catch (SQLException | RuntimeException e) {
                 try {
                     connection.rollback();

@@ -144,8 +144,11 @@ denied. Constructing a context alone is **not** permission to invoke it.
 See the [JavaScript](javascript.md#current-experimental-api) and
 [Lua](lua.md#current-experimental-api) APIs for output and failure behavior.
 Cancellation cannot guarantee immediate interruption of
-a blocked host call. The experiment does not provide reviewed OS isolation,
-modules, nested calls, scheduling, or caller/exit-owner authority.
+a blocked host call. Lua supports the restricted in-world library loading
+described in [Lua](lua.md#libraries); JavaScript modules and separately
+authorized nested script invocations are not implemented. The experiment
+does not provide reviewed OS isolation, scheduling, or caller/exit-owner
+authority.
 
 The prototype script editor routes input separately from ordinary commands,
 before command parsing strips leading whitespace or interprets punctuation.
@@ -158,9 +161,10 @@ script's published revision when it starts. An already-running or suspended
 execution, including one in a delay, should continue with the revision it
 loaded. Revision storage exists, but this execution behavior is not yet
 implemented for scheduling. The initial context holds its loaded source even if
-the database revision is later deleted. Dependency snapshots, process
-termination on object deletion, and restart recovery still need explicit
-policies before running scripts.
+the database revision is later deleted. Lua libraries are resolved separately
+on first import, not snapshotted as a graph. Other dependency snapshot policies,
+process termination on object deletion, and restart recovery still need
+explicit decisions.
 
 The final execution model is undecided. Questions include native threads versus
 cooperative scheduling, whether user code can run concurrently, isolation
@@ -176,6 +180,24 @@ memory, output, process counts, critical sections, stalled or malicious
 code, and what happens to pending work when an account, persona, or script
 is deactivated or removed. The desired behavior for interrupted work and
 transactions must be explicit.
+
+For future script APIs, favor granular, bounded database operations over
+unrestricted complex queries and searches, and review their indexes, locking,
+timeouts and possible contention. Scripts that fail or are stopped may leave
+their own previously committed changes incomplete; the database must remain
+consistent, but repairing application-level state is the script developer's
+responsibility. Storage failure and bottlenecks are operational concerns;
+the server should attempt to raise an alarm.
+
+Future operational work should consider logging long executions and a
+configurable threshold that disables a script for subsequent invocations
+pending review. This would not stop an already running execution. System
+error logs might be written to a file rather than depending on the database;
+logging destinations, thresholds and failure handling are not decided.
+Lowering worker priority may reduce contention but is not a guaranteed stop
+mechanism. Evaluate process isolation separately if hard termination of
+runaway native code is required. The intended deployment places the database
+on the server host; this does not remove lock or storage waits.
 
 ## Events and handlers
 

@@ -23,6 +23,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -602,6 +603,164 @@ public class ExperimentalWorldIntegrationTest {
         execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
         LuaRuntime.Failure denied = assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(pinned));
         assertTrue(denied.getMessage(), denied.getMessage().contains("Property access denied."));
+    }
+
+    @Test(timeout = 30000)
+    public void luaRequireLoadsPublishedSameOwnerLibraryAndCmdparse() throws Exception {
+        String nativeLibrary = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests",
+                nativeLibrary != null && !nativeLibrary.isBlank());
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        UUID library = publishJavaScript("ParserLibrary", explorer, wizard, "").frame().revision().script();
+        world.saveScript(explorer, library, World.ScriptLanguage.LUA, Files.readString(Path.of("lua/cmdparse.lua")));
+        world.scriptCommand(explorer, "publish", "#" + library, "");
+        UUID script = publishJavaScript("UseParser", explorer, wizard, "").frame().revision().script();
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, """
+                local parser=require('%s')
+                local result,err=parser.parse('#verbose hello', {options={verbose={type='flag'}}})
+                assert(result,err)
+                assert(result.options.verbose and result.args[1]=='hello')
+                print('parsed')
+                """.formatted(library));
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        ExecutionContext context = world.startScript(wizard, script, null);
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(nativeLibrary));
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(nativeLibrary));
+        assertEquals("parsed\n", runtime.execute(context).standard());
+        world.build(wizard, "@open", "use-parser=#" + script);
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "parsed\n", ""),
+                enabled.move(wizard, "use-parser"));
+        world.scriptCommand(wizard, "create", "UnpublishedLibrary", "");
+        UUID unpublished = objectId("UnpublishedLibrary");
+        execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE id='" + unpublished + "'");
+        world.saveScript(explorer, unpublished, World.ScriptLanguage.LUA, "return 1");
+        assertTrue(enabled.readLuaLibrary(context, unpublished).isEmpty());
+
+        execute(admin, "UPDATE scripts SET is_enabled=false WHERE object_id='" + library + "'");
+        LuaRuntime.Failure disabled = assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context));
+        assertTrue(disabled.getMessage().contains("Lua library unavailable."));
+        execute(admin, "UPDATE scripts SET is_enabled=true WHERE object_id='" + library + "'");
+        world.saveScript(explorer, library, World.ScriptLanguage.JS, "not Lua");
+        world.scriptCommand(explorer, "publish", "#" + library, "");
+        assertTrue(assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context))
+                .getMessage().contains("Lua library unavailable."));
+    }
+
+    @Test(timeout = 30000)
+    public void luaRequireEnforcesApprovalAndTopLevelOwnerForNestedLibraries() throws Exception {
+        String nativeLibrary = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests",
+                nativeLibrary != null && !nativeLibrary.isBlank());
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        UUID inner = publishJavaScript("InnerLibrary", wizard, wizard, "").frame().revision().script();
+        UUID outer = publishJavaScript("OuterLibrary", wizard, wizard, "").frame().revision().script();
+        UUID script = publishJavaScript("LibraryCaller", explorer, wizard, "").frame().revision().script();
+        world.changeProperty(explorer, PropertyCommand.parse("me=/_library_secret:first", false));
+        world.changeProperty(wizard, PropertyCommand.parse("me=/_library_secret:wizard", false));
+        world.saveScript(wizard, inner, World.ScriptLanguage.LUA, """
+                local ok=pcall(function() return world:object('%s'):property('/_library_secret') end)
+                assert(not ok)
+                return world:object('%s'):property('/_library_secret').value
+                """.formatted(wizard, explorer));
+        world.scriptCommand(wizard, "publish", "#" + inner, "");
+        world.saveScript(wizard, outer, World.ScriptLanguage.LUA, "return require('" + inner + "')");
+        world.scriptCommand(wizard, "publish", "#" + outer, "");
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, "print(require('" + outer + "'))");
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        ExecutionContext context = world.startScript(wizard, script, null);
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(nativeLibrary));
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(nativeLibrary));
+        assertTrue(assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context))
+                .getMessage().contains("Lua library unavailable."));
+
+        String outerRef = "#" + outer;
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "objectgrant", outerRef,
+                "script.approved_library *"), "Permission denied");
+        world.capabilityCommand(wizard, "grant", "Explorer", "script.approve_library object:" + outerRef);
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "grant", "Explorer",
+                "script.approved_library object:" + outerRef), "Use an object policy");
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "objectgrant", outerRef,
+                "script.approve_library *"), "Use a principal grant");
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "objectgrant", outerRef,
+                "script.approved_library Explorer"), "public principal");
+        world.capabilityCommand(explorer, "objectgrant", outerRef, "script.approved_library *");
+        assertTrue(assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context))
+                .getMessage().contains("Lua library unavailable."));
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "objectgrant", "#" + inner,
+                "script.approved_library *"), "Permission denied");
+        world.capabilityCommand(wizard, "revoke", "Explorer", "script.approve_library object:" + outerRef);
+        world.capabilityCommand(wizard, "grant", "Explorer", "script.approve_library global");
+        world.capabilityCommand(explorer, "objectgrant", "#" + inner, "script.approved_library *");
+        assertEquals("first\n", runtime.execute(context).standard());
+        ExperimentalWorld deniedApproval = new ExperimentalWorld(database, (subject, target, action) -> true);
+        assertTrue(deniedApproval.readLuaLibrary(context, inner).isEmpty());
+        assertTrue(deniedApproval.readLuaLibrary(context, script).isPresent());
+        world.saveScript(wizard, inner, World.ScriptLanguage.LUA, "return 'second'");
+        world.scriptCommand(wizard, "publish", "#" + inner, "");
+        assertEquals("second\n", runtime.execute(context).standard());
+        world.capabilityCommand(wizard, "revoke", "Explorer", "script.approve_library global");
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+                  SELECT 80, 'PERSONA', 'Visitor', owner_id, location_id FROM objects WHERE name='Explorer';
+                INSERT INTO personas (object_id, home_id) SELECT id, location_id FROM objects WHERE dbref=80;
+                UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=80) WHERE id='%s';
+                """.formatted(inner));
+        assertEquals("second\n", runtime.execute(context).standard());
+        world.capabilityCommand(wizard, "objectrevoke", "#" + inner, "script.approved_library *");
+        assertTrue(assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context))
+                .getMessage().contains("Lua library unavailable."));
+    }
+
+    @Test
+    public void luaLibrarySameOwnerIncludesGroupsAndRequiresPublication() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        UUID script = publishJavaScript("GroupCaller", explorer, wizard, "").frame().revision().script();
+        UUID library = publishJavaScript("GroupLibrary", explorer, wizard, "").frame().revision().script();
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id)
+                  VALUES (80, 'GROUP', 'Library team', '%s');
+                INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=80;
+                UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=80)
+                  WHERE id IN ('%s', '%s');
+                """.formatted(explorer, script, library));
+        world.saveScript(explorer, library, World.ScriptLanguage.LUA, "return 'group'");
+        ExecutionContext context = world.startScript(wizard, script, null);
+        assertTrue(world.readLuaLibrary(context, library).isEmpty());
+        world.scriptCommand(explorer, "publish", "#" + library, "");
+        assertEquals(Optional.of("return 'group'"), world.readLuaLibrary(context, library));
+        execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE id='" + library + "'");
+        assertTrue(world.readLuaLibrary(context, library).isEmpty());
+    }
+
+    @Test
+    public void luaLibraryCapabilitiesMigrationIsRequiredAndRepeatable() throws Exception {
+        String nativeLibrary = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests",
+                nativeLibrary != null && !nativeLibrary.isBlank());
+        execute(admin, """
+                DELETE FROM capability_allowed_scopes
+                  WHERE capability IN ('script.approve_library', 'script.approved_library');
+                DELETE FROM capability_definitions
+                  WHERE name IN ('script.approve_library', 'script.approved_library');
+                """);
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(),
+                new ServerConfig.ScriptConfig(1, 10, Path.of(nativeLibrary)));
+        assertTrue(assertThrows(SQLException.class, enabled::verify).getMessage()
+                .contains("lua-library-capabilities-migration.sql"));
+        execute(admin, resource("/db/lua-library-capabilities-migration.sql"));
+        execute(admin, resource("/db/lua-library-capabilities-migration.sql"));
+        enabled.verify();
     }
 
     @Test

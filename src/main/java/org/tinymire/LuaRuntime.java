@@ -38,7 +38,7 @@ final class LuaRuntime {
         return coordinator.execute(() -> {
             LuaNative.Result result = nativeLibrary.execute(execution.frame().revision().source(),
                     (target, path) -> world.readScriptProperty(execution, target, path), cancellation,
-                    LuaNative.contextFields(execution));
+                    LuaNative.contextFields(execution), id -> world.readLuaLibrary(execution, id));
             return switch (result.status()) {
                 case LuaNative.OK -> new Output(result.output(), "");
                 case LuaNative.MEMORY, LuaNative.BUDGET, LuaNative.OUTPUT_LIMIT ->

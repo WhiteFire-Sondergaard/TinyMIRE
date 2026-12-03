@@ -35,6 +35,17 @@ struct tinymire_lua_property {
   size_t value_length;
 };
 
+enum tinymire_lua_module_status {
+  TINYMIRE_MODULE_FOUND = 0,
+  TINYMIRE_MODULE_UNAVAILABLE = 1,
+  TINYMIRE_MODULE_FAILED = 2
+};
+
+struct tinymire_lua_module {
+  const char *source;
+  size_t source_length;
+};
+
 enum tinymire_context_type {
   TINYMIRE_CONTEXT_STRING = 0,
   TINYMIRE_CONTEXT_HANDLE = 1,
@@ -65,6 +76,9 @@ typedef int (*tinymire_lua_property_reader)(void *userdata,
     const char *uuid, size_t uuid_length, const char *path, size_t path_length,
     struct tinymire_lua_property *result);
 
+typedef int (*tinymire_lua_module_reader)(void *userdata,
+    const char *uuid, size_t uuid_length, struct tinymire_lua_module *result);
+
 /*
  * Create, run, read results and close on the same thread. A state runs at
  * most once. Only cancel is thread-safe; the caller must keep the state
@@ -76,6 +90,8 @@ TINYMIRE_LUA_API int tinymire_lua_create(size_t memory_limit, size_t work_budget
                                          tinymire_lua **result);
 TINYMIRE_LUA_API int tinymire_lua_set_property_reader(tinymire_lua *state,
     tinymire_lua_property_reader reader, void *userdata);
+TINYMIRE_LUA_API int tinymire_lua_set_module_reader(tinymire_lua *state,
+    tinymire_lua_module_reader reader, void *userdata);
 /* Fields and their strings are borrowed and must remain valid until state close. */
 TINYMIRE_LUA_API int tinymire_lua_set_context(tinymire_lua *state,
     const struct tinymire_context_field *fields, size_t count);

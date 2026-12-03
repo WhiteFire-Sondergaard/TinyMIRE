@@ -53,6 +53,60 @@ static void run(const char *name, const char *source, size_t length, int expecte
 
 #define RUN(name, source, expected) run(name, source, sizeof(source) - 1, expected, NULL, 0)
 
+static int module_reader(void *userdata, const char *uuid, size_t uuid_length,
+                         struct tinymire_lua_module *result) {
+  int *calls = userdata;
+  (*calls)++;
+  if (uuid_length != 36) return TINYMIRE_MODULE_FAILED;
+  const char *source;
+  switch (uuid[0]) {
+    case '0': source = "return {value=42}"; break;
+    case '1': source = "error('module failure')"; break;
+    case '2': source = "return require('21234567-89ab-cdef-0123-456789abcdef')"; break;
+    case '3': source = "\x1bLua"; break;
+    case '4': source = "return nil"; break;
+    case '5': source = "return false"; break;
+    default: return TINYMIRE_MODULE_UNAVAILABLE;
+  }
+  result->source = source;
+  result->source_length = strlen(source);
+  return TINYMIRE_MODULE_FOUND;
+}
+
+static void test_modules(void) {
+  tinymire_lua *state = NULL;
+  int calls = 0;
+  check(tinymire_lua_create(MEMORY_LIMIT, WORK_BUDGET, &state) == TINYMIRE_LUA_OK, "module state");
+  if (state == NULL) return;
+  check(tinymire_lua_set_module_reader(state, module_reader, &calls) == TINYMIRE_LUA_OK,
+      "install module reader");
+  const char *source =
+      "local a=require('01234567-89AB-CDEF-0123-456789ABCDEF')\n"
+      "assert(a.value==42 and a==require('01234567-89ab-cdef-0123-456789abcdef'))\n"
+      "assert(require('41234567-89ab-cdef-0123-456789abcdef')==true)\n"
+      "assert(require('51234567-89ab-cdef-0123-456789abcdef')==false)\n"
+      "assert(require('51234567-89ab-cdef-0123-456789abcdef')==false)\n"
+      "for i=1,2 do\n"
+      " local ok,e=pcall(require,'11234567-89ab-cdef-0123-456789abcdef')\n"
+      " assert(not ok and e:find('module failure',1,true))\n"
+      " ok,e=pcall(require,'21234567-89ab-cdef-0123-456789abcdef')\n"
+      " assert(not ok and e:find('Cyclic',1,true))\n"
+      "end\n"
+      "assert(not pcall(require,'31234567-89ab-cdef-0123-456789abcdef'))\n"
+      "assert(not pcall(require,'61234567-89ab-cdef-0123-456789abcdef'))\n";
+  int status = tinymire_lua_run(state, source, strlen(source));
+  if (status != TINYMIRE_LUA_OK) {
+    size_t length;
+    const char *message = tinymire_lua_message(state, &length);
+    fprintf(stderr, "FAIL Lua modules: %.*s\n", (int)length, message);
+    failures++;
+  }
+  check(calls == 9, "module caching and error retry");
+  check(tinymire_lua_set_module_reader(state, module_reader, &calls) == TINYMIRE_LUA_INVALID,
+      "reject module reader change after execution");
+  tinymire_lua_close(state);
+}
+
 static int property_reader(void *userdata, const char *uuid, size_t uuid_length,
                            const char *path, size_t path_length, struct tinymire_lua_property *result) {
   int *calls = userdata;
@@ -164,8 +218,19 @@ int main(void) {
   const char *whitelist =
       "assert(io==nil and os==nil and package==nil and require==nil and debug==nil)\n"
       "assert(dofile==nil and loadfile==nil and load==nil and collectgarbage==nil and warn==nil and setmetatable==nil)\n"
-      "assert(string.dump==nil and ('').dump==nil and coroutine==nil and table==nil and utf8==nil)\n"
-      "assert(string.format==nil and string.pack==nil and string.sub==nil and math.max==nil)\n"
+      "assert(string.dump==nil and ('').dump==nil and coroutine==nil and utf8==nil)\n"
+      "assert(math.max==nil)\n"
+      "assert(('ABC'):lower()=='abc' and ('abc'):sub(2)=='bc')\n"
+      "assert(string.format('%s=%d', 'value', 12)=='value=12')\n"
+      "local bytes=string.pack('<I2', 513); assert(string.unpack('<I2', bytes)==513)\n"
+      "assert(string.packsize('<I2')==2 and string.char(string.byte('a'))=='a')\n"
+      "assert(('abc'):reverse()=='cba' and ('abc'):upper()=='ABC')\n"
+      "local t=table.create(3); table.insert(t, 'c'); table.insert(t, 1, 'a')\n"
+      "table.insert(t, 'b'); table.sort(t); assert(table.concat(t, ',')=='a,b,c')\n"
+      "table.sort(t, function(a,b) return a>b end); assert(table.remove(t, 2)=='b')\n"
+      "table.move(t, 1, 2, 2); assert(table.concat(t, ',')=='c,c,a')\n"
+      "local packed=table.pack(table.unpack(t)); assert(packed.n==3 and packed[3]=='a')\n"
+      "table.sort({}, false)\n"
       "assert(type(string.find)=='function' and type(math.abs)=='function')\n"
       "assert(string.rep('ab', 3, ':') == 'ab:ab:ab')\n"
       "print('hello', 42, true)\n";
@@ -193,6 +258,16 @@ int main(void) {
       "local s=string.rep('a', 20000); while true do pcall(string.find, s, '(.-)%$') end",
       TINYMIRE_LUA_BUDGET);
   RUN("repeat work limit", "string.rep('x', 1000000)", TINYMIRE_LUA_BUDGET);
+  RUN("string work limit", "local s=string.rep('X', 240000); s:lower()", TINYMIRE_LUA_BUDGET);
+  RUN("table move range limit", "table.move({}, math.mininteger, math.maxinteger, 1)",
+      TINYMIRE_LUA_BUDGET);
+  RUN("protected table move range limit",
+      "pcall(table.move, {}, math.mininteger, math.maxinteger, 1)", TINYMIRE_LUA_BUDGET);
+  RUN("table unpack range limit",
+      "table.unpack({}, math.mininteger, math.maxinteger)", TINYMIRE_LUA_BUDGET);
+  RUN("table create limit", "table.create(math.maxinteger)", TINYMIRE_LUA_BUDGET);
+  RUN("sort comparison limit",
+      "local s=string.rep('x', 100000); table.sort({s,s,s,s,s,s,s,s})", TINYMIRE_LUA_BUDGET);
   RUN("output at limit", "print(string.rep('a', 16383))", TINYMIRE_LUA_OK);
   RUN("output exceeds limit", "print(string.rep('a', 16384))", TINYMIRE_LUA_OUTPUT_LIMIT);
   RUN("protected output limit", "while true do pcall(print, string.rep('a', 16384)) end",
@@ -201,6 +276,7 @@ int main(void) {
   test_cancellation("cancel matcher",
       "local s=string.rep('a', 200000); while true do pcall(string.find, s, '(.-)%$') end");
   test_properties();
+  test_modules();
 
   tinymire_lua *state = NULL;
   check(tinymire_lua_create(0, 1, &state) == TINYMIRE_LUA_INVALID && state == NULL, "invalid memory limit");

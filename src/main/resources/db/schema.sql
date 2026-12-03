@@ -364,6 +364,8 @@ INSERT INTO capability_definitions (name, description, target_type, principal_ty
     ('grant.manage', 'Manage capability grants system-wide', NULL, NULL),
     ('grant.view', 'Allow group members to view grants on group-owned objects', NULL, 'PERSONA'),
     ('script.publish_delegated', 'Publish scripts eligible for delegated authority', 'SCRIPT', NULL),
+    ('script.approve_library', 'Manage library approval for scripts', 'SCRIPT', 'PERSONA'),
+    ('script.approved_library', 'Allow this script to be loaded as a library', 'SCRIPT', NULL),
     ('build.create', 'Create world objects', NULL, NULL),
     ('exit.dispatch_priority', 'Prioritize this exit over ordinary matching exits', NULL, 'EXIT'),
     ('exit.override_builtin', 'Allow this exit to intercept exact eligible built-in names or aliases', NULL, 'EXIT'),
@@ -374,6 +376,8 @@ INSERT INTO capability_allowed_scopes (capability, scope_kind) VALUES
     ('grant.view', 'GROUP_OWNED'),
     ('script.publish_delegated', 'GLOBAL'), ('script.publish_delegated', 'OBJECT'),
     ('script.publish_delegated', 'GROUP_OWNED'),
+    ('script.approve_library', 'GLOBAL'), ('script.approve_library', 'OBJECT'),
+    ('script.approve_library', 'GROUP_OWNED'), ('script.approved_library', 'OBJECT'),
     ('exit.dispatch_priority', 'GLOBAL'), ('exit.override_builtin', 'GLOBAL'),
     ('room.randomize_exit_ambiguity', 'GLOBAL');
 

@@ -517,6 +517,8 @@ The initial catalog contains:
 | `grant.view` | group | Allow a persona who is currently a member to view grants on objects owned by that group. |
 | `build.create` | global | Create world objects, subject to separate source and destination checks. |
 | `script.publish_delegated` | global, object, group | Reserved for publishing scripts eligible for delegated authority; object scope requires a script target. |
+| `script.approve_library` | global, object, group | Permit a persona to manage library approval for scripts in scope. |
+| `script.approved_library` | object | Mark a script as an approved Lua library through a public object policy. |
 | `exit.dispatch_priority` | global | Let an exit outrank ordinary matching exits at any depth. |
 | `exit.override_builtin` | global | Permit an exit to intercept the exact name or explicit alias of an eligible built-in. |
 | `exit.accept_arguments` | object | Allow an exit to match trailing arguments through a public object policy or HAVEN. |
@@ -536,12 +538,20 @@ of another capability does not itself permit granting it.
 Object policies attach an object-scoped permission to the target, for a named
 principal or `*` (all eligible principals). Object controllers may grant and
 revoke owner-manageable object capabilities above; grant managers and
-unquelled wizards may manage any capability supporting object scope. Other
+unquelled wizards may manage object policies except for capabilities reserved
+for principal grants. Other
 authorization and type checks for the operation still apply. `#objectlist`
 lists explicit object policies, not flag effects or direct principal grants;
 its visibility and 50-item pagination follow the existing grant-list rules.
 `#check` evaluates all
 applicable sources. Removing one source does not remove another.
+
+`script.approved_library` accepts only public (`*`) object policies, not
+principal grants. A persona with `script.approve_library` for a script may
+grant or revoke that policy; a grant manager or unquelled WIZARD may also
+manage it. `script.approve_library` itself uses principal grants, not object
+policies. Approval covers future published revisions until revoked. See
+[Lua libraries](lua.md#libraries) for loading and trust rules.
 
 The server-maintained flag map currently gives BUILDER `build.create`,
 LINK_OK the applicable link and room-parent permissions, ABODE non-exit
