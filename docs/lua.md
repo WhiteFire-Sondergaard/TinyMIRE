@@ -30,6 +30,26 @@ destination is unavailable; it never falls back to JavaScript. Set the language
 before opening the editor: an editor already open on the draft retains its
 original language and can overwrite a later language change when saved.
 
+### Editor completion
+
+The [LuaCATS definition file](../lua/tinymire.d.lua) describes the current
+`world` and `context` APIs for Lua Language Server and compatible editors.
+Add its directory to `Lua.workspace.library` in the editor's settings; for
+example, in VS Code:
+
+```json
+{
+  "Lua.workspace.library": ["/path/to/TinyMIRE/lua"]
+}
+```
+
+Use the actual absolute path to this checkout, or copy the definition file
+into your Lua editing workspace. It is metadata for the editor, not runtime
+code: do not `require` or execute it. The server supplies the globals itself.
+The definitions describe read-only userdata, although editor type checking
+does not enforce all of the runtime's immutability or library restrictions.
+Keep the definitions in sync when the implemented API changes.
+
 The world API uses canonical UUID strings, not dbrefs:
 
 ```lua
