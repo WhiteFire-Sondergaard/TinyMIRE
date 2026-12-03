@@ -206,12 +206,14 @@ and 500,000 work units, charged in 1,000-instruction hook intervals, patched
 matcher steps, property calls, and selected string and table operations.
 These units are not calibrated to JavaScript's CPU limit.
 
-The library set includes base, math (without `math.min`/`math.max`), the Lua
-table library, and the string library except `string.dump`. Dumping functions
-is withheld pending review of bytecode disclosure from libraries. `utf8`,
-`coroutine`, `setmetatable`, file and dynamic loading, `collectgarbage`, and
-`warn` remain unavailable. Removing `setmetatable` also prevents guest weak
-tables while the upstream emergency-collection bug is unresolved.
+The library set includes base and math, the Lua table library, and the string
+library except `string.dump`. Math functions, including `math.min` and
+`math.max`, are the unwrapped upstream functions and are not separately
+budgeted by the shim. Dumping functions is withheld pending review of bytecode
+disclosure from libraries. `utf8`, `coroutine`, `setmetatable`, file and
+dynamic loading, `collectgarbage`, and `warn` remain unavailable. Removing
+`setmetatable` also prevents guest weak tables while the upstream
+emergency-collection bug is unresolved.
 
 String transformations and formatting charge input and result sizes; `byte`
 and `sub` charge their results rather than the whole input. Table operations

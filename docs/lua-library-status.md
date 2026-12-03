@@ -70,8 +70,8 @@ charge an approximate work or allocation cost to the execution budget.
 
 ## Math library (`math`)
 
-All listed functions except `math.max` and `math.min` are available. The
-remaining functions are not wrapped or otherwise modified by the shim.
+All listed functions are available. None are wrapped or separately budgeted by
+the shim.
 
 | Function | Available? | Shim treatment |
 | --- | --- | --- |
@@ -88,8 +88,8 @@ remaining functions are not wrapped or otherwise modified by the shim.
 | `math.frexp` | Yes | Unchanged |
 | `math.ldexp` | Yes | Unchanged |
 | `math.log` | Yes | Unchanged |
-| `math.max` | No | Removed |
-| `math.min` | No | Removed |
+| `math.max` | Yes | Unchanged |
+| `math.min` | Yes | Unchanged |
 | `math.modf` | Yes | Unchanged |
 | `math.rad` | Yes | Unchanged |
 | `math.random` | Yes | Unchanged |

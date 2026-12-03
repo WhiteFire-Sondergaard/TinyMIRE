@@ -587,12 +587,6 @@ static int initialize(lua_State *L) {
   wrap_operation(L, "pack", bounded_table_pack);
   wrap_operation(L, "sort", bounded_table_sort);
   lua_pop(L, 1);
-  lua_getglobal(L, LUA_MATHLIBNAME);
-  lua_pushnil(L);
-  lua_setfield(L, -2, "max");
-  lua_pushnil(L);
-  lua_setfield(L, -2, "min");
-  lua_pop(L, 1);
   if (get_state(L)->property_reader != NULL) {
     add_metatable(L, WORLD_METATABLE, world_index);
     add_metatable(L, HANDLE_METATABLE, handle_index);
