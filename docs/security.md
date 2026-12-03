@@ -60,6 +60,33 @@ and affects users sharing an IP. Database errors fail closed. Use the actual
 client IP directly; no proxy-forwarded address is trusted. Thresholds and
 verification concurrency are configurable; see [usage](usage.md).
 
+### Future network access and wizard login protections
+
+**Required before public-network exposure; not implemented.** Add in-game
+management of an IP access list with an `@ip` command. Entries must support
+individual IPv4 and IPv6 addresses and subnets, with actions to allow wizard
+access, allow all access, or deny access. Provide configurable default
+policies: block all, block wizards while allowing other access, or allow all.
+The access list must be able to make exceptions to the selected default.
+
+Wizard accounts must not be able to log in over an unencrypted socket. If a
+correct wizard password is submitted over such a socket, reject the login and
+invalidate the exposed password; the account holder must contact an
+administrator for a password reset before using that credential again.
+An incorrect password must not invalidate a credential. Never record the
+submitted password in logs or notifications.
+
+The design still needs to settle rule precedence for overlapping subnets,
+administrative permissions and recovery from an access-list lockout, and
+when rules are enforced against existing connections. It must also define
+how wizard status and credential invalidation apply to the shared USER and
+legacy PERSONA password paths, including a USER that owns both wizard and
+non-wizard personas. Consider denial of service from invalidation when a
+correct credential is known, and avoid revealing whether a submitted
+password was correct in unauthenticated responses. If proxies are ever
+supported, both client IP and transport security must come from a trusted
+source rather than unverified forwarding information.
+
 ## Authorization service
 
 **Direction:** Centralize permission decisions rather than letting each
