@@ -32,6 +32,9 @@ original language and can overwrite a later language change when saved.
 
 ### Libraries
 
+See the separate [Lua standard-library status](lua-library-status.md) inventory
+for function-by-function availability and shim modifications.
+
 `require("script-uuid")` loads the current published Lua revision of an
 enabled script object. Use the script's full canonical UUID, without `#`;
 hexadecimal case is ignored. Names, dbrefs, version labels, registered names,

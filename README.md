@@ -58,6 +58,8 @@ services are not implemented.
   API, GraalJS and QuickJS comparison, security, and sandbox maturity.
 - [Lua API and evaluation](docs/lua.md) — experimental Lua integration,
   restrictions, pattern-matching, and embedding research.
+- [Lua standard-library status](docs/lua-library-status.md) — function-level
+  availability and shim modifications for the exposed Lua libraries.
 - [Lock expressions](docs/locks.md) — legacy behavior and a plan for
   player-controlled game conditions.
 - [Acceptance scenarios](docs/scenarios.md) — example behaviors and open

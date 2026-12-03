@@ -65,6 +65,12 @@ function cmdparse.is_reference(str)
     return false
 end
 
+---@class Token
+---@field text string Unescaped token text
+---@field quoted boolean Whether any part of this token was enclosed in double quotes
+---@field starts_quoted boolean Whether the token began with an opening double quote
+---@field raw string Raw slice of the token preserving quote boundaries for unquoted `=` detection
+
 ---Tokenizes a raw command argument string while respecting double quotes and backslash escapes.
 ---Tracks whether characters were quoted so unquoted `=` delimiters can be distinguished
 ---from quoted `=` literals.
@@ -77,6 +83,7 @@ local function tokenize(input)
     local raw_cur = {}
     local in_quote = false
     local had_quotes = false
+    local starts_quoted = false
     local i = 1
     local len = #input
 
@@ -86,7 +93,7 @@ local function tokenize(input)
             if c == "\\" and i < len then
                 local next_c = input:sub(i + 1, i + 1)
                 table.insert(cur, next_c)
-                table.insert(raw_cur, "\0") -- placeholder so quoted '=' isn't treated as unquoted
+                table.insert(raw_cur, "\0")
                 i = i + 2
             elseif c == '"' then
                 in_quote = false
@@ -98,6 +105,9 @@ local function tokenize(input)
             end
         else
             if c == '"' then
+                if #cur == 0 and not had_quotes then
+                    starts_quoted = true
+                end
                 in_quote = true
                 had_quotes = true
                 i = i + 1
@@ -106,11 +116,13 @@ local function tokenize(input)
                     table.insert(tokens, {
                         text = table.concat(cur),
                         quoted = had_quotes,
+                        starts_quoted = starts_quoted,
                         raw = table.concat(raw_cur),
                     })
                     cur = {}
                     raw_cur = {}
                     had_quotes = false
+                    starts_quoted = false
                 end
                 i = i + 1
             else
@@ -129,12 +141,14 @@ local function tokenize(input)
         table.insert(tokens, {
             text = table.concat(cur),
             quoted = had_quotes,
+            starts_quoted = starts_quoted,
             raw = table.concat(raw_cur),
         })
     end
 
     return tokens
 end
+
 
 ---Resolves an option prefix against the schema using exact-match priority
 ---followed by shortest non-ambiguous prefix matching.
@@ -280,7 +294,7 @@ function cmdparse.parse(input, schema)
     for _, tok in ipairs(tokens) do
         local text = tok.text
 
-        if parsing_options and not tok.quoted and text:sub(1, 1) == "#" and not cmdparse.is_reference(text) then
+        if parsing_options and not tok.starts_quoted and text:sub(1, 1) == "#" and not cmdparse.is_reference(text) then
             local body = text:sub(2)
             local negated = false
 
@@ -360,6 +374,177 @@ function cmdparse.parse(input, schema)
     end
 
     return result
+end
+
+---Computes the shortest unambiguous prefix for each option name in a schema.
+---@param schema_options? table<string, OptionDef>
+---@return table<string, string> prefixes Map of canonical option name -> shortest unique prefix
+local function compute_unique_prefixes(schema_options)
+    local prefixes = {}
+    if not schema_options then
+        return prefixes
+    end
+
+    local names = {}
+    for name in pairs(schema_options) do
+        table.insert(names, name)
+    end
+
+    for _, name in ipairs(names) do
+        local shortest = name
+        for len = 1, #name do
+            local candidate = name:sub(1, len)
+            local conflict = false
+            for _, other in ipairs(names) do
+                if other ~= name and other:sub(1, len) == candidate then
+                    conflict = true
+                    break
+                end
+            end
+            if not conflict then
+                shortest = candidate
+                break
+            end
+        end
+        prefixes[name] = shortest
+    end
+
+    return prefixes
+end
+
+---Formats a canonical option name with brackets around its optional suffix.
+---Example: name="recipients", prefix="re" -> "re[cipients]"
+---@param name string
+---@param prefix string
+---@return string
+local function format_option_label(name, prefix)
+    if #prefix >= #name then
+        return name
+    end
+    return string.format("%s[%s]", prefix, name:sub(#prefix + 1))
+end
+
+---Generates MUCK-formatted usage and option documentation from a CommandSchema.
+---@param schema CommandSchema Command schema to document
+---@param cmd_name? string Optional command name override (falls back to `schema.name` or `"command"`)
+---@return string help_text Formatted multi-line help string ready to send to the user
+function cmdparse.format_help(schema, cmd_name)
+    schema = schema or {}
+    local name = cmd_name or schema.name or "command"
+    local lines = {}
+
+    -- 1. Build Usage line
+    local usage_parts = { name }
+
+    if schema.options and next(schema.options) ~= nil then
+        table.insert(usage_parts, "[#options]")
+    end
+
+    if schema.args and #schema.args > 0 then
+        local formatted_args = {}
+        for _, arg in ipairs(schema.args) do
+            local is_req = arg.required ~= false
+            local label = is_req and ("<" .. arg.name .. ">") or ("[" .. arg.name .. "]")
+            table.insert(formatted_args, label)
+        end
+
+        if schema.mode == "muck_split" and #formatted_args >= 2 then
+            local lhs = formatted_args[1]
+            local rhs = table.concat(formatted_args, " ", 2)
+            table.insert(usage_parts, string.format("%s = %s", lhs, rhs))
+        else
+            table.insert(usage_parts, table.concat(formatted_args, " "))
+        end
+    elseif schema.mode == "muck_split" then
+        table.insert(usage_parts, "<target> = <value>")
+    end
+
+    table.insert(lines, "Usage: " .. table.concat(usage_parts, " "))
+
+    if schema.summary and schema.summary ~= "" then
+        table.insert(lines, schema.summary)
+    end
+
+    -- 2. Positional Argument descriptions (if any have descriptions)
+    if schema.args then
+        local arg_lines = {}
+        for _, arg in ipairs(schema.args) do
+            if arg.description and arg.description ~= "" then
+                table.insert(arg_lines, string.format("  %-18s %s", arg.name, arg.description))
+            end
+        end
+        if #arg_lines > 0 then
+            table.insert(lines, "Arguments:")
+            for _, l in ipairs(arg_lines) do
+                table.insert(lines, l)
+            end
+        end
+    end
+
+    -- 3. Options table with shortest unambiguous prefixes
+    if schema.options and next(schema.options) ~= nil then
+        local sorted_names = {}
+        for opt_name in pairs(schema.options) do
+            table.insert(sorted_names, opt_name)
+        end
+        table.sort(sorted_names)
+
+        local prefixes = compute_unique_prefixes(schema.options)
+        local entries = {}
+        local max_width = 0
+
+        for _, opt_name in ipairs(sorted_names) do
+            local def = schema.options[opt_name]
+            local labeled = format_option_label(opt_name, prefixes[opt_name])
+            local signature
+
+            if def.type == "flag" then
+                if def.default == true then
+                    signature = "#" .. labeled .. " / #!" .. prefixes[opt_name]
+                else
+                    signature = "#" .. labeled
+                end
+            else
+                local placeholder = def.placeholder
+                    or (def.type == "integer" and "<num>" or "<val>")
+                signature = string.format("#%s=%s", labeled, placeholder)
+            end
+
+            if #signature > max_width then
+                max_width = #signature
+            end
+
+            table.insert(entries, {
+                signature = signature,
+                def = def,
+            })
+        end
+
+        table.insert(lines, "Options:")
+        local pad_width = math.max(max_width + 2, 18)
+
+        for _, entry in ipairs(entries) do
+            local def = entry.def
+            local desc = def.description or ""
+            local meta = {}
+
+            if def.type == "flag" and def.default == true then
+                table.insert(meta, "default: on")
+            elseif def.type ~= "flag" and def.default ~= nil then
+                table.insert(meta, "default: " .. tostring(def.default))
+            end
+
+            if #meta > 0 then
+                local suffix = "(" .. table.concat(meta, ", ") .. ")"
+                desc = desc ~= "" and (desc .. " " .. suffix) or suffix
+            end
+
+            local fmt = "  %-" .. tostring(pad_width) .. "s %s"
+            table.insert(lines, string.format(fmt, entry.signature, desc))
+        end
+    end
+
+    return table.concat(lines, "\n")
 end
 
 return cmdparse
