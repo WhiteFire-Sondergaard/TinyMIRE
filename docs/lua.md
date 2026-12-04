@@ -30,6 +30,35 @@ destination is unavailable; it never falls back to JavaScript. Set the language
 before opening the editor: an editor already open on the draft retains its
 original language and can overwrite a later language change when saved.
 
+### Interactive input
+
+`read()` returns the next line from the connection that invoked the exit,
+without its line terminator. It preserves accepted whitespace, including an
+empty line. While waiting, input on that connection goes to the script rather
+than command or editor dispatch; other connections, even for the same persona,
+remain independent. Truncated lines and lines containing unsupported characters
+are rejected with a message and the read continues. Telnet processing still
+applies, including tab expansion.
+
+An exact `@q` line aborts the entire invocation, even inside `pcall`; it is not
+returned to the script. Disconnect also ends the invocation. Input is available
+only for the current authorized Lua exit invocation with a live connection;
+other invocation paths cannot read. For example:
+
+```lua
+print("Enter a name, or @q to quit:")
+local name = read()
+print("You entered: " .. name)
+```
+
+Output accumulated before each `read()` is sent to the invoking connection
+before waiting, so it remains visible if the script later fails or is aborted.
+Output after the last read is delivered only on successful completion. The
+16 KiB output limit applies to the whole invocation, including delivered
+prompts. The execution deadline pauses while waiting for input, but the
+execution retains its admission slot; there is currently no input idle
+timeout. Disconnect or server shutdown releases a waiting read.
+
 ### Libraries
 
 See the separate [Lua standard-library status](lua-library-status.md) inventory
@@ -197,9 +226,9 @@ are described in the [command reference](builtin-commands.md#go). For
 shorthand rewritten to `pose` or `say`, arguments follow the rewritten
 matching text, while `command.line` retains the entered line.
 
-`print` captures tab-separated values and a newline; successful output is sent
+`print` captures tab-separated values and a newline; output is sent
 only to the invoking connection with control characters stripped. Output is
-limited to 16 KiB, and partial output is discarded on failure. There is no
+limited to 16 KiB; undelivered output is discarded on failure. There is no
 Lua stderr API. Lua shares the configured admission and wall deadline with
 JavaScript. Its provisional independent limits are 8 MiB of Lua allocations
 and 500,000 work units, charged in 1,000-instruction hook intervals, patched
@@ -619,7 +648,8 @@ calls have returned before close; cancel only sets an atomic flag. The shim
 uses the counting allocator, a shared matcher/hook budget, and a persistent
 terminal reason. Guest `pcall` cannot turn a recorded limit into success.
 Compilation, initialization, other native library functions and cleanup are
-not universally preemptible. A caller must discard partial output on failure.
+not universally preemptible. A caller must discard undelivered output on
+failure; output already passed to an interactive read cannot be retracted.
 The 16 KiB output buffer and 1 KiB error buffer are outside Lua's allocator
 limit; that limit is not a process memory ceiling. Budget and memory limits
 are supplied by the caller and are not calibrated.

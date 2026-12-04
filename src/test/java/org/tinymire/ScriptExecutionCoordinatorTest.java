@@ -15,6 +15,48 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Test;
 
 public class ScriptExecutionCoordinatorTest {
+    @Test(timeout = 8000)
+    public void inputWaitPausesDeadlineButRetainsCapacityAndResumesDeadline() throws Exception {
+        ScriptExecutionCoordinator coordinator = new ScriptExecutionCoordinator(new ServerConfig.ScriptConfig(1, 1));
+        CountDownLatch waiting = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean cancelled = new AtomicBoolean();
+        try (var callers = Executors.newSingleThreadExecutor()) {
+            try {
+                var first = callers.submit(() -> assertThrows(ScriptExecutionCoordinator.DeadlineException.class,
+                        () -> coordinator.execute(control -> {
+                            control.beginInput();
+                            waiting.countDown();
+                            try {
+                                release.await();
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                throw new IllegalStateException(e);
+                            } finally {
+                                control.endInput();
+                            }
+                            try {
+                                Thread.sleep(1500);
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                throw new IllegalStateException(e);
+                            }
+                            return "late";
+                        }, () -> cancelled.set(true))));
+                assertTrue(waiting.await(2, TimeUnit.SECONDS));
+                Thread.sleep(1300);
+                assertFalse(first.isDone());
+                assertThrows(ScriptExecutionCoordinator.BusyException.class,
+                        () -> coordinator.execute(() -> "second", () -> fail("Unexpected cancellation")));
+                release.countDown();
+                first.get(3, TimeUnit.SECONDS);
+                assertTrue(cancelled.get());
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
     @Test(timeout = 10000)
     public void deadlineCancelsButKeepsSharedCapacityUntilCleanupFinishes() throws Exception {
         ScriptExecutionCoordinator coordinator = new ScriptExecutionCoordinator(new ServerConfig.ScriptConfig(1, 1));

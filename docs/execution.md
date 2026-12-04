@@ -150,11 +150,12 @@ authorized nested script invocations are not implemented. The experiment
 does not provide reviewed OS isolation, scheduling, or caller/exit-owner
 authority.
 
-The prototype script editor routes input separately from ordinary commands,
-before command parsing strips leading whitespace or interprets punctuation.
-It preserves accepted leading and trailing spaces and rejects truncated or
-unsupported editor lines. Future interactive program input needs an explicit
-equivalent routing and validation contract; it is not implemented yet.
+The prototype script editor and Lua `read()` route input separately from
+ordinary commands, before command parsing strips leading whitespace or
+interprets punctuation. Both preserve accepted whitespace and reject
+truncated or unsupported lines. Lua input is scoped to the invoking
+connection, `@q` aborts the invocation, and the wall deadline pauses while
+waiting. See [Lua interactive input](lua.md#interactive-input).
 
 When scheduling is implemented, a new scheduled execution should select the
 script's published revision when it starts. An already-running or suspended

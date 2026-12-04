@@ -946,6 +946,89 @@ public class ExperimentalWorldIntegrationTest {
         assertEquals(null, failure.get());
     }
 
+    @Test(timeout = 20000)
+    public void luaReadUsesInvokingConnectionAndAtQTerminatesTheScript() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID script = publishJavaScript("InteractiveLua", wizard, wizard, "").frame().revision().script();
+        world.saveScript(wizard, script, World.ScriptLanguage.LUA, """
+                print("prompt")
+                local value = read()
+                if value == "fail" then print("undelivered"); error("failure") end
+                print("value:" .. value)
+                if value == "finish" then return end
+                print("again")
+                pcall(read)
+                print("must not run")
+                """);
+        world.scriptCommand(wizard, "publish", "#" + script, "");
+        world.build(wizard, "@open", "interactive=" + reference("InteractiveLua"));
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(1, 1, Path.of(library)));
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), enabled);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket first = connect(server); Socket second = connect(server)) {
+            readUntil(first, "Connect with: connect <persona> <password>\r\n");
+            readUntil(second, "Connect with: connect <persona> <password>\r\n");
+            command(first, "connect Wizard ignored");
+            command(second, "connect Wizard ignored");
+            send(first, "interactive\n");
+            readUntil(first, "prompt\r\n");
+            Thread.sleep(1300);
+            assertTrue(command(second, "look").contains("Room:"));
+            send(second, "interactive\n");
+            readUntil(second, "The script execution limit is reached; try again later.\r\n");
+            send(first, "x".repeat(4097) + "\n");
+            readUntil(first, "Input rejected: line was truncated or contained unsupported characters.\r\n");
+            send(first, "@q\u0001\n");
+            readUntil(first, "Input rejected: line was truncated or contained unsupported characters.\r\n");
+            send(first, " @q \n");
+            assertTrue(readUntil(first, "again\r\n").contains("value: @q \r\n"));
+            send(first, "@q\n");
+            assertTrue(readUntil(first, "Script aborted.\r\n").contains("Script aborted."));
+            assertTrue(command(first, "look").contains("Room:"));
+            send(first, "interactive\n");
+            readUntil(first, "prompt\r\n");
+            send(first, "finish\n");
+            readUntil(first, "value:finish\r\n");
+            assertTrue(command(first, "look").contains("Room:"));
+            send(first, "interactive\n");
+            readUntil(first, "prompt\r\n");
+            send(first, "fail\n");
+            assertFalse(readUntil(first, "Script failed; see server log.\r\n").contains("undelivered"));
+
+            send(second, "interactive\n");
+            readUntil(second, "prompt\r\n");
+            second.close();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (true) {
+                send(first, "interactive\n");
+                String response = readUntil(first, "\r\n");
+                if (response.equals("prompt\r\n")) break;
+                assertTrue(response.contains("script execution limit is reached"));
+                assertTrue("Disconnected input retained its execution slot", System.nanoTime() < deadline);
+                Thread.sleep(20);
+            }
+            send(first, "@q\n");
+            readUntil(first, "Script aborted.\r\n");
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
     @Test(timeout = 30000)
     public void javaScriptSandboxRestrictsHostAccessAndBoundsResources() throws Exception {
         loadFixture();

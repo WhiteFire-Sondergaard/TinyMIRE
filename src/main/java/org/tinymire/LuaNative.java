@@ -66,6 +66,8 @@ final class LuaNative {
     private static final long MODULE_LENGTH = MODULE.byteOffset(MemoryLayout.PathElement.groupElement("length"));
     private static final FunctionDescriptor MODULE_READER = FunctionDescriptor.of(ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS);
+    private static final FunctionDescriptor INPUT_READER = FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS);
 
     @FunctionalInterface
     interface PropertyReader {
@@ -75,6 +77,11 @@ final class LuaNative {
     @FunctionalInterface
     interface ModuleReader {
         Optional<String> read(UUID script) throws SQLException;
+    }
+
+    @FunctionalInterface
+    interface InputReader {
+        String read(String output) throws Exception;
     }
 
     record Result(int status, String output, String message) { }
@@ -94,6 +101,7 @@ final class LuaNative {
     private final MethodHandle create;
     private final MethodHandle setReader;
     private final MethodHandle setModuleReader;
+    private final MethodHandle setInputReader;
     private final MethodHandle setContext;
     private final MethodHandle run;
     private final MethodHandle cancel;
@@ -115,6 +123,8 @@ final class LuaNative {
             setReader = downcall(library, "tinymire_lua_set_property_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setModuleReader = downcall(library, "tinymire_lua_set_module_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            setInputReader = downcall(library, "tinymire_lua_set_input_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setContext = downcall(library, "tinymire_lua_set_context", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
@@ -147,8 +157,14 @@ final class LuaNative {
 
     Result execute(String source, PropertyReader reader, Cancellation cancellation, List<ContextField> fields,
             ModuleReader moduleReader) {
+        return execute(source, reader, cancellation, fields, moduleReader, null);
+    }
+
+    Result execute(String source, PropertyReader reader, Cancellation cancellation, List<ContextField> fields,
+            ModuleReader moduleReader, InputReader inputReader) {
         try (Arena arena = Arena.ofConfined(); Callback callback = new Callback(reader);
-                ModuleCallback moduleCallback = moduleReader == null ? null : new ModuleCallback(moduleReader)) {
+                ModuleCallback moduleCallback = moduleReader == null ? null : new ModuleCallback(moduleReader);
+                InputCallback inputCallback = inputReader == null ? null : new InputCallback(inputReader)) {
             MemorySegment resultPointer = arena.allocate(ValueLayout.ADDRESS);
             int createStatus;
             try {
@@ -185,6 +201,18 @@ final class LuaNative {
                         }
                         if (moduleStatus != OK) {
                             throw new IllegalStateException("Unable to install Lua module callback: " + moduleStatus);
+                        }
+                    }
+                    if (inputCallback != null) {
+                        MemorySegment stubInput = linker.upcallStub(inputCallback.handle(), INPUT_READER, arena);
+                        int inputStatus;
+                        try {
+                            inputStatus = (int) setInputReader.invokeExact(state, stubInput, MemorySegment.NULL);
+                        } catch (Throwable e) {
+                            throw nativeFailure(e);
+                        }
+                        if (inputStatus != OK) {
+                            throw new IllegalStateException("Unable to install Lua input callback: " + inputStatus);
                         }
                     }
                     if (!fields.isEmpty()) {
@@ -231,6 +259,55 @@ final class LuaNative {
                     throw nativeFailure(e);
                 }
             }
+        }
+    }
+
+    private static final class InputCallback implements AutoCloseable {
+        private final InputReader reader;
+        private Arena resultArena;
+
+        InputCallback(InputReader reader) {
+            this.reader = reader;
+        }
+
+        MethodHandle handle() {
+            try {
+                return MethodHandles.lookup().findVirtual(InputCallback.class, "read",
+                        MethodType.methodType(int.class, MemorySegment.class, MemorySegment.class, long.class,
+                                MemorySegment.class)).bindTo(this);
+            } catch (NoSuchMethodException | IllegalAccessException e) {
+                throw new IllegalStateException("Unable to create Lua input callback.", e);
+            }
+        }
+
+        private int read(MemorySegment userdata, MemorySegment output, long length, MemorySegment result) {
+            try {
+                if (resultArena != null) {
+                    resultArena.close();
+                    resultArena = null;
+                }
+                if (length < 0 || length > 16 * 1024 || output.equals(MemorySegment.NULL)) {
+                    throw new IllegalArgumentException("Invalid Lua output buffer.");
+                }
+                String value = reader.read(new String(output.reinterpret(length).toArray(ValueLayout.JAVA_BYTE),
+                        StandardCharsets.UTF_8));
+                if (value == null) return 1;
+                byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+                if (bytes.length > 4096) return 2;
+                resultArena = Arena.ofConfined();
+                MemorySegment fields = result.reinterpret(MODULE.byteSize());
+                fields.set(ValueLayout.ADDRESS, MODULE_SOURCE, Callback.copy(resultArena, bytes));
+                fields.set(ValueLayout.JAVA_LONG, MODULE_LENGTH, bytes.length);
+                return 0;
+            } catch (Throwable e) {
+                LOG.log(Level.WARNING, "Unable to read Lua interactive input", e);
+                return 2;
+            }
+        }
+
+        @Override
+        public void close() {
+            if (resultArena != null) resultArena.close();
         }
     }
 

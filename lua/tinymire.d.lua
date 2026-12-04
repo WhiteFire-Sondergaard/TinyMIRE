@@ -1,7 +1,13 @@
 ---@meta _
 
--- Editor definitions only. TinyMIRE supplies these globals as read-only userdata;
--- this file must not be loaded or executed by a script.
+-- Editor definitions only. TinyMIRE supplies the globals; this file must not be
+-- loaded or executed by a script.
+
+---Wait for a line from the invoking connection, preserving accepted whitespace.
+---Only available to a Lua exit invocation with a live connection.
+---An exact `@q` line aborts the invocation rather than returning.
+---@return string line Input without its line terminator.
+function read() end
 
 ---@alias TinyMIRE.PropertyType
 ---| '"STRING"'

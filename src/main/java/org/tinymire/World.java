@@ -1,5 +1,6 @@
 package org.tinymire;
 
+import java.io.IOException;
 import java.sql.SQLException;
 import java.net.InetAddress;
 import java.util.List;
@@ -12,9 +13,15 @@ interface World {
     enum ScriptLanguage { JS, LUA, MUF, MPI }
     record ScriptDraft(UUID id, String name, ScriptLanguage language, String source) { }
     record CommandInput(String line, boolean truncated, boolean rejected) { }
+    record ScriptInput(String text, boolean truncated, boolean rejected) { }
+    interface ScriptInteraction {
+        void output(String text) throws IOException;
+        ScriptInput readLine() throws IOException;
+        void cancel();
+    }
     enum MoveResult {
         MOVED, NOT_FOUND, AMBIGUOUS, UNAVAILABLE, DENIED,
-        SCRIPT, SCRIPT_FAILED, SCRIPT_LIMIT, SCRIPT_BUSY, SCRIPT_TIMEOUT
+        SCRIPT, SCRIPT_ABORTED, SCRIPT_FAILED, SCRIPT_LIMIT, SCRIPT_BUSY, SCRIPT_TIMEOUT
     }
     record MoveOutcome(MoveResult result, String standard, String error) {
         MoveOutcome(MoveResult result) {
@@ -32,6 +39,10 @@ interface World {
     default MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride, CommandInput input)
             throws SQLException {
         return move(actor, name, requireBuiltinOverride);
+    }
+    default MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride, CommandInput input,
+            ScriptInteraction interaction) throws SQLException {
+        return move(actor, name, requireBuiltinOverride, input);
     }
     List<String> examine(UUID actor, String target, String pattern) throws SQLException;
     String changeProperty(UUID actor, PropertyCommand command) throws SQLException;

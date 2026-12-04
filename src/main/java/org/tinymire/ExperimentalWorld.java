@@ -675,6 +675,12 @@ final class ExperimentalWorld implements World {
     @Override
     public MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride, CommandInput input)
             throws SQLException {
+        return move(actor, name, requireBuiltinOverride, input, null);
+    }
+
+    @Override
+    public MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride, CommandInput input,
+            ScriptInteraction interaction) throws SQLException {
         ExecutionContext execution;
         try (Connection connection = database.connect()) {
             connection.setAutoCommit(false);
@@ -862,7 +868,8 @@ final class ExperimentalWorld implements World {
                 }
                 case LUA -> {
                     if (lua == null) yield new MoveOutcome(MoveResult.UNAVAILABLE);
-                    LuaRuntime.Output output = lua.execute(execution);
+                    LuaRuntime.Output output = lua.execute(execution,
+                            input != null && execution.exitInvocation() ? interaction : null);
                     yield new MoveOutcome(MoveResult.SCRIPT, output.standard(), output.error());
                 }
                 default -> new MoveOutcome(MoveResult.UNAVAILABLE);
@@ -878,6 +885,8 @@ final class ExperimentalWorld implements World {
         } catch (LuaRuntime.Failure e) {
             LOG.log(Level.WARNING, "Lua script execution failed", e);
             return new MoveOutcome(e.resourceLimit() ? MoveResult.SCRIPT_LIMIT : MoveResult.SCRIPT_FAILED);
+        } catch (LuaRuntime.Aborted e) {
+            return new MoveOutcome(MoveResult.SCRIPT_ABORTED);
         } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
             LOG.log(Level.WARNING, "Unable to initialize or run script", e);
             return new MoveOutcome(MoveResult.SCRIPT_FAILED);

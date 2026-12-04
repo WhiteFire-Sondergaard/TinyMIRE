@@ -151,7 +151,7 @@ input, or unbounded waits.
 | `AWAKE?`, `ONLINE`, `CONCOUNT`, `CONDBREF`, `CONIDLE`, `CONTIME` | Presence and connection facts with separate visibility rules for online status, idle time, duration, persona identity and counts. Multiple connections may belong to one persona. |
 | `CONDESCR`, `DESCRCON`, `NEXTDESCR`, `DESCRIPTORS`, `CONNOTIFY` | Some interactive/admin workflows need connection-specific input or output. Consider opaque, scoped, revocable session handles rather than exposing descriptors or unstable connection indices. Persona-level messages should normally reach all relevant connections. |
 | `CONHOST`, `CONUSER`, `CONBOOT`, `DESCR_SETUSER`, `CHECKPASSWORD` | Highly sensitive administration and authentication operations. Explore narrowly scoped audited services for legitimate needs; do not expose raw credentials, host information, password verification or persona switching to ordinary scripts. |
-| `READ` | Request input for an interactive command/editor through a server-managed, connection-scoped interaction. Specify routing when multiple connections share a persona, cancellation, timeout, disconnect, concurrent sessions, input limits and private input. Background/event jobs must not capture arbitrary user input. |
+| `READ` | Lua `read()` supports connection-scoped input for the current exit invocation; see [Lua interactive input](lua.md#interactive-input). Background/event jobs must not capture arbitrary user input. Private input and other invocation types remain to be designed. |
 
 Legacy `NOTIFY` and `NOTIFY_EXCLUDE` invoke listener machinery, not just
 socket writes (`src/p_strings.c`, `src/speech.c`). A new messaging service
@@ -387,11 +387,11 @@ and access to private message contents are separate rights. Use supervised
 scheduled jobs for periodic work where appropriate, with visible failures
 and bounded retries.
 
-Interactive programs need a response channel and an explicit input lease
-bound to the relevant connection, with cleanup on completion, cancellation,
-timeout or disconnect. Concurrent commands and multi-connection personas
-must not accidentally route input to another session. Whether and how input
-intercepts ordinary commands remains a design decision.
+Lua's current exit interaction binds input to the invoking connection and
+intercepts its commands while reading. Other invocation types need an
+explicit input lease and cleanup on completion, cancellation, timeout or
+disconnect. Concurrent commands and multi-connection personas must not
+accidentally route input to another session.
 
 ## Migration and validation plan
 

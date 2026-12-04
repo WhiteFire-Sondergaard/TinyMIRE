@@ -53,9 +53,12 @@ struct tinymire_lua {
   void *property_userdata;
   tinymire_lua_module_reader module_reader;
   void *module_userdata;
+  tinymire_lua_input_reader input_reader;
+  void *input_userdata;
   const struct tinymire_context_field *context_fields;
   size_t context_count;
   size_t output_length;
+  size_t output_delivered;
   char output[OUTPUT_LIMIT];
   size_t message_length;
   char message[MESSAGE_LIMIT];
@@ -129,6 +132,24 @@ static int script_print(lua_State *L) {
   }
   append_output(L, "\n", 1);
   return 0;
+}
+
+static int script_read(lua_State *L) {
+  tinymire_lua *state = get_state(L);
+  if (state->input_reader == NULL)
+    return luaL_error(L, "Interactive input is unavailable.");
+  consume_budget(L, 1);
+  struct tinymire_lua_input input = {0};
+  int status = state->input_reader(state->input_userdata,
+      state->output + state->output_delivered,
+      state->output_length - state->output_delivered, &input);
+  state->output_delivered = state->output_length;
+  if (status == 1) stop_execution(L, state, TINYMIRE_LUA_CANCELLED);
+  consume_budget(L, 1);
+  if (status != 0 || input.text == NULL || input.length > 4096)
+    stop_execution(L, state, TINYMIRE_LUA_ERROR);
+  lua_pushlstring(L, input.text, input.length);
+  return 1;
 }
 
 static int bounded_repeat(lua_State *L) {
@@ -558,6 +579,8 @@ static int initialize(lua_State *L) {
   remove_global(L, "setmetatable");
   lua_pushcfunction(L, script_print);
   lua_setglobal(L, "print");
+  lua_pushcfunction(L, script_read);
+  lua_setglobal(L, "read");
   if (get_state(L)->module_reader != NULL) {
     lua_newtable(L);
     lua_rawsetp(L, LUA_REGISTRYINDEX, &module_cache_key);
@@ -672,6 +695,14 @@ int tinymire_lua_set_module_reader(tinymire_lua *state,
   return TINYMIRE_LUA_OK;
 }
 
+int tinymire_lua_set_input_reader(tinymire_lua *state,
+    tinymire_lua_input_reader reader, void *userdata) {
+  if (state == NULL || state->ran || reader == NULL) return TINYMIRE_LUA_INVALID;
+  state->input_reader = reader;
+  state->input_userdata = userdata;
+  return TINYMIRE_LUA_OK;
+}
+
 int tinymire_lua_set_context(tinymire_lua *state,
     const struct tinymire_context_field *fields, size_t count) {
   if (state == NULL || state->ran || fields == NULL || count == 0
@@ -718,8 +749,8 @@ void tinymire_lua_cancel(tinymire_lua *state) {
 
 const char *tinymire_lua_output(const tinymire_lua *state, size_t *length) {
   if (state == NULL || length == NULL) return NULL;
-  *length = state->output_length;
-  return state->output;
+  *length = state->output_length - state->output_delivered;
+  return state->output + state->output_delivered;
 }
 
 const char *tinymire_lua_message(const tinymire_lua *state, size_t *length) {

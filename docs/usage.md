@@ -367,7 +367,9 @@ These are the defaults. The limit is shared across the world; once reached,
 new script executions are rejected rather than queued. `script.wallSeconds`
 must be at most 86400. The deadline begins after exit resolution and
 authorization; on timeout, cancellation is requested and the slot remains
-occupied until the execution finishes. See the [JavaScript API](javascript.md#current-experimental-api)
+occupied until the execution finishes. Lua pauses the deadline while waiting
+for interactive input, retaining the slot until the read ends; see
+[Lua interactive input](lua.md#interactive-input). See the [JavaScript API](javascript.md#current-experimental-api)
 for database timeouts and limitations. The default concurrency is not a
 memory reservation or a guarantee that 128 scripts fit on a particular
 host; lower it to match available resources.

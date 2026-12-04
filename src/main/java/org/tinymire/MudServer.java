@@ -624,8 +624,9 @@ final class MudServer implements Closeable {
     private boolean tryMove(Player player, String exit, boolean requireBuiltinOverride,
             TelnetConnection.InputLine input) throws IOException {
         try {
+            Player.ScriptChannel channel = new Player.ScriptChannel(player);
             World.MoveOutcome outcome = world.move(player.actor, exit, requireBuiltinOverride,
-                    new World.CommandInput(input.text(), input.truncated(), input.rejected()));
+                    new World.CommandInput(input.text(), input.truncated(), input.rejected()), channel);
             switch (outcome.result()) {
                 case MOVED -> showRoom(player);
                 case NOT_FOUND -> {
@@ -637,10 +638,11 @@ final class MudServer implements Closeable {
                 case SCRIPT -> {
                     sendScriptOutput(player, outcome.standard(), "");
                     sendScriptOutput(player, outcome.error(), "[script stderr] ");
-                    if (outcome.standard().isEmpty() && outcome.error().isEmpty()) {
+                    if (outcome.standard().isEmpty() && outcome.error().isEmpty() && !channel.outputSent) {
                         player.sendLine("Script completed.");
                     }
                 }
+                case SCRIPT_ABORTED -> player.sendLine("Script aborted.");
                 case SCRIPT_FAILED -> player.sendLine("Script failed; see server log.");
                 case SCRIPT_LIMIT -> player.sendLine("Script exceeded a resource limit; see server log.");
                 case SCRIPT_BUSY -> player.sendLine("The script execution limit is reached; try again later.");
@@ -655,17 +657,23 @@ final class MudServer implements Closeable {
     }
 
     private static void sendScriptOutput(Player player, String text, String prefix) throws IOException {
+        player.response.append(formatScriptOutput(text, prefix));
+    }
+
+    private static String formatScriptOutput(String text, String prefix) {
         if (text.isEmpty()) {
-            return;
+            return "";
         }
+        StringBuilder formatted = new StringBuilder();
         String[] lines = text.split("\\r\\n|\\r|\\n", -1);
         int count = lines.length;
         if (lines[count - 1].isEmpty()) {
             count--;
         }
         for (int i = 0; i < count; i++) {
-            player.sendLine(prefix + lines[i].replaceAll("\\p{Cc}", ""));
+            formatted.append(prefix).append(lines[i].replaceAll("\\p{Cc}", "")).append("\r\n");
         }
+        return formatted.toString();
     }
 
     private static String safeText(String text) {
@@ -698,6 +706,7 @@ final class MudServer implements Closeable {
     }
 
     private static final class Player {
+        final Socket socket;
         final TelnetConnection connection;
         final ClientOutput output;
         final InetAddress address;
@@ -706,9 +715,64 @@ final class MudServer implements Closeable {
         EditorSession editor;
 
         Player(Socket socket) throws IOException {
+            this.socket = socket;
             this.address = socket.getInetAddress();
             this.connection = new TelnetConnection(socket.getInputStream(), socket.getOutputStream());
             this.output = new ClientOutput(connection, socket);
+        }
+
+        private static final class ScriptChannel implements World.ScriptInteraction {
+            private final Player player;
+            private boolean cancelled;
+            private boolean reading;
+            private volatile boolean outputSent;
+
+            ScriptChannel(Player player) {
+                this.player = player;
+            }
+
+            @Override
+            public void output(String text) throws IOException {
+                String formatted = formatScriptOutput(text, "");
+                if (!formatted.isEmpty()) {
+                    String pending = player.response.take();
+                    if (!pending.isEmpty()) player.output.response(pending, false);
+                    player.output.response(formatted, false);
+                    outputSent = true;
+                }
+            }
+
+            @Override
+            public World.ScriptInput readLine() throws IOException {
+                synchronized (this) {
+                    if (cancelled) return null;
+                    reading = true;
+                }
+                try {
+                    TelnetConnection.InputLine line = player.connection.readLine();
+                    return line == null ? null : new World.ScriptInput(line.text(), line.truncated(), line.rejected());
+                } finally {
+                    synchronized (this) {
+                        reading = false;
+                    }
+                }
+            }
+
+            @Override
+            public void cancel() {
+                boolean close;
+                synchronized (this) {
+                    cancelled = true;
+                    close = reading;
+                }
+                if (close) {
+                    try {
+                        player.socket.close();
+                    } catch (IOException e) {
+                        LOG.log(Level.FINE, "Unable to cancel interactive input", e);
+                    }
+                }
+            }
         }
 
         void sendLine(String text) throws IOException {

@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -29,6 +30,48 @@ public class LuaNativeTest {
         String path = System.getProperty("tinymire.lua.testLibrary");
         assumeTrue("Set tinymire.lua.testLibrary to run Lua native tests", path != null && !path.isBlank());
         lua = new LuaNative(Path.of(path));
+    }
+
+    @Test
+    public void interactiveReadsDeliverPromptsAndReturnUnmodifiedLines() {
+        List<String> prompts = new ArrayList<>();
+        LuaNative.Result result = lua.execute("""
+                print("first")
+                local a = read()
+                print("second")
+                local b = read()
+                assert(a == "  @q " and b == "")
+                print("done")
+                """, (id, path) -> Optional.empty(), lua.new Cancellation(), List.of(), null, output -> {
+                    prompts.add(output);
+                    return prompts.size() == 1 ? "  @q " : "";
+                });
+        assertEquals(result.message(), LuaNative.OK, result.status());
+        assertEquals(List.of("first\n", "second\n"), prompts);
+        assertEquals("done\n", result.output());
+    }
+
+    @Test
+    public void interactiveCancellationIsTerminalEvenThroughPcall() {
+        LuaNative.Result result = lua.execute("""
+                print("prompt")
+                while true do pcall(read) end
+                """, (id, path) -> Optional.empty(), lua.new Cancellation(), List.of(), null, output -> null);
+        assertEquals(LuaNative.CANCELLED, result.status());
+        assertEquals("", result.output());
+        LuaNative.Result unavailable = lua.execute("read()", (id, path) -> Optional.empty(), lua.new Cancellation());
+        assertEquals(LuaNative.ERROR, unavailable.status());
+        assertTrue(unavailable.message().contains("Interactive input is unavailable"));
+    }
+
+    @Test
+    public void interactiveOutputStillCountsTowardsTotalLimit() {
+        LuaNative.Result result = lua.execute("""
+                print(string.rep('x', 10000))
+                read()
+                print(string.rep('x', 10000))
+                """, (id, path) -> Optional.empty(), lua.new Cancellation(), List.of(), null, output -> "ok");
+        assertEquals(LuaNative.OUTPUT_LIMIT, result.status());
     }
 
     @Test

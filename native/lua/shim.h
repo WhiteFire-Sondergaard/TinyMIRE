@@ -46,6 +46,11 @@ struct tinymire_lua_module {
   size_t source_length;
 };
 
+struct tinymire_lua_input {
+  const char *text;
+  size_t length;
+};
+
 enum tinymire_context_type {
   TINYMIRE_CONTEXT_STRING = 0,
   TINYMIRE_CONTEXT_HANDLE = 1,
@@ -79,12 +84,17 @@ typedef int (*tinymire_lua_property_reader)(void *userdata,
 typedef int (*tinymire_lua_module_reader)(void *userdata,
     const char *uuid, size_t uuid_length, struct tinymire_lua_module *result);
 
+/* Return 0 for input, 1 for cancellation, or 2 for an input failure. */
+typedef int (*tinymire_lua_input_reader)(void *userdata,
+    const char *output, size_t output_length, struct tinymire_lua_input *result);
+
 /*
  * Create, run, read results and close on the same thread. A state runs at
  * most once. Only cancel is thread-safe; the caller must keep the state
  * alive until all concurrent cancel calls have returned. Output and message
- * are byte spans, not NUL-terminated strings, valid until close. On failure,
- * output may contain a partial result and must not be delivered to a user.
+ * are byte spans, not NUL-terminated strings, valid until close. The input
+ * callback receives output accumulated since the previous read; output() only
+ * returns the undelivered remainder. On failure, discard that remainder.
  */
 TINYMIRE_LUA_API int tinymire_lua_create(size_t memory_limit, size_t work_budget,
                                          tinymire_lua **result);
@@ -92,6 +102,8 @@ TINYMIRE_LUA_API int tinymire_lua_set_property_reader(tinymire_lua *state,
     tinymire_lua_property_reader reader, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_module_reader(tinymire_lua *state,
     tinymire_lua_module_reader reader, void *userdata);
+TINYMIRE_LUA_API int tinymire_lua_set_input_reader(tinymire_lua *state,
+    tinymire_lua_input_reader reader, void *userdata);
 /* Fields and their strings are borrowed and must remain valid until state close. */
 TINYMIRE_LUA_API int tinymire_lua_set_context(tinymire_lua *state,
     const struct tinymire_context_field *fields, size_t count);
