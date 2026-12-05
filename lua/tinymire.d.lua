@@ -144,4 +144,4 @@ function world:object(id) end
 ---@param origin? string Optional controlled origin object's canonical UUID.
 ---@return string? id Canonical UUID, or nil if not found or ambiguous.
 ---@return "notFound"|"ambiguous"|nil reason
-function world:match(name) end
+function world:match(name, origin) end
