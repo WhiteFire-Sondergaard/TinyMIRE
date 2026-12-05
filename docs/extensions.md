@@ -130,28 +130,26 @@ counts or membership through errors, iteration or metadata.
 ### Properties, locks, and MPI
 
 The intended Lua object API uses `prop_*` names for property operations.
-The first implemented methods are `prop_can_read`, `prop_exists`, and
-`prop_type`; see [Lua](lua.md) for their current contract. Native-value
-`prop_read` and writes, deletion, directory listing and wildcard search,
-atomic increment, and copy/move remain planned. Copy/move should operate on a
+The implemented methods include `prop_read`, `prop_can_read`, `prop_exists`,
+`prop_type`, `prop_can_write`, `prop_write`, `prop_delete`, and
+`prop_delete_tree`; see [Lua](lua.md) for their current contract. Directory
+listing and wildcard search, atomic increment, and copy/move remain planned.
+Copy/move should operate on a
 single value by default, with wildcard selection for multiple values. The
 mapping of selected source paths to destination paths and conflict behavior
 still need definition.
 
-The planned `prop_read(path, default)` distinguishes a missing value from
-empty, zero and false. The proposed family also includes `prop_can_write`,
-`prop_write`, `prop_delete`, `prop_delete_tree`, `prop_is_dir`, `prop_find`,
-and `prop_list_dir`; enumeration should include visible implicit directories.
+`prop_read(path, default)` distinguishes a missing value from empty, zero and
+false. The proposed family also includes `prop_is_dir`, `prop_find`, and
+`prop_list_dir`; enumeration should include visible implicit directories.
 Numbered property-list reading is distinct from listing directory entries.
 The eventual MPI adapter should agree on data while applying MPI's string
 representation, rather than requiring identical language-level return types.
 
-Lua collection values are intended to use native tables with a JSON-null
-sentinel; writing ambiguous values needs an explicit type. A reference inside
-JSON is intended to be encoded as `#` followed by its UUID, and such strings
-decoded as object references; this reserves that string format and does not
-grant access to the referenced object. Empty collection identity, nested
-numeric limits and the detailed conversion and write contracts remain open.
+Lua collections use tagged tables and a JSON-null sentinel. A reference inside
+JSON is encoded as `#` followed by its UUID, and such strings are decoded as
+object references; this reserves that string format and does not grant access
+to the referenced object. See [Lua](lua.md) for conversion limits.
 Environment property lookup and MPI execution are explicitly deferred.
 
 Pronoun helpers are also planned: `pronoun` should use `gender`, falling back

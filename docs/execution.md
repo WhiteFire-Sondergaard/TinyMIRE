@@ -127,7 +127,7 @@ defaults to 128 executions; additional executions are rejected, not queued.
 The default 16-second wall deadline starts after invocation authorization,
 including isolate creation and host calls. Timeout requests cancellation and
 returns an error to the caller, but the slot remains occupied until execution
-and cleanup actually finish. PostgreSQL property reads also have statement,
+and cleanup actually finish. PostgreSQL script property operations have statement,
 lock, and network timeouts.
 
 An opt-in Lua 5.5.1 adapter uses the same coordinator and property
@@ -135,6 +135,8 @@ authorization with a fresh native state. It exposes a read-only invocation
 snapshot including identities, the exit and available command information;
 see [Lua](lua.md#invocation-context). Its libraries and work budget differ
 from GraalJS; see [Lua](lua.md) for restrictions and limitations.
+Lua property writes and deletions commit per call; later script failure or
+cancellation does not roll back previously committed operations.
 
 An unquelled WIZARD can invoke a single enabled, published JavaScript or Lua
 destination of a room exit. The server verifies the exit and dedicated

@@ -60,6 +60,10 @@ final class LuaNative {
     private static final FunctionDescriptor READER = FunctionDescriptor.of(ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
             ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS);
+    private static final FunctionDescriptor WRITER = FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_LONG);
     private static final MemoryLayout MODULE = MemoryLayout.structLayout(
             ValueLayout.ADDRESS.withName("source"), ValueLayout.JAVA_LONG.withName("length"));
     private static final long MODULE_SOURCE = MODULE.byteOffset(MemoryLayout.PathElement.groupElement("source"));
@@ -78,6 +82,15 @@ final class LuaNative {
 
         default Optional<ExperimentalWorld.ScriptProperty> inspect(UUID target, String path) throws SQLException {
             return read(target, path);
+        }
+
+        default boolean canWrite(UUID target, String path) throws SQLException {
+            throw new SQLException("Property writes unavailable.");
+        }
+
+        default void mutate(UUID target, String path, PropertyCommand.Operation operation,
+                PropertyCommand.Type type, String value) throws SQLException {
+            throw new SQLException("Property writes unavailable.");
         }
     }
 
@@ -112,6 +125,7 @@ final class LuaNative {
     private final Linker linker;
     private final MethodHandle create;
     private final MethodHandle setReader;
+    private final MethodHandle setWriter;
     private final MethodHandle setModuleReader;
     private final MethodHandle setMatcher;
     private final MethodHandle setInputReader;
@@ -134,6 +148,8 @@ final class LuaNative {
             create = downcall(library, "tinymire_lua_create", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
             setReader = downcall(library, "tinymire_lua_set_property_reader_v2", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            setWriter = downcall(library, "tinymire_lua_set_property_writer", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setModuleReader = downcall(library, "tinymire_lua_set_module_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
@@ -210,6 +226,16 @@ final class LuaNative {
                     }
                     if (readerStatus != OK) {
                         throw new IllegalStateException("Unable to install Lua property callback: " + readerStatus);
+                    }
+                    MemorySegment writerStub = linker.upcallStub(callback.writerHandle(), WRITER, arena);
+                    int writerStatus;
+                    try {
+                        writerStatus = (int) setWriter.invokeExact(state, writerStub, MemorySegment.NULL);
+                    } catch (Throwable e) {
+                        throw nativeFailure(e);
+                    }
+                    if (writerStatus != OK) {
+                        throw new IllegalStateException("Unable to install Lua property writer: " + writerStatus);
                     }
                     if (moduleCallback != null) {
                         MemorySegment moduleStub = linker.upcallStub(moduleCallback.handle(), MODULE_READER, arena);
@@ -310,6 +336,7 @@ final class LuaNative {
             } catch (NoSuchMethodException | IllegalAccessException e) {
                 throw new IllegalStateException("Unable to create Lua match callback.", e);
             }
+
         }
 
         private int match(MemorySegment userdata, int library, MemorySegment name, long length,
@@ -496,6 +523,45 @@ final class LuaNative {
             }
         }
 
+        MethodHandle writerHandle() {
+            try {
+                return MethodHandles.lookup().findVirtual(Callback.class, "write",
+                        MethodType.methodType(int.class, MemorySegment.class, int.class,
+                                MemorySegment.class, long.class, MemorySegment.class, long.class,
+                                MemorySegment.class, long.class, MemorySegment.class, long.class)).bindTo(this);
+            } catch (NoSuchMethodException | IllegalAccessException e) {
+                throw new IllegalStateException("Unable to create Lua property writer callback.", e);
+            }
+        }
+
+        private int write(MemorySegment userdata, int operation, MemorySegment uuid, long uuidLength,
+                MemorySegment path, long pathLength, MemorySegment type, long typeLength,
+                MemorySegment value, long valueLength) {
+            try {
+                UUID target = UUID.fromString(decode(uuid, uuidLength));
+                String propertyPath = decode(path, pathLength);
+                if (operation == 0) return reader.canWrite(target, propertyPath) ? PROPERTY_FOUND : PROPERTY_DENIED;
+                PropertyCommand.Operation action = switch (operation) {
+                    case 1 -> PropertyCommand.Operation.SET;
+                    case 2 -> PropertyCommand.Operation.DELETE_VALUE;
+                    case 3 -> PropertyCommand.Operation.DELETE;
+                    default -> throw new IllegalArgumentException("Invalid property operation.");
+                };
+                PropertyCommand.Type propertyType = operation == 1
+                        ? PropertyCommand.Type.valueOf(decode(type, typeLength)) : null;
+                String propertyValue = operation == 1 ? decodeValue(value, valueLength) : "";
+                reader.mutate(target, propertyPath, action, propertyType, propertyValue);
+                return PROPERTY_FOUND;
+            } catch (ScriptPermissionException e) {
+                return PROPERTY_DENIED;
+            } catch (IllegalArgumentException | CharacterCodingException e) {
+                return PROPERTY_MISSING;
+            } catch (Throwable e) {
+                LOG.log(Level.WARNING, "Unable to write Lua script property", e);
+                return PROPERTY_FAILED;
+            }
+        }
+
         private int read(MemorySegment userdata, int metadataOnly, MemorySegment uuid, long uuidLength,
                 MemorySegment path, long pathLength, MemorySegment result) {
             try {
@@ -534,7 +600,15 @@ final class LuaNative {
         }
 
         private static String decode(MemorySegment pointer, long length) throws CharacterCodingException {
-            if (length < 0 || length > 64 * 1024 || pointer.equals(MemorySegment.NULL)) {
+            return decode(pointer, length, 64 * 1024);
+        }
+
+        private static String decodeValue(MemorySegment pointer, long length) throws CharacterCodingException {
+            return decode(pointer, length, MEMORY_LIMIT);
+        }
+
+        private static String decode(MemorySegment pointer, long length, int limit) throws CharacterCodingException {
+            if (length < 0 || length > limit || pointer.equals(MemorySegment.NULL)) {
                 throw new IllegalArgumentException("Invalid Lua callback argument.");
             }
             byte[] bytes = pointer.reinterpret(length).toArray(ValueLayout.JAVA_BYTE);

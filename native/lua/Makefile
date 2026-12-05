@@ -29,8 +29,8 @@ $(BUILD)/probe: probe.c Makefile $(SOURCE)/.patched
 	$(CC) $(CFLAGS) -std=c11 -pthread -I$(SOURCE)/src -o $@ probe.c \
 		$(filter-out $(SOURCE)/src/lua.c $(SOURCE)/src/luac.c $(SOURCE)/src/onelua.c,$(wildcard $(SOURCE)/src/*.c)) -lm
 
-$(BUILD)/libtinymire-lua.so: shim.c shim.h Makefile $(SOURCE)/.patched
-	$(CC) $(CFLAGS) -std=c11 -fPIC -fvisibility=hidden -shared -I$(SOURCE)/src -o $@ shim.c \
+$(BUILD)/libtinymire-lua.so: shim.c shim.h property-codec.c property-codec.h Makefile $(SOURCE)/.patched
+	$(CC) $(CFLAGS) -std=c11 -fPIC -fvisibility=hidden -shared -I$(SOURCE)/src -o $@ shim.c property-codec.c \
 		$(filter-out $(addprefix $(SOURCE)/src/,lua.c luac.c onelua.c linit.c ldblib.c liolib.c loslib.c loadlib.c),$(wildcard $(SOURCE)/src/*.c)) -lm
 
 $(BUILD)/LUA-LICENSE: LUA-LICENSE

@@ -725,14 +725,14 @@ public class ExperimentalWorldIntegrationTest {
                 assert(context.origin == nil)
                 assert(context:status('origin.kind') == 'unavailable')
                 assert(context:status('command.line') == 'unavailable')
-                local own=world:object('%s'):property('/_secret')
-                assert(own.type=='STRING' and own.value=='owner value')
-                assert(world:object('%s'):property('/missing')==nil)
-                local ok,e=pcall(function() return world:object('%s'):property('/_secret') end)
+                local own=world:object('%s'):prop_read('/_secret')
+                assert(own=='owner value')
+                assert(world:object('%s'):prop_read('/missing')==nil)
+                local ok,e=pcall(function() return world:object('%s'):prop_read('/_secret') end)
                 assert(not ok and e:find('Property access denied.',1,true))
                 local h=world:object('%s')
                 assert(h:prop_can_read('/large') and h:prop_exists('/large') and h:prop_type('/large')=='STRING')
-                assert(not pcall(h.property, h, '/large'))
+                assert(not pcall(h.prop_read, h, '/large'))
                 assert(h:prop_can_read('/missing') and not h:prop_exists('/missing') and h:prop_type('/missing')==nil)
                 assert(not h:prop_exists('/branch') and h:prop_exists('/branch/leaf'))
                 assert(h:prop_exists('/disabled') and h:prop_type('/disabled')=='BOOLEAN')
@@ -741,7 +741,7 @@ public class ExperimentalWorldIntegrationTest {
                 assert(not pcall(other.prop_exists,other,'/_secret'))
                 assert(not pcall(other.prop_type,other,'/_secret'))
                 assert(not pcall(function() world:object('not-a-uuid') end))
-                print(own.value)
+                print(own)
                 """.formatted(explorer, explorer, wizard, explorer, wizard);
         world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
         world.scriptCommand(explorer, "publish", "#" + script, "");
@@ -768,6 +768,87 @@ public class ExperimentalWorldIntegrationTest {
         execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
         LuaRuntime.Failure denied = assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(pinned));
         assertTrue(denied.getMessage(), denied.getMessage().contains("Property access denied."));
+    }
+
+    @Test(timeout = 60000)
+    public void luaPropertyWritesRoundTripAndRespectAtomicAuthorization() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        world.changeProperty(explorer, PropertyCommand.parse("me=/tree:parent", false));
+        world.changeProperty(explorer, PropertyCommand.parse("me=/tree/child:child", false));
+        world.changeProperty(wizard, PropertyCommand.parse("#" + explorer + "=/tree/~protected:secret", false));
+        ExecutionContext initial = publishJavaScript("LuaPropertyWrites", explorer, wizard, "");
+        UUID script = initial.frame().revision().script();
+        String source = """
+                local h=world:object('%s')
+                local other=world:object('%s')
+                assert(h.property == nil and h.id == '%s')
+                assert(h:prop_can_write('/missing') and not other:prop_can_write('/public'))
+                assert(not h:prop_can_write('/~protected'))
+                assert(not pcall(other.prop_write, other, '/public', 'bad'))
+                h:prop_write('/empty', '')
+                h:prop_write('/zero', 0)
+                h:prop_write('/false', false)
+                h:prop_write('/float', 1.5)
+                h:prop_write('/precise', 1.0000000000000002)
+                h:prop_write('/big', 9223372036854775807)
+                h:prop_write('/zero', 'retyped')
+                assert(h:prop_type('/zero') == 'STRING' and h:prop_read('/zero') == 'retyped')
+                h:prop_write('/zero', 0)
+                h:prop_write('/reference', other)
+                assert(h:prop_read('/empty', 'fallback') == '')
+                assert(h:prop_read('/zero', 7) == 0 and h:prop_read('/false', true) == false)
+                assert(h:prop_read('/float') == 1.5 and h:prop_read('/big') == 9223372036854775807)
+                assert(h:prop_read('/precise') == 1.0000000000000002)
+                assert(h:prop_type('/reference') == 'REFERENCE' and h:prop_read('/reference').id == other.id)
+                local original = world:dictionary({
+                  empty_array=world:array(), empty_object=world:dictionary(),
+                  nested={42, false, world.null, other}, text='a"\\n\\\\b'
+                })
+                h:prop_write('/json', original)
+                local data = h:prop_read('/json')
+                assert(data.text == 'a"\\n\\\\b' and data.nested[1] == 42 and data.nested[2] == false)
+                assert(data.nested[3] == world.null and data.nested[4].id == other.id)
+                h:prop_write('/json_copy', data)
+                assert(h:prop_type('/json_copy') == 'DICTIONARY')
+                h:prop_write('/empty_array', data.empty_array)
+                h:prop_write('/empty_object', data.empty_object)
+                assert(h:prop_type('/empty_array') == 'ARRAY' and h:prop_type('/empty_object') == 'DICTIONARY')
+                assert(not pcall(h.prop_write, h, '/invalid', {}))
+                assert(not pcall(h.prop_write, h, '/invalid', {[1]=1, [3]=3}))
+                assert(not pcall(h.prop_write, h, '/invalid', {x=1, [1]=1}))
+                assert(not pcall(h.prop_write, h, '/invalid', 1/0))
+                local nonexistent=world:object('ffffffff-ffff-ffff-ffff-ffffffffffff')
+                assert(not pcall(h.prop_write, h, '/invalid', nonexistent))
+                local cycle = {}; cycle[1] = cycle
+                assert(not pcall(h.prop_write, h, '/invalid', cycle))
+                assert(not h:prop_exists('/invalid'))
+                h:prop_delete('/tree')
+                assert(not h:prop_exists('/tree') and h:prop_exists('/tree/child'))
+                assert(not pcall(h.prop_delete_tree, h, '/tree'))
+                assert(h:prop_exists('/tree/child') and h:prop_read('/tree/~protected') == 'secret')
+                h:prop_delete('/missing')
+                h:prop_write('/remove', 'parent')
+                h:prop_write('/remove/child', 'child')
+                h:prop_delete_tree('/remove')
+                assert(not h:prop_exists('/remove') and not h:prop_exists('/remove/child'))
+                assert(not pcall(function() h:prop_write('/committed', 'yes'); error('later failure') end))
+                assert(h:prop_read('/committed') == 'yes')
+                print('ok')
+                """.formatted(explorer, wizard, explorer);
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 30, Path.of(library));
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        ExecutionContext context = enabled.startScript(wizard, script, null);
+        LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
+        assertEquals("ok\n", runtime.execute(context).standard());
+        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.STRING, "child"),
+                world.readScriptProperty(context, explorer, "/tree/child").orElseThrow());
     }
 
     @Test(timeout = 30000)
@@ -829,9 +910,9 @@ public class ExperimentalWorldIntegrationTest {
         world.changeProperty(explorer, PropertyCommand.parse("me=/_library_secret:first", false));
         world.changeProperty(wizard, PropertyCommand.parse("me=/_library_secret:wizard", false));
         world.saveScript(wizard, inner, World.ScriptLanguage.LUA, """
-                local ok=pcall(function() return world:object('%s'):property('/_library_secret') end)
+                local ok=pcall(function() return world:object('%s'):prop_read('/_library_secret') end)
                 assert(not ok)
-                return world:object('%s'):property('/_library_secret').value
+                return world:object('%s'):prop_read('/_library_secret')
                 """.formatted(wizard, explorer));
         world.scriptCommand(wizard, "publish", "#" + inner, "");
         world.saveScript(wizard, outer, World.ScriptLanguage.LUA, "return require('" + inner + "')");
@@ -946,7 +1027,7 @@ public class ExperimentalWorldIntegrationTest {
                 assert(context.script.owner.id == '%s')
                 assert(context.authority.principal.id == '%s')
                 assert(context.invocation.trigger.id == '%s')
-                assert(context.invocation.trigger.object:property('/missing') == nil)
+                assert(context.invocation.trigger.object:prop_read('/missing') == nil)
                 assert(context:status('invocation.caller.id') == 'notApplicable')
                 if context.command.truncated or context.command.rejected then
                     assert(context.command.arguments == nil)
@@ -982,7 +1063,7 @@ public class ExperimentalWorldIntegrationTest {
         ExecutionContext context = publishJavaScript("BlockedLua", wizard, wizard, "");
         UUID script = context.frame().revision().script();
         world.saveScript(wizard, script, World.ScriptLanguage.LUA,
-                "world:object('" + wizard + "'):property('/missing')");
+                "world:object('" + wizard + "'):prop_read('/missing')");
         world.scriptCommand(wizard, "publish", "#" + script, "");
         ExecutionContext luaContext = world.startScript(wizard, script, null);
         ExecutionContext jsContext = publishJavaScript("OtherJS", wizard, wizard, "print('ready');");

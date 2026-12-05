@@ -55,6 +55,17 @@ final class LuaRuntime {
             public Optional<ExperimentalWorld.ScriptProperty> inspect(UUID target, String path) throws SQLException {
                 return world.inspectScriptProperty(execution, target, path);
             }
+
+            @Override
+            public boolean canWrite(UUID target, String path) throws SQLException {
+                return world.canWriteScriptProperty(execution, target, path);
+            }
+
+            @Override
+            public void mutate(UUID target, String path, PropertyCommand.Operation operation,
+                    PropertyCommand.Type type, String value) throws SQLException {
+                world.mutateScriptProperty(execution, target, path, operation, type, value);
+            }
         };
         return coordinator.execute(control -> {
             LuaNative.Result result = nativeLibrary.execute(execution.frame().revision().source(),

@@ -307,8 +307,9 @@ property.
 
 These are prototype rules, not a complete security boundary. Look, movement,
 object examination, and messaging remain permissive. The JavaScript and Lua
-experiments delegate property reads to these same checks and expose denials
-as script-visible errors. A separate jCasbin policy limits script exit
+experiments delegate property reads to these same checks, and Lua property
+writes and deletions use the same authorization and coordination as property
+commands. Denials are exposed as script-visible errors. A separate jCasbin policy limits script exit
 invocation to active, unquelled WIZARD personas.
 
 ### Grantable capabilities

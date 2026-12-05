@@ -64,20 +64,17 @@ function read() end
 ---| '"command.truncated"'
 ---| '"command.rejected"'
 
----A read-only property. Both fields are strings; arrays and dictionaries are JSON text.
----@class TinyMIRE.Property
----@field type TinyMIRE.PropertyType
----@field value string
-
----A read-only world-object handle. Possessing it does not grant authority.
+---A world-object handle. Possessing it does not grant authority.
 ---@class TinyMIRE.Object
+---@field id string Canonical UUID.
 local Object = {}
 
----Read a property using the script owner's current permissions.
----Returns nil when absent and raises an error when access is denied.
+---Read a native property value using the script owner's current permissions.
+---Returns the supplied default, or nil, when absent. Access denial raises an error.
 ---@param path string Property path, at most 64 KiB of UTF-8.
----@return TinyMIRE.Property? property
-function Object:property(path) end
+---@param default? any
+---@return any value
+function Object:prop_read(path, default) end
 
 ---Whether the script owner may read this path, even if it has no value.
 ---Returns false for denied or unavailable targets; other failures raise an error.
@@ -97,10 +94,30 @@ function Object:prop_exists(path) end
 ---@return TinyMIRE.PropertyType? type
 function Object:prop_type(path) end
 
+---Whether the script owner may write the path. This does not check descendants.
+---Returns false for denied or unavailable targets; other failures raise an error.
+---@param path string Property path, at most 64 KiB of UTF-8.
+---@return boolean allowed
+function Object:prop_can_write(path) end
+
+---Write a native Lua property value using the script owner's current permissions.
+---Use world:array() or world:dictionary() for empty tables, including nested tables.
+---@param path string Property path, at most 64 KiB of UTF-8.
+---@param value string|number|boolean|TinyMIRE.Object|table
+function Object:prop_write(path, value) end
+
+---Remove only the value at this path, leaving descendants.
+---@param path string Property path, at most 64 KiB of UTF-8.
+function Object:prop_delete(path) end
+
+---Atomically remove this value and descendants if every affected path is writable.
+---@param path string Property path, at most 64 KiB of UTF-8.
+function Object:prop_delete_tree(path) end
+
 ---A world-object reference captured in the invocation snapshot.
 ---@class TinyMIRE.ObjectReference
 ---@field id string Canonical UUID; compare IDs rather than handle identity.
----@field object TinyMIRE.Object Read-only handle; grants no authority.
+---@field object TinyMIRE.Object Immutable handle; grants no authority.
 
 ---@class TinyMIRE.ScriptReference: TinyMIRE.ObjectReference
 ---@field revisionId string UUID of the pinned published revision.
@@ -150,12 +167,23 @@ function context:status(path) end
 
 ---The world API uses canonical UUIDs, not dbrefs.
 ---@class TinyMIRE.World
+---@field null userdata Sentinel for JSON null inside collections.
 world = {}
 
----Create a read-only object handle. Access is checked when reading a property.
+---Create an object handle. Access is checked on each property operation.
 ---@param id string Canonical UUID of a world object.
 ---@return TinyMIRE.Object object
 function world:object(id) end
+
+---Tag a dense array table, or create an empty array.
+---@param value? table
+---@return table
+function world:array(value) end
+
+---Tag a string-keyed dictionary table, or create an empty dictionary.
+---@param value? table
+---@return table
+function world:dictionary(value) end
 
 ---Match using the invoking persona's context; the result grants no authority.
 ---@param name string Object selector.

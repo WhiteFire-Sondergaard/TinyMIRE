@@ -143,20 +143,19 @@ static void test_properties(void) {
       "assert(not pcall(function() return world:object('01234567-89ab-cdef-0123-456789abcdeg') end))\n"
       "assert(not pcall(function() return world:object('1-2-3-4-5') end))\n"
       "local h=world:object('01234567-89ab-cdef-0123-456789abcdef')\n"
-      "assert(getmetatable(h)=='protected' and not pcall(function() h.property=1 end))\n"
-      "local p=h:property('/ok'); assert(p.type=='STRING' and p.value=='sample' and p.other==nil)\n"
-      "assert(getmetatable(p)=='protected' and not pcall(function() p.value='forged' end))\n"
-      "assert(h:property('/missing')==nil)\n"
-      "local ok, err=pcall(h.property, h, '/denied'); assert(not ok and err:find('Property access denied.', 1, true))\n"
-      "ok, err=pcall(h.property, h, '/error'); assert(not ok and err:find('Unable to read property.', 1, true))\n"
-      "ok, err=pcall(h.property, h, '/huge'); assert(not ok and err:find('Unable to read property.', 1, true))\n"
+      "assert(getmetatable(h)=='protected' and not pcall(function() h.prop_read=1 end))\n"
+      "assert(h:prop_read('/ok')=='sample' and h.property==nil)\n"
+      "assert(h:prop_read('/missing')==nil and h:prop_read('/missing', false)==false)\n"
+      "local ok, err=pcall(h.prop_read, h, '/denied'); assert(not ok and err:find('Property access denied.', 1, true))\n"
+      "ok, err=pcall(h.prop_read, h, '/error'); assert(not ok and err:find('Unable to read property.', 1, true))\n"
+      "ok, err=pcall(h.prop_read, h, '/huge'); assert(not ok and err:find('Unable to read property.', 1, true))\n"
       "assert(h:prop_exists('/huge') and h:prop_type('/huge')=='STRING' and h:prop_can_read('/huge'))\n"
       "assert(not h:prop_exists('/missing') and h:prop_type('/missing')==nil and h:prop_can_read('/missing'))\n"
       "assert(not h:prop_can_read('/denied'))\n"
       "assert(not pcall(h.prop_exists,h,'/denied') and not pcall(h.prop_type,h,'/denied'))\n"
       "assert(not pcall(h.prop_can_read,h,'/error'))\n"
-      "assert(not pcall(h.property, {}, '/ok'))\n"
-      "assert(not pcall(h.property, h, string.rep('x', 65537)))\n";
+      "assert(not pcall(h.prop_read, {}, '/ok'))\n"
+      "assert(not pcall(h.prop_read, h, string.rep('x', 65537)))\n";
   int status = tinymire_lua_run(state, source, strlen(source));
   if (status != TINYMIRE_LUA_OK) {
     size_t length;
@@ -164,7 +163,7 @@ static void test_properties(void) {
     fprintf(stderr, "FAIL property callbacks: %.*s\n", (int)length, message);
     failures++;
   }
-  check(calls == 15, "property callbacks and validation");
+  check(calls == 16, "property callbacks and validation");
   check(tinymire_lua_set_property_reader_v2(state, property_reader, &calls) == TINYMIRE_LUA_INVALID,
       "reject callback change after execution");
   tinymire_lua_close(state);

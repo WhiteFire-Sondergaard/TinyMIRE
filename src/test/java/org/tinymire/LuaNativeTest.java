@@ -155,7 +155,7 @@ public class LuaNativeTest {
         };
         String script = """
                 local a=require('01234567-89ab-cdef-0123-456789abcdef')
-                world:object('01234567-89ab-cdef-0123-456789abcdef'):property('/switch')
+                world:object('01234567-89ab-cdef-0123-456789abcdef'):prop_read('/switch')
                 assert(a==require('01234567-89ab-cdef-0123-456789abcdef'))
                 print(a.version)
                 """;
@@ -202,19 +202,19 @@ public class LuaNativeTest {
         UUID target = UUID.fromString("01234567-89ab-cdef-0123-456789abcdef");
         String script = """
                 local h=world:object('01234567-89ab-cdef-0123-456789abcdef')
-                local first=h:property('/first')
-                assert(first.type=='STRING' and first.value=='first')
-                assert(h:property('/missing')==nil)
-                assert(first.value=='first')
-                local p=h:property('/unicode')
-                assert(p.value=='caf\\195\\169')
-                local ok,e=pcall(h.property,h,'/denied')
+                local first=h:prop_read('/first')
+                assert(first=='first')
+                assert(h:prop_read('/missing')==nil)
+                assert(first=='first')
+                local p=h:prop_read('/unicode')
+                assert(p=='caf\\195\\169')
+                local ok,e=pcall(h.prop_read,h,'/denied')
                 assert(not ok and e:find('Property access denied.',1,true))
-                ok,e=pcall(h.property,h,'/sql')
+                ok,e=pcall(h.prop_read,h,'/sql')
                 assert(not ok and e:find('Unable to read property.',1,true))
-                ok,e=pcall(h.property,h,'/invalid')
+                ok,e=pcall(h.prop_read,h,'/invalid')
                 assert(not ok and e:find('Unable to read property.',1,true))
-                print(first.value, p.value)
+                print(first, p)
                 """;
         LuaNative.Result result = lua.execute(script, (id, path) -> {
             assertEquals(target, id);
@@ -229,6 +229,32 @@ public class LuaNativeTest {
         }, lua.new Cancellation());
         assertEquals(result.message(), LuaNative.OK, result.status());
         assertEquals("first\tcaf\u00e9\n", result.output());
+    }
+
+    @Test
+    public void propertyCollectionsDecodeReferencesNullsAndRejectUnrepresentableNumbers() {
+        String script = """
+                local h=world:object('01234567-89ab-cdef-0123-456789abcdef')
+                local value=h:prop_read('/json')
+                assert(value.emoji==string.char(240,159,152,128))
+                assert(value.ref.id=='01234567-89ab-cdef-0123-456789abcdef')
+                assert(value.nil_value==world.null and value.integer==-9223372036854775807-1)
+                assert(type(value.array)=='table' and type(value.object)=='table')
+                assert(not pcall(h.prop_read,h,'/overflow'))
+                assert(not pcall(h.prop_read,h,'/invalid_json'))
+                assert(h:prop_read('/missing', false)==false)
+                """;
+        LuaNative.Result result = lua.execute(script, (id, path) -> switch (path) {
+            case "/json" -> Optional.of(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.DICTIONARY,
+                    "{\"emoji\":\"\\ud83d\\ude00\",\"ref\":\"#01234567-89AB-CDEF-0123-456789ABCDEF\","
+                    + "\"nil_value\":null,\"integer\":-9223372036854775808,\"array\":[],\"object\":{}}"));
+            case "/overflow" -> Optional.of(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.ARRAY,
+                    "[9223372036854775808]"));
+            case "/invalid_json" -> Optional.of(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.ARRAY,
+                    "[\"\\ud800\"]"));
+            default -> Optional.empty();
+        }, lua.new Cancellation());
+        assertEquals(result.message(), LuaNative.OK, result.status());
     }
 
     @Test
@@ -248,7 +274,7 @@ public class LuaNativeTest {
         LuaNative.Result result = lua.execute("""
                 assert(context.origin.kind == 'command')
                 assert(context.initiator.id == '01234567-89ab-cdef-0123-456789abcdef')
-                assert(context.initiator.object:property('/ok').value == 'read')
+                assert(context.initiator.object:prop_read('/ok') == 'read')
                 assert(context.command.line == '  run caf\\195\\169')
                 assert(context.command.empty == '' and context:status('command.empty') == 'available')
                 assert(context.command.truncated == false)
@@ -280,7 +306,7 @@ public class LuaNativeTest {
         try (var workers = Executors.newSingleThreadExecutor()) {
             try {
                 var result = workers.submit(() -> lua.execute("""
-                        world:object('01234567-89ab-cdef-0123-456789abcdef'):property('/blocked')
+                        world:object('01234567-89ab-cdef-0123-456789abcdef'):prop_read('/blocked')
                         print('unexpected')
                         """, (id, path) -> {
                     entered.countDown();

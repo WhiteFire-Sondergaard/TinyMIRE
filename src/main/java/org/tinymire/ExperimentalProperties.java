@@ -15,6 +15,11 @@ final class ExperimentalProperties {
         if (target.error() != null) {
             return target.error();
         }
+        return applyToTarget(connection, actor, target.id(), command, authorization);
+    }
+
+    static String applyToTarget(Connection connection, UUID actor, UUID target, PropertyCommand command,
+            WorldAuthorization authorization) throws SQLException {
         String action = switch (command.operation()) {
             case SET -> "set_property";
             case DELETE -> "delete_property_tree";
@@ -22,13 +27,13 @@ final class ExperimentalProperties {
             case CLEAR -> "clear_properties";
         };
         try (PreparedStatement lock = connection.prepareStatement("SELECT id FROM objects WHERE id=? FOR UPDATE")) {
-            lock.setObject(1, target.id());
+            lock.setObject(1, target);
             try (ResultSet rows = lock.executeQuery()) {
                 if (!rows.next()) {
                     return "I don't see that here.";
                 }
             }
-            if (!authorization.allowsProperty(connection, actor, target.id(), command.path(), action)) {
+            if (!authorization.allowsProperty(connection, actor, target, command.path(), action)) {
                 return "Permission denied.";
             }
             if (command.operation() == PropertyCommand.Operation.DELETE
@@ -37,14 +42,14 @@ final class ExperimentalProperties {
                         : " AND (lower(prop_path)=lower(?) OR starts_with(lower(prop_path), lower(?) || '/'))";
                 try (PreparedStatement query = connection.prepareStatement(
                         "SELECT prop_path FROM object_properties WHERE object_id=?" + condition)) {
-                    query.setObject(1, target.id());
+                    query.setObject(1, target);
                     if (command.operation() == PropertyCommand.Operation.DELETE) {
                         query.setString(2, command.path());
                         query.setString(3, command.path());
                     }
                     try (ResultSet rows = query.executeQuery()) {
                         while (rows.next()) {
-                            if (!authorization.allowsProperty(connection, actor, target.id(), rows.getString(1), action)) {
+                            if (!authorization.allowsProperty(connection, actor, target, rows.getString(1), action)) {
                                 return "Permission denied.";
                             }
                         }
@@ -54,7 +59,7 @@ final class ExperimentalProperties {
         }
         int changed;
         if (command.operation() == PropertyCommand.Operation.SET) {
-            changed = set(connection, actor, target.id(), command);
+            changed = set(connection, actor, target, command);
         } else {
             String condition = switch (command.operation()) {
                 case DELETE -> " AND (lower(prop_path)=lower(?) OR starts_with(lower(prop_path), lower(?) || '/'))";
@@ -64,7 +69,7 @@ final class ExperimentalProperties {
             };
             try (PreparedStatement delete = connection.prepareStatement(
                     "DELETE FROM object_properties WHERE object_id=?" + condition)) {
-                delete.setObject(1, target.id());
+                delete.setObject(1, target);
                 if (command.operation() != PropertyCommand.Operation.CLEAR) {
                     delete.setString(2, command.path());
                 }
@@ -77,7 +82,7 @@ final class ExperimentalProperties {
         if (changed > 0) {
             try (PreparedStatement update = connection.prepareStatement(
                     "UPDATE objects SET updated_at=clock_timestamp() WHERE id=?")) {
-                update.setObject(1, target.id());
+                update.setObject(1, target);
                 update.executeUpdate();
             }
         }

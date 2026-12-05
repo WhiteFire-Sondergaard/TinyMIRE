@@ -380,6 +380,68 @@ final class ExperimentalWorld implements World {
         }
     }
 
+    boolean canWriteScriptProperty(ExecutionContext context, UUID target, String path) throws SQLException {
+        String normalized = PropertyCommand.path(path);
+        try (Connection connection = database.connect()) {
+            configureScriptConnection(connection);
+            try {
+                lockAuthorization(connection);
+                UUID principal = context.frame().principal();
+                ExecutionContext.requirePrincipal(connection, principal);
+                try (PreparedStatement query = connection.prepareStatement(
+                        "SELECT 1 FROM objects WHERE id=? AND object_type <> 'USER'")) {
+                    query.setObject(1, target);
+                    try (ResultSet rows = query.executeQuery()) {
+                        if (!rows.next()) throw new ScriptPermissionException("Property access denied.");
+                    }
+                }
+                boolean allowed = authorization.allowsProperty(connection, principal, target, normalized, "set_property");
+                connection.commit();
+                return allowed;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
+    void mutateScriptProperty(ExecutionContext context, UUID target, String path,
+            PropertyCommand.Operation operation, PropertyCommand.Type type, String value) throws SQLException {
+        String normalized = PropertyCommand.path(path);
+        PropertyCommand command = new PropertyCommand("", normalized, operation, type, value);
+        try (Connection connection = database.connect()) {
+            configureScriptConnection(connection);
+            try {
+                lockAuthorization(connection);
+                UUID principal = context.frame().principal();
+                ExecutionContext.requirePrincipal(connection, principal);
+                try (PreparedStatement query = connection.prepareStatement(
+                        "SELECT 1 FROM objects WHERE id=? AND object_type <> 'USER'")) {
+                    query.setObject(1, target);
+                    try (ResultSet rows = query.executeQuery()) {
+                        if (!rows.next()) throw new ScriptPermissionException("Property access denied.");
+                    }
+                }
+                String result = ExperimentalProperties.applyToTarget(connection, principal, target, command, authorization);
+                if (result.equals("Permission denied.") || result.equals("I don't see that here.")) {
+                    throw new ScriptPermissionException("Property access denied.");
+                }
+                connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
     Optional<String> readLuaLibrary(ExecutionContext context, UUID library) throws SQLException {
         try (Connection connection = database.connect()) {
             configureScriptConnection(connection);

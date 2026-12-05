@@ -161,11 +161,12 @@ The world API uses canonical UUID strings for handles:
 ```lua
 local object = world:object("01234567-89ab-cdef-0123-456789abcdef")
 local id, reason = world:match("$example")
-local prop = object:property("/example")
-if prop ~= nil then print(prop.type, prop.value) end
+local value = object:prop_read("/example", "not set")
+print(value)
 if object:prop_can_read("/example") and object:prop_exists("/example") then
   print(object:prop_type("/example"))
 end
+object:prop_write("/example", "hello")
 ```
 
 `world:match(text)` uses the invoking persona's command-matching context and
@@ -179,15 +180,47 @@ using the default invoker also requires permission to read that invoker's
 `/_reg`. Global `*persona` lookup uses the script principal's privileges, not
 the invoker's.
 
-Handles and properties are protected read-only userdata. Every property read
-checks the script owner's current authority, not the invoker's. Missing values
-return `nil`; denied reads raise a catchable `Property access denied.` error.
-Properties have textual `type` and `value` fields, including JSON text for
-arrays and dictionaries, as in JavaScript. There are no structured collection
-conversions, writes, messaging or cross-language calls.
+Handles are protected userdata; their `id` is a canonical UUID string.
+Possessing one does not grant access. `object:prop_read(path, default)` returns
+the native value or the supplied default when absent (otherwise `nil`). An
+empty string, zero or false is present. Reads and mutations check the script
+owner's current authority, not the invoker's. Denials raise a catchable
+`Property access denied.` error. The old `:property()` method is removed.
+
+Property strings, 64-bit integers, finite floats and booleans become Lua
+strings, integers, floats and booleans; references become object handles.
+Arrays and dictionaries become tagged Lua tables, including nested and empty
+collections. JSON null becomes the sentinel `world.null`. A JSON string
+consisting of `#` followed by a canonical UUID becomes an object handle;
+that string format is reserved for references in JSON values. Dictionary keys
+remain strings. Handles, including dangling references, do not imply access.
+
+`object:prop_write(path, value)` infers scalar types and object references.
+Dense positive-integer-keyed tables are arrays and string-keyed tables are
+dictionaries. Empty tables must be tagged using `world:array()` or
+`world:dictionary()`, including when nested; these functions can also tag an
+existing table. Tables returned by `prop_read` retain their tags. Mixed-key,
+sparse, cyclic or otherwise unsupported tables, nil, non-finite numbers and
+top-level `world.null` are rejected. JSON nesting is limited to 64 levels;
+integer JSON numbers outside the signed 64-bit range and numeric literals over
+128 bytes are rejected on read.
+JSON decimals are represented as Lua floating-point numbers and may round.
+Only valid UTF-8 can be stored in PostgreSQL text and JSON.
+Writing a top-level reference requires its target to exist; reading a
+previously stored dangling reference still returns its handle.
+
+`object:prop_can_write(path)` checks current permission for that path, not its
+descendants; it returns false for denied or unavailable targets and raises an
+error for other failures. `object:prop_delete(path)` removes only the value, while
+`object:prop_delete_tree(path)` removes the value and descendants atomically;
+the latter fails if any affected path is not writable. Missing values are
+allowed for both deletions. Each write or deletion commits independently, so
+later script errors or cancellation do not undo earlier successful operations.
+There are no messaging or cross-language calls.
+
 Property paths are limited to 64 KiB of UTF-8; a property result larger than
-the 8 MiB state ceiling is rejected. Java/JDBC allocations for a read are not
-included in that ceiling.
+the 8 MiB state ceiling is rejected. JSON conversion also consumes the Lua
+work budget. Java/JDBC allocations are not included in the state ceiling.
 
 `object:prop_can_read(path)` checks current read permission, including for a
 missing value. It returns `false` for denied or unavailable targets and raises
@@ -195,7 +228,7 @@ an error for other failures. `object:prop_exists(path)` tests for a value, not
 an implicit directory, and `object:prop_type(path)` returns its type or `nil`
 when absent. Both raise an error on denial. These metadata operations do not
 fetch the property value and do not grant permission to a subsequent read.
-They use the same path normalization and owner authority as `:property()`.
+They use the same path normalization and owner authority as `:prop_read()`.
 Rebuild the Lua native shim when updating to this API: its property callback
 ABI changed, and an older shim is rejected at load time.
 
@@ -235,7 +268,7 @@ print(context:status("command.arguments")) -- available
 | `command.truncated`, `command.rejected` | Booleans reporting the input reader's truncation and rejected-character flags. |
 
 Object-valued fields expose `.id`, a canonical UUID string, and `.object`, a
-Lua handle usable with the existing `:property()` API. The ID is the stable
+Lua handle usable with the existing `:prop_read()` API. The ID is the stable
 way to compare identities; handles made by separate accesses need not compare
 equal. A handle does not grant authority. The context and its nested values
 are protected userdata, but Lua code can reassign its own `context` global;
@@ -784,24 +817,21 @@ They are not comprehensive differential, fuzz, or data-race testing.
 
 ### Lua API design
 
-The current API is shaped for method syntax. All access goes through the same
-`ExperimentalWorld.readScriptProperty(execution, id, path)` and so the same
-current-state authorization with script-owner authority.
+The current API is shaped for method syntax. Reads and writes go through the
+world's current-state authorization with script-owner authority.
 
 * A global `world` host object. `world:object(uuid)` validates a canonical
   UUID string and returns a **handle**: opaque userdata holding only the UUID,
   with a protected metatable (`__metatable`), no `__gc` and no mutable
   state. A handle grants no authority; each call authorizes the target.
-* `handle:property(path)` returns `nil` when absent, otherwise a read-only
-  property object with `type` and textual `value`, as in
-  [JavaScript](javascript.md#current-experimental-api). Denial is a catchable
-  Lua error with the same generic message.
+* `handle:prop_read(path, default)` returns a native Lua value, or the default
+  when absent. Denial is a catchable Lua error.
 * `handle:prop_can_read(path)`, `handle:prop_exists(path)`, and
   `handle:prop_type(path)` provide permission and value metadata without
-  loading the value. They are the first methods of the planned `prop_*` API.
-* Arrays and dictionaries are returned as JSON text, like other property
-  values. Defer structured conversions until their Lua representation is
-  designed, including empty collections and the distinction from `nil`.
+  loading the value. `prop_can_write`, `prop_write`, `prop_delete`, and
+  `prop_delete_tree` use the same authorization and mutation coordination as
+  built-in property commands.
+* Arrays and dictionaries use tagged tables; `world.null` preserves JSON null.
 * Output is captured and bounded exactly like JavaScript's; add a message
   service API only if it maps to an existing server service.
 * The read-only invocation context exposes identities, not invoker or trigger
