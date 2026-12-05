@@ -58,7 +58,7 @@ final class LuaNative {
     private static final long CONTEXT_TYPE = CONTEXT_FIELD.byteOffset(MemoryLayout.PathElement.groupElement("type"));
     private static final long CONTEXT_STATUS = CONTEXT_FIELD.byteOffset(MemoryLayout.PathElement.groupElement("status"));
     private static final FunctionDescriptor READER = FunctionDescriptor.of(ValueLayout.JAVA_INT,
-            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
             ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS);
     private static final MemoryLayout MODULE = MemoryLayout.structLayout(
             ValueLayout.ADDRESS.withName("source"), ValueLayout.JAVA_LONG.withName("length"));
@@ -75,6 +75,10 @@ final class LuaNative {
     @FunctionalInterface
     interface PropertyReader {
         Optional<ExperimentalWorld.ScriptProperty> read(UUID target, String path) throws SQLException;
+
+        default Optional<ExperimentalWorld.ScriptProperty> inspect(UUID target, String path) throws SQLException {
+            return read(target, path);
+        }
     }
 
     @FunctionalInterface
@@ -129,7 +133,7 @@ final class LuaNative {
             SymbolLookup library = SymbolLookup.libraryLookup(path.toAbsolutePath(), Arena.global());
             create = downcall(library, "tinymire_lua_create", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
-            setReader = downcall(library, "tinymire_lua_set_property_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            setReader = downcall(library, "tinymire_lua_set_property_reader_v2", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setModuleReader = downcall(library, "tinymire_lua_set_module_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
@@ -485,14 +489,14 @@ final class LuaNative {
         MethodHandle handle() {
             try {
                 return MethodHandles.lookup().findVirtual(Callback.class, "read",
-                        MethodType.methodType(int.class, MemorySegment.class, MemorySegment.class, long.class,
+                        MethodType.methodType(int.class, MemorySegment.class, int.class, MemorySegment.class, long.class,
                                 MemorySegment.class, long.class, MemorySegment.class)).bindTo(this);
             } catch (NoSuchMethodException | IllegalAccessException e) {
                 throw new IllegalStateException("Unable to create Lua property callback.", e);
             }
         }
 
-        private int read(MemorySegment userdata, MemorySegment uuid, long uuidLength,
+        private int read(MemorySegment userdata, int metadataOnly, MemorySegment uuid, long uuidLength,
                 MemorySegment path, long pathLength, MemorySegment result) {
             try {
                 if (resultArena != null) {
@@ -501,7 +505,9 @@ final class LuaNative {
                 }
                 String target = decode(uuid, uuidLength);
                 String propertyPath = decode(path, pathLength);
-                Optional<ExperimentalWorld.ScriptProperty> property = reader.read(UUID.fromString(target), propertyPath);
+                UUID id = UUID.fromString(target);
+                Optional<ExperimentalWorld.ScriptProperty> property = metadataOnly != 0
+                        ? reader.inspect(id, propertyPath) : reader.read(id, propertyPath);
                 if (property.isEmpty()) return PROPERTY_MISSING;
                 String value = property.get().value();
                 if (value.length() > MEMORY_LIMIT) return PROPERTY_FAILED;

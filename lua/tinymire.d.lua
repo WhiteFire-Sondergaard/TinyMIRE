@@ -79,6 +79,24 @@ local Object = {}
 ---@return TinyMIRE.Property? property
 function Object:property(path) end
 
+---Whether the script owner may read this path, even if it has no value.
+---Returns false for denied or unavailable targets; other failures raise an error.
+---@param path string Property path, at most 64 KiB of UTF-8.
+---@return boolean allowed
+function Object:prop_can_read(path) end
+
+---Whether this path has a value. A directory without a value does not exist for this operation.
+---Raises an error when access is denied.
+---@param path string Property path, at most 64 KiB of UTF-8.
+---@return boolean exists
+function Object:prop_exists(path) end
+
+---Return the type of the value at this path, or nil if absent.
+---Raises an error when access is denied.
+---@param path string Property path, at most 64 KiB of UTF-8.
+---@return TinyMIRE.PropertyType? type
+function Object:prop_type(path) end
+
 ---A world-object reference captured in the invocation snapshot.
 ---@class TinyMIRE.ObjectReference
 ---@field id string Canonical UUID; compare IDs rather than handle identity.

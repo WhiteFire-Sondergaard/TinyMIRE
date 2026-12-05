@@ -163,6 +163,9 @@ local object = world:object("01234567-89ab-cdef-0123-456789abcdef")
 local id, reason = world:match("$example")
 local prop = object:property("/example")
 if prop ~= nil then print(prop.type, prop.value) end
+if object:prop_can_read("/example") and object:prop_exists("/example") then
+  print(object:prop_type("/example"))
+end
 ```
 
 `world:match(text)` uses the invoking persona's command-matching context and
@@ -185,6 +188,16 @@ conversions, writes, messaging or cross-language calls.
 Property paths are limited to 64 KiB of UTF-8; a property result larger than
 the 8 MiB state ceiling is rejected. Java/JDBC allocations for a read are not
 included in that ceiling.
+
+`object:prop_can_read(path)` checks current read permission, including for a
+missing value. It returns `false` for denied or unavailable targets and raises
+an error for other failures. `object:prop_exists(path)` tests for a value, not
+an implicit directory, and `object:prop_type(path)` returns its type or `nil`
+when absent. Both raise an error on denial. These metadata operations do not
+fetch the property value and do not grant permission to a subsequent read.
+They use the same path normalization and owner authority as `:property()`.
+Rebuild the Lua native shim when updating to this API: its property callback
+ABI changed, and an older shim is rejected at load time.
 
 ### Invocation context
 
@@ -783,6 +796,9 @@ current-state authorization with script-owner authority.
   property object with `type` and textual `value`, as in
   [JavaScript](javascript.md#current-experimental-api). Denial is a catchable
   Lua error with the same generic message.
+* `handle:prop_can_read(path)`, `handle:prop_exists(path)`, and
+  `handle:prop_type(path)` provide permission and value metadata without
+  loading the value. They are the first methods of the planned `prop_*` API.
 * Arrays and dictionaries are returned as JSON text, like other property
   values. Defer structured conversions until their Lua representation is
   designed, including empty collections and the distinction from `nil`.

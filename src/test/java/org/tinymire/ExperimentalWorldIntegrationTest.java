@@ -705,7 +705,13 @@ public class ExperimentalWorldIntegrationTest {
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         UUID explorer = actor();
         world.changeProperty(explorer, PropertyCommand.parse("me=/_secret:owner value", false));
+        world.changeProperty(explorer, PropertyCommand.parse("me=/branch/leaf:value", false));
+        world.changeProperty(explorer, PropertyCommand.parse("me=boolean:/disabled:false", true));
         world.changeProperty(wizard, PropertyCommand.parse("me=/_secret:wizard value", false));
+        execute(admin, """
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+            VALUES ('%s', '/large', 'STRING', repeat('x', 8388609))
+            """.formatted(explorer));
         ExecutionContext initial = publishJavaScript("LuaExit", explorer, wizard, "print('old JS');");
         UUID script = initial.frame().revision().script();
         assertThrows(IllegalArgumentException.class,
@@ -724,9 +730,19 @@ public class ExperimentalWorldIntegrationTest {
                 assert(world:object('%s'):property('/missing')==nil)
                 local ok,e=pcall(function() return world:object('%s'):property('/_secret') end)
                 assert(not ok and e:find('Property access denied.',1,true))
+                local h=world:object('%s')
+                assert(h:prop_can_read('/large') and h:prop_exists('/large') and h:prop_type('/large')=='STRING')
+                assert(not pcall(h.property, h, '/large'))
+                assert(h:prop_can_read('/missing') and not h:prop_exists('/missing') and h:prop_type('/missing')==nil)
+                assert(not h:prop_exists('/branch') and h:prop_exists('/branch/leaf'))
+                assert(h:prop_exists('/disabled') and h:prop_type('/disabled')=='BOOLEAN')
+                local other=world:object('%s')
+                assert(not other:prop_can_read('/_secret'))
+                assert(not pcall(other.prop_exists,other,'/_secret'))
+                assert(not pcall(other.prop_type,other,'/_secret'))
                 assert(not pcall(function() world:object('not-a-uuid') end))
                 print(own.value)
-                """.formatted(explorer, explorer, wizard);
+                """.formatted(explorer, explorer, wizard, explorer, wizard);
         world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
         world.scriptCommand(explorer, "publish", "#" + script, "");
         ExecutionContext pinned = world.startScript(wizard, script, null);

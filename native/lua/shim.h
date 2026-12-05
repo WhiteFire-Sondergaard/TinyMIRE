@@ -77,7 +77,8 @@ struct tinymire_context_field {
  * The callback must not throw, longjmp, or call Lua. Its arguments are
  * borrowed byte spans and must not be retained after it returns.
  */
-typedef int (*tinymire_lua_property_reader)(void *userdata,
+/* metadata_only requests the type without fetching the property's value. */
+typedef int (*tinymire_lua_property_reader)(void *userdata, int metadata_only,
     const char *uuid, size_t uuid_length, const char *path, size_t path_length,
     struct tinymire_lua_property *result);
 
@@ -102,7 +103,7 @@ typedef int (*tinymire_lua_input_reader)(void *userdata,
  */
 TINYMIRE_LUA_API int tinymire_lua_create(size_t memory_limit, size_t work_budget,
                                          tinymire_lua **result);
-TINYMIRE_LUA_API int tinymire_lua_set_property_reader(tinymire_lua *state,
+TINYMIRE_LUA_API int tinymire_lua_set_property_reader_v2(tinymire_lua *state,
     tinymire_lua_property_reader reader, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_module_reader(tinymire_lua *state,
     tinymire_lua_module_reader reader, void *userdata);

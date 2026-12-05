@@ -107,7 +107,7 @@ static void test_modules(void) {
   tinymire_lua_close(state);
 }
 
-static int property_reader(void *userdata, const char *uuid, size_t uuid_length,
+static int property_reader(void *userdata, int metadata_only, const char *uuid, size_t uuid_length,
                            const char *path, size_t path_length, struct tinymire_lua_property *result) {
   int *calls = userdata;
   (*calls)++;
@@ -120,7 +120,7 @@ static int property_reader(void *userdata, const char *uuid, size_t uuid_length,
     result->type = "STRING";
     result->type_length = 6;
     result->value = "x";
-    result->value_length = MEMORY_LIMIT + 1;
+    result->value_length = metadata_only ? 0 : MEMORY_LIMIT + 1;
     return TINYMIRE_PROPERTY_FOUND;
   }
   result->type = "STRING";
@@ -135,7 +135,7 @@ static void test_properties(void) {
   int calls = 0;
   check(tinymire_lua_create(MEMORY_LIMIT, WORK_BUDGET, &state) == TINYMIRE_LUA_OK, "callback state");
   if (state == NULL) return;
-  check(tinymire_lua_set_property_reader(state, property_reader, &calls) == TINYMIRE_LUA_OK,
+  check(tinymire_lua_set_property_reader_v2(state, property_reader, &calls) == TINYMIRE_LUA_OK,
       "install property reader");
   const char *source =
       "assert(getmetatable(world)=='protected')\n"
@@ -150,6 +150,11 @@ static void test_properties(void) {
       "local ok, err=pcall(h.property, h, '/denied'); assert(not ok and err:find('Property access denied.', 1, true))\n"
       "ok, err=pcall(h.property, h, '/error'); assert(not ok and err:find('Unable to read property.', 1, true))\n"
       "ok, err=pcall(h.property, h, '/huge'); assert(not ok and err:find('Unable to read property.', 1, true))\n"
+      "assert(h:prop_exists('/huge') and h:prop_type('/huge')=='STRING' and h:prop_can_read('/huge'))\n"
+      "assert(not h:prop_exists('/missing') and h:prop_type('/missing')==nil and h:prop_can_read('/missing'))\n"
+      "assert(not h:prop_can_read('/denied'))\n"
+      "assert(not pcall(h.prop_exists,h,'/denied') and not pcall(h.prop_type,h,'/denied'))\n"
+      "assert(not pcall(h.prop_can_read,h,'/error'))\n"
       "assert(not pcall(h.property, {}, '/ok'))\n"
       "assert(not pcall(h.property, h, string.rep('x', 65537)))\n";
   int status = tinymire_lua_run(state, source, strlen(source));
@@ -159,8 +164,8 @@ static void test_properties(void) {
     fprintf(stderr, "FAIL property callbacks: %.*s\n", (int)length, message);
     failures++;
   }
-  check(calls == 5, "property callbacks and validation");
-  check(tinymire_lua_set_property_reader(state, property_reader, &calls) == TINYMIRE_LUA_INVALID,
+  check(calls == 15, "property callbacks and validation");
+  check(tinymire_lua_set_property_reader_v2(state, property_reader, &calls) == TINYMIRE_LUA_INVALID,
       "reject callback change after execution");
   tinymire_lua_close(state);
 }

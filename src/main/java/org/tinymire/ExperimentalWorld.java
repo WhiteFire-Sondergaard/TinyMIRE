@@ -314,6 +314,16 @@ final class ExperimentalWorld implements World {
 
     Optional<ScriptProperty> readScriptProperty(ExecutionContext context, UUID target, String path)
             throws SQLException {
+        return scriptProperty(context, target, path, false);
+    }
+
+    Optional<ScriptProperty> inspectScriptProperty(ExecutionContext context, UUID target, String path)
+            throws SQLException {
+        return scriptProperty(context, target, path, true);
+    }
+
+    private Optional<ScriptProperty> scriptProperty(ExecutionContext context, UUID target, String path,
+            boolean metadataOnly) throws SQLException {
         String normalized = PropertyCommand.path(path);
         try (Connection connection = database.connect()) {
             configureScriptConnection(connection);
@@ -334,8 +344,7 @@ final class ExperimentalWorld implements World {
                     throw new ScriptPermissionException("Property access denied.");
                 }
                 Optional<ScriptProperty> property;
-                try (PreparedStatement query = connection.prepareStatement("""
-                        SELECT prop_type::text,
+                String valueExpression = metadataOnly ? "''" : """
                           CASE prop_type
                             WHEN 'STRING' THEN prop_text
                             WHEN 'INTEGER' THEN prop_integer::text
@@ -344,8 +353,12 @@ final class ExperimentalWorld implements World {
                             WHEN 'REFERENCE' THEN prop_reference_id::text
                             ELSE prop_json::text
                           END
+                        """;
+                try (PreparedStatement query = connection.prepareStatement("""
+                        SELECT prop_type::text,
+                          %s
                         FROM object_properties WHERE object_id=? AND lower(prop_path)=lower(?)
-                        """)) {
+                        """.formatted(valueExpression))) {
                     query.setObject(1, target);
                     query.setString(2, normalized);
                     try (ResultSet rows = query.executeQuery()) {

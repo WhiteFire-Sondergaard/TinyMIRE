@@ -1,7 +1,10 @@
 package org.tinymire;
 
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 final class LuaRuntime {
@@ -42,9 +45,20 @@ final class LuaRuntime {
         }
         LuaNative.Cancellation cancellation = nativeLibrary.new Cancellation();
         AtomicBoolean aborted = new AtomicBoolean();
+        LuaNative.PropertyReader propertyReader = new LuaNative.PropertyReader() {
+            @Override
+            public Optional<ExperimentalWorld.ScriptProperty> read(UUID target, String path) throws SQLException {
+                return world.readScriptProperty(execution, target, path);
+            }
+
+            @Override
+            public Optional<ExperimentalWorld.ScriptProperty> inspect(UUID target, String path) throws SQLException {
+                return world.inspectScriptProperty(execution, target, path);
+            }
+        };
         return coordinator.execute(control -> {
             LuaNative.Result result = nativeLibrary.execute(execution.frame().revision().source(),
-                    (target, path) -> world.readScriptProperty(execution, target, path), cancellation,
+                    propertyReader, cancellation,
                     LuaNative.contextFields(execution), id -> world.readLuaLibrary(execution, id),
                     interaction == null ? null : output -> {
                         interaction.output(output);

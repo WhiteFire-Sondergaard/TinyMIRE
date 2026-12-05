@@ -315,7 +315,9 @@ static int property_index(lua_State *L) {
   return 1;
 }
 
-static int read_property(lua_State *L) {
+enum { PROPERTY_READ, PROPERTY_TYPE, PROPERTY_EXISTS, PROPERTY_CAN_READ };
+
+static int property_operation(lua_State *L, int operation) {
   ObjectHandle *handle = luaL_checkudata(L, 1, HANDLE_METATABLE);
   luaL_checktype(L, 2, LUA_TSTRING);
   size_t path_length;
@@ -324,17 +326,32 @@ static int read_property(lua_State *L) {
   tinymire_lua *state = get_state(L);
   consume_budget(L, 1);
   struct tinymire_lua_property result = {0};
-  int status = state->property_reader(state->property_userdata, handle->uuid, UUID_LENGTH,
+  int status = state->property_reader(state->property_userdata, operation != PROPERTY_READ, handle->uuid, UUID_LENGTH,
                                       path, path_length, &result);
   consume_budget(L, 1);
+  if (operation == PROPERTY_CAN_READ && status == TINYMIRE_PROPERTY_DENIED) {
+    lua_pushboolean(L, 0);
+    return 1;
+  }
   if (status == TINYMIRE_PROPERTY_MISSING) {
-    lua_pushnil(L);
+    if (operation == PROPERTY_EXISTS) lua_pushboolean(L, 0);
+    else if (operation == PROPERTY_CAN_READ) lua_pushboolean(L, 1);
+    else lua_pushnil(L);
     return 1;
   }
   if (status == TINYMIRE_PROPERTY_DENIED)
     return luaL_error(L, "Property access denied.");
-  if (status != TINYMIRE_PROPERTY_FOUND || result.type == NULL || result.value == NULL
-      || result.type_length > TYPE_LIMIT || result.value_length > state->memory_limit
+  if (status != TINYMIRE_PROPERTY_FOUND || result.type == NULL || result.type_length > TYPE_LIMIT)
+    return luaL_error(L, "Unable to read property.");
+  if (operation == PROPERTY_CAN_READ || operation == PROPERTY_EXISTS) {
+    lua_pushboolean(L, 1);
+    return 1;
+  }
+  if (operation == PROPERTY_TYPE) {
+    lua_pushlstring(L, result.type, result.type_length);
+    return 1;
+  }
+  if (result.value == NULL || result.value_length > state->memory_limit
       || result.type_length > state->memory_limit - result.value_length
       || result.value_length > SIZE_MAX - sizeof(Property) - result.type_length)
     return luaL_error(L, "Unable to read property.");
@@ -347,12 +364,23 @@ static int read_property(lua_State *L) {
   return 1;
 }
 
+static int read_property(lua_State *L) { return property_operation(L, PROPERTY_READ); }
+static int property_type(lua_State *L) { return property_operation(L, PROPERTY_TYPE); }
+static int property_exists(lua_State *L) { return property_operation(L, PROPERTY_EXISTS); }
+static int property_can_read(lua_State *L) { return property_operation(L, PROPERTY_CAN_READ); }
+
 static int handle_index(lua_State *L) {
   luaL_checkudata(L, 1, HANDLE_METATABLE);
   size_t length;
   const char *key = luaL_checklstring(L, 2, &length);
   if (length == 8 && memcmp(key, "property", 8) == 0)
     lua_pushcfunction(L, read_property);
+  else if (length == 9 && memcmp(key, "prop_type", 9) == 0)
+    lua_pushcfunction(L, property_type);
+  else if (length == 11 && memcmp(key, "prop_exists", 11) == 0)
+    lua_pushcfunction(L, property_exists);
+  else if (length == 13 && memcmp(key, "prop_can_read", 13) == 0)
+    lua_pushcfunction(L, property_can_read);
   else
     lua_pushnil(L);
   return 1;
@@ -724,7 +752,7 @@ int tinymire_lua_create(size_t memory_limit, size_t work_budget, tinymire_lua **
   return TINYMIRE_LUA_OK;
 }
 
-int tinymire_lua_set_property_reader(tinymire_lua *state,
+int tinymire_lua_set_property_reader_v2(tinymire_lua *state,
     tinymire_lua_property_reader reader, void *userdata) {
   if (state == NULL || state->ran || reader == NULL) return TINYMIRE_LUA_INVALID;
   state->property_reader = reader;
