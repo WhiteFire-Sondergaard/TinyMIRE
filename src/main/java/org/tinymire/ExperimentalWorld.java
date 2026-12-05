@@ -442,6 +442,36 @@ final class ExperimentalWorld implements World {
         }
     }
 
+    ExperimentalPropertyDirectories.Result queryScriptPropertyDirectory(ExecutionContext context, UUID target,
+            ExperimentalPropertyDirectories.Operation operation, String path, String pattern) throws SQLException {
+        try (Connection connection = database.connect()) {
+            configureScriptConnection(connection);
+            try {
+                lockAuthorization(connection);
+                UUID principal = context.frame().principal();
+                ExecutionContext.requirePrincipal(connection, principal);
+                try (PreparedStatement query = connection.prepareStatement(
+                        "SELECT 1 FROM objects WHERE id=? AND object_type <> 'USER'")) {
+                    query.setObject(1, target);
+                    try (ResultSet rows = query.executeQuery()) {
+                        if (!rows.next()) throw new ScriptPermissionException("Property access denied.");
+                    }
+                }
+                ExperimentalPropertyDirectories.Result result = ExperimentalPropertyDirectories.query(
+                        connection, principal, target, operation, path, pattern, authorization);
+                connection.commit();
+                return result;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
     Optional<String> readLuaLibrary(ExecutionContext context, UUID library) throws SQLException {
         try (Connection connection = database.connect()) {
             configureScriptConnection(connection);

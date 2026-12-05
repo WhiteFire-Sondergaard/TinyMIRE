@@ -94,6 +94,25 @@ function Object:prop_exists(path) end
 ---@return TinyMIRE.PropertyType? type
 function Object:prop_type(path) end
 
+---Whether this path has a readable descendant. The root is "/" or "".
+---Raises an error if the requested directory is inaccessible.
+---@param path string Directory path, at most 64 KiB of UTF-8.
+---@return boolean is_directory
+function Object:prop_is_dir(path) end
+
+---Find readable values and implicit directories using a full-path wildcard pattern.
+---A final ** matches descendants recursively. Results are full paths.
+---@param pattern string Property wildcard pattern.
+---@return string[] paths
+function Object:prop_find(pattern) end
+
+---List readable immediate children, including implicit directories, as full paths.
+---The optional wildcard pattern matches child names only; the root is "/" or "".
+---@param path string Directory path, at most 64 KiB of UTF-8.
+---@param pattern? string Child-name wildcard; defaults to "*".
+---@return string[] paths
+function Object:prop_list_dir(path, pattern) end
+
 ---Whether the script owner may write the path. This does not check descendants.
 ---Returns false for denied or unavailable targets; other failures raise an error.
 ---@param path string Property path, at most 64 KiB of UTF-8.

@@ -41,6 +41,9 @@ public class PropertyTreeTest {
         assertEquals(List.of("/star*"), paths(tree, "star\\*"));
         assertEquals(List.of("/blue fox", "/red fox"), paths(tree, "{red|blue} fox"));
         assertEquals(List.of("/blue fox"), paths(tree, "{^red} fox"));
+        for (String pattern : List.of("[a-b]?", "[^a-b]?", "star\\*", "{red|blue} fox", "{^red} fox", "/**")) {
+            assertEquals(tree.matchCanonical(pattern), tree.matchCanonical(pattern, 100000, 100));
+        }
         assertThrows(IllegalArgumentException.class, () -> tree.match("[abc"));
         assertThrows(IllegalArgumentException.class, () -> tree.match("missing/[abc"));
         assertThrows(IllegalArgumentException.class, () -> tree.match("foo\\"));
@@ -63,6 +66,25 @@ public class PropertyTreeTest {
         assertEquals(2, tree.matchCanonical("/").size());
         assertEquals(List.of("/I/a"), tree.matchCanonical("/i/a").stream()
                 .map(PropertyTree.Entry::path).toList());
+    }
+
+    @Test
+    public void listsLiteralDirectoriesAndBoundsWildcardWorkAndResults() throws Exception {
+        PropertyTree tree = new PropertyTree();
+        tree.add("/literal[*]/Alpha", new PropertyTree.Value("STRING", ""));
+        tree.add("/literal[*]/branch/leaf", new PropertyTree.Value("STRING", ""));
+        assertEquals(List.of("/literal[*]/Alpha", "/literal[*]/branch"),
+                tree.listCanonical("/literal[*]", "*", 10000, 10).stream()
+                        .map(PropertyTree.Entry::path).toList());
+        assertEquals(List.of("/literal[*]/Alpha"),
+                tree.listCanonical("/literal[*]", "a*", 10000, 10).stream()
+                        .map(PropertyTree.Entry::path).toList());
+        assertThrows(IllegalArgumentException.class, () -> tree.listCanonical("/absent", "[", 10000, 10));
+        assertThrows(PropertyTree.LimitException.class, () -> tree.matchCanonical("/**", 10000, 1));
+        assertThrows(PropertyTree.LimitException.class, () -> tree.matchCanonical("/*a*a*a*b", 3, 10));
+        tree.add("/" + "a".repeat(80), new PropertyTree.Value("STRING", ""));
+        assertThrows(PropertyTree.LimitException.class,
+                () -> tree.matchCanonical("/" + "a*".repeat(40) + "b", 1000, 10));
     }
 
     private static List<String> paths(PropertyTree tree, String pattern) {

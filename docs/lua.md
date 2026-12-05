@@ -232,6 +232,35 @@ They use the same path normalization and owner authority as `:prop_read()`.
 Rebuild the Lua native shim when updating to this API: its property callback
 ABI changed, and an older shim is rejected at load time.
 
+`object:prop_is_dir(path)` returns whether a path has at least one readable
+descendant, even if it has no value. `"/"` or `""` selects the root; it is a
+directory when there is at least one readable property. A denied directory
+raises an error, and inaccessible descendants do not make a directory visible.
+
+`object:prop_list_dir(path, pattern)` returns an array of full paths for the
+directory's immediate readable children, including implicit directories.
+The optional pattern defaults to `*` and matches the child name, not the full
+path. `object:prop_find(pattern)` returns full paths for readable values and
+implicit directories matching a full-path pattern. Both use the same
+case-insensitive wildcard syntax as [examine](builtin-commands.md#examine),
+including a final `**` for recursive `prop_find` searches. In
+`prop_list_dir`, `**` is a child-name wildcard, not recursion. Results have
+no trailing directory marker, are ordered by case-folded tree components, and
+use the tree's retained spelling. Empty results are tagged array tables.
+Listings filter inaccessible paths; a directly requested inaccessible
+directory raises an error. Permission checks use the script owner, and each
+call observes current permissions.
+
+For these experimental searches, patterns are limited to 512 UTF-16 code
+units total and 128 per component, with at most 128 path components. The
+visible tree is limited to 4,096 stored values and 256 KiB of UTF-8 paths;
+the same limits apply to result paths. These bounds cover the whole object
+for both listing and finding, even when a pattern matches only part of it.
+Wildcard matching also has a work limit; exceeding any limit raises an error
+instead of returning a partial result. Inaccessible values are excluded from
+these counts. The tree and database allocations are outside the Lua state
+memory ceiling. `prop_is_dir` does not materialize the tree.
+
 ### Invocation context
 
 The global `context` is a read-only view of the server's invocation snapshot.

@@ -258,6 +258,38 @@ public class LuaNativeTest {
     }
 
     @Test
+    public void directoryCallbacksPreservePathsAndSurfaceLimits() {
+        LuaNative.PropertyReader reader = new LuaNative.PropertyReader() {
+            @Override
+            public Optional<ExperimentalWorld.ScriptProperty> read(UUID target, String path) {
+                return Optional.empty();
+            }
+
+            @Override
+            public ExperimentalPropertyDirectories.Result directory(UUID target,
+                    ExperimentalPropertyDirectories.Operation operation, String path, String pattern) {
+                if (path.equals("/limit")) throw new PropertyTree.LimitException();
+                if (path.equals("/invalid")) throw new IllegalArgumentException("Invalid path");
+                if (operation == ExperimentalPropertyDirectories.Operation.IS_DIR) {
+                    return new ExperimentalPropertyDirectories.Result(false, List.of());
+                }
+                return new ExperimentalPropertyDirectories.Result(false, List.of("/a\nb", "/\u00e9"));
+            }
+        };
+        LuaNative.Result result = lua.execute("""
+                local h=world:object('01234567-89ab-cdef-0123-456789abcdef')
+                local paths=h:prop_find('*')
+                assert(#paths==2 and paths[1]=='/a\\nb' and paths[2]=='/\\195\\169')
+                assert(not h:prop_is_dir('/empty'))
+                local ok,e=pcall(h.prop_find,h,'/limit')
+                assert(not ok and e:find('Property query limit exceeded.',1,true))
+                ok,e=pcall(h.prop_is_dir,h,'/invalid')
+                assert(not ok and e:find('Invalid property directory query.',1,true))
+                """, reader, lua.new Cancellation());
+        assertEquals(result.message(), LuaNative.OK, result.status());
+    }
+
+    @Test
     public void contextProvidesReadOnlyValuesHandlesAndAvailability() {
         String id = "01234567-89ab-cdef-0123-456789abcdef";
         List<LuaNative.ContextField> fields = List.of(

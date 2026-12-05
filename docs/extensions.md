@@ -132,16 +132,15 @@ counts or membership through errors, iteration or metadata.
 The intended Lua object API uses `prop_*` names for property operations.
 The implemented methods include `prop_read`, `prop_can_read`, `prop_exists`,
 `prop_type`, `prop_can_write`, `prop_write`, `prop_delete`, and
-`prop_delete_tree`; see [Lua](lua.md) for their current contract. Directory
-listing and wildcard search, atomic increment, and copy/move remain planned.
+`prop_delete_tree`, `prop_is_dir`, `prop_find`, and `prop_list_dir`; see
+[Lua](lua.md) for their current contract. Atomic increment and copy/move remain planned.
 Copy/move should operate on a
 single value by default, with wildcard selection for multiple values. The
 mapping of selected source paths to destination paths and conflict behavior
 still need definition.
 
 `prop_read(path, default)` distinguishes a missing value from empty, zero and
-false. The proposed family also includes `prop_is_dir`, `prop_find`, and
-`prop_list_dir`; enumeration should include visible implicit directories.
+false. Enumeration includes visible implicit directories.
 Numbered property-list reading is distinct from listing directory entries.
 The eventual MPI adapter should agree on data while applying MPI's string
 representation, rather than requiring identical language-level return types.

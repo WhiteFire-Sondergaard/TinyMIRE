@@ -31,6 +31,8 @@ final class LuaNative {
     private static final int PROPERTY_MISSING = 1;
     private static final int PROPERTY_DENIED = 2;
     private static final int PROPERTY_FAILED = 3;
+    private static final int PROPERTY_LIMIT = 4;
+    private static final int PROPERTY_INVALID = 5;
     private static final int MODULE_FOUND = 0;
     private static final int MODULE_UNAVAILABLE = 1;
     private static final int MODULE_FAILED = 2;
@@ -64,6 +66,10 @@ final class LuaNative {
             ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
             ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
             ValueLayout.ADDRESS, ValueLayout.JAVA_LONG);
+    private static final FunctionDescriptor DIRECTORY = FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS);
     private static final MemoryLayout MODULE = MemoryLayout.structLayout(
             ValueLayout.ADDRESS.withName("source"), ValueLayout.JAVA_LONG.withName("length"));
     private static final long MODULE_SOURCE = MODULE.byteOffset(MemoryLayout.PathElement.groupElement("source"));
@@ -91,6 +97,11 @@ final class LuaNative {
         default void mutate(UUID target, String path, PropertyCommand.Operation operation,
                 PropertyCommand.Type type, String value) throws SQLException {
             throw new SQLException("Property writes unavailable.");
+        }
+
+        default ExperimentalPropertyDirectories.Result directory(UUID target,
+                ExperimentalPropertyDirectories.Operation operation, String path, String pattern) throws SQLException {
+            throw new SQLException("Property directory queries unavailable.");
         }
     }
 
@@ -126,6 +137,7 @@ final class LuaNative {
     private final MethodHandle create;
     private final MethodHandle setReader;
     private final MethodHandle setWriter;
+    private final MethodHandle setDirectory;
     private final MethodHandle setModuleReader;
     private final MethodHandle setMatcher;
     private final MethodHandle setInputReader;
@@ -150,6 +162,8 @@ final class LuaNative {
             setReader = downcall(library, "tinymire_lua_set_property_reader_v2", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setWriter = downcall(library, "tinymire_lua_set_property_writer", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            setDirectory = downcall(library, "tinymire_lua_set_property_directory", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setModuleReader = downcall(library, "tinymire_lua_set_module_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
@@ -236,6 +250,16 @@ final class LuaNative {
                     }
                     if (writerStatus != OK) {
                         throw new IllegalStateException("Unable to install Lua property writer: " + writerStatus);
+                    }
+                    MemorySegment directoryStub = linker.upcallStub(callback.directoryHandle(), DIRECTORY, arena);
+                    int directoryStatus;
+                    try {
+                        directoryStatus = (int) setDirectory.invokeExact(state, directoryStub, MemorySegment.NULL);
+                    } catch (Throwable e) {
+                        throw nativeFailure(e);
+                    }
+                    if (directoryStatus != OK) {
+                        throw new IllegalStateException("Unable to install Lua property directory callback: " + directoryStatus);
                     }
                     if (moduleCallback != null) {
                         MemorySegment moduleStub = linker.upcallStub(moduleCallback.handle(), MODULE_READER, arena);
@@ -531,6 +555,67 @@ final class LuaNative {
                                 MemorySegment.class, long.class, MemorySegment.class, long.class)).bindTo(this);
             } catch (NoSuchMethodException | IllegalAccessException e) {
                 throw new IllegalStateException("Unable to create Lua property writer callback.", e);
+            }
+        }
+
+        MethodHandle directoryHandle() {
+            try {
+                return MethodHandles.lookup().findVirtual(Callback.class, "directory",
+                        MethodType.methodType(int.class, MemorySegment.class, int.class,
+                                MemorySegment.class, long.class, MemorySegment.class, long.class,
+                                MemorySegment.class, long.class, MemorySegment.class)).bindTo(this);
+            } catch (NoSuchMethodException | IllegalAccessException e) {
+                throw new IllegalStateException("Unable to create Lua property directory callback.", e);
+            }
+        }
+
+        private int directory(MemorySegment userdata, int operation, MemorySegment uuid, long uuidLength,
+                MemorySegment path, long pathLength, MemorySegment pattern, long patternLength, MemorySegment result) {
+            try {
+                if (resultArena != null) {
+                    resultArena.close();
+                    resultArena = null;
+                }
+                ExperimentalPropertyDirectories.Operation query = switch (operation) {
+                    case 0 -> ExperimentalPropertyDirectories.Operation.IS_DIR;
+                    case 1 -> ExperimentalPropertyDirectories.Operation.FIND;
+                    case 2 -> ExperimentalPropertyDirectories.Operation.LIST_DIR;
+                    default -> throw new IllegalArgumentException("Invalid directory operation.");
+                };
+                ExperimentalPropertyDirectories.Result value = reader.directory(UUID.fromString(decode(uuid, uuidLength)),
+                        query, decode(path, pathLength), decode(pattern, patternLength));
+                if (query == ExperimentalPropertyDirectories.Operation.IS_DIR) {
+                    return value.directory() ? PROPERTY_FOUND : PROPERTY_MISSING;
+                }
+                List<byte[]> paths = new ArrayList<>();
+                int size = 0;
+                int pathBytes = 0;
+                for (String entry : value.paths()) {
+                    byte[] bytes = entry.getBytes(StandardCharsets.UTF_8);
+                    pathBytes += bytes.length;
+                    if (paths.size() >= ExperimentalPropertyDirectories.MAX_VALUES ||
+                            pathBytes > ExperimentalPropertyDirectories.MAX_PATH_BYTES) {
+                        throw new PropertyTree.LimitException();
+                    }
+                    size += 4 + bytes.length;
+                    paths.add(bytes);
+                }
+                ByteBuffer buffer = ByteBuffer.allocate(size);
+                for (byte[] bytes : paths) buffer.putInt(bytes.length).put(bytes);
+                resultArena = Arena.ofConfined();
+                MemorySegment fields = result.reinterpret(MODULE.byteSize());
+                fields.set(ValueLayout.ADDRESS, MODULE_SOURCE, copy(resultArena, buffer.array()));
+                fields.set(ValueLayout.JAVA_LONG, MODULE_LENGTH, size);
+                return PROPERTY_FOUND;
+            } catch (ScriptPermissionException e) {
+                return PROPERTY_DENIED;
+            } catch (PropertyTree.LimitException e) {
+                return PROPERTY_LIMIT;
+            } catch (IllegalArgumentException | CharacterCodingException e) {
+                return PROPERTY_INVALID;
+            } catch (Throwable e) {
+                LOG.log(Level.WARNING, "Unable to query Lua script properties", e);
+                return PROPERTY_FAILED;
             }
         }
 

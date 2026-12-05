@@ -39,6 +39,12 @@ void tinymire_property_null(lua_State *L) {
   lua_pushlightuserdata(L, &null_key);
 }
 
+void tinymire_property_new_array(lua_State *L) {
+  lua_newtable(L);
+  luaL_getmetatable(L, ARRAY_METATABLE);
+  lua_setmetatable(L, -2);
+}
+
 static int table_tag(lua_State *L, int index) {
   if (!lua_getmetatable(L, index)) return 0;
   luaL_getmetatable(L, ARRAY_METATABLE);

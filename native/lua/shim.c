@@ -47,6 +47,8 @@ struct tinymire_lua {
   void *property_userdata;
   tinymire_lua_property_writer property_writer;
   void *property_writer_userdata;
+  tinymire_lua_property_directory property_directory;
+  void *property_directory_userdata;
   tinymire_lua_matcher matcher;
   void *matcher_userdata;
   tinymire_lua_module_reader module_reader;
@@ -385,6 +387,66 @@ static int property_write(lua_State *L) { return property_mutation(L, TINYMIRE_P
 static int property_delete(lua_State *L) { return property_mutation(L, TINYMIRE_PROPERTY_DELETE); }
 static int property_delete_tree(lua_State *L) { return property_mutation(L, TINYMIRE_PROPERTY_DELETE_TREE); }
 
+static int property_directory(lua_State *L, int operation) {
+  ObjectHandle *handle = luaL_checkudata(L, 1, HANDLE_METATABLE);
+  luaL_checktype(L, 2, LUA_TSTRING);
+  size_t path_length, pattern_length = 0;
+  const char *path = lua_tolstring(L, 2, &path_length);
+  luaL_argcheck(L, path_length <= PATH_LIMIT, 2, "property path is too long");
+  const char *pattern = "";
+  if (operation == TINYMIRE_DIRECTORY_LIST) {
+    if (lua_isnoneornil(L, 3)) {
+      pattern = "*";
+      pattern_length = 1;
+    } else {
+      luaL_checktype(L, 3, LUA_TSTRING);
+      pattern = lua_tolstring(L, 3, &pattern_length);
+      luaL_argcheck(L, pattern_length <= PATH_LIMIT, 3, "property pattern is too long");
+    }
+  }
+  tinymire_lua *state = get_state(L);
+  if (state->property_directory == NULL) return luaL_error(L, "Property queries are unavailable.");
+  struct tinymire_lua_module result = {0};
+  consume_budget(L, 1);
+  int status = state->property_directory(state->property_directory_userdata, operation,
+      handle->uuid, UUID_LENGTH, path, path_length, pattern, pattern_length, &result);
+  consume_budget(L, 1);
+  if (status == TINYMIRE_PROPERTY_DENIED) return luaL_error(L, "Property access denied.");
+  if (status == TINYMIRE_PROPERTY_LIMIT) return luaL_error(L, "Property query limit exceeded.");
+  if (operation == TINYMIRE_DIRECTORY_IS_DIR && status == TINYMIRE_PROPERTY_MISSING) {
+    lua_pushboolean(L, 0);
+    return 1;
+  }
+  if (status == TINYMIRE_PROPERTY_INVALID) return luaL_error(L, "Invalid property directory query.");
+  if (status != TINYMIRE_PROPERTY_FOUND) return luaL_error(L, "Unable to query properties.");
+  if (operation == TINYMIRE_DIRECTORY_IS_DIR) {
+    lua_pushboolean(L, 1);
+    return 1;
+  }
+  if (result.source == NULL || result.source_length > 256 * 1024 + 4 * 4096)
+    return luaL_error(L, "Unable to query properties.");
+  consume_budget(L, result.source_length);
+  tinymire_property_new_array(L);
+  size_t offset = 0;
+  lua_Integer index = 1;
+  while (offset < result.source_length) {
+    if (result.source_length - offset < 4 || index > 4096) return luaL_error(L, "Unable to query properties.");
+    const unsigned char *bytes = (const unsigned char *)result.source + offset;
+    size_t length = ((size_t)bytes[0] << 24) | ((size_t)bytes[1] << 16) |
+                    ((size_t)bytes[2] << 8) | bytes[3];
+    offset += 4;
+    if (length > result.source_length - offset) return luaL_error(L, "Unable to query properties.");
+    lua_pushlstring(L, result.source + offset, length);
+    lua_rawseti(L, -2, index++);
+    offset += length;
+  }
+  return 1;
+}
+
+static int property_is_dir(lua_State *L) { return property_directory(L, TINYMIRE_DIRECTORY_IS_DIR); }
+static int property_find(lua_State *L) { return property_directory(L, TINYMIRE_DIRECTORY_FIND); }
+static int property_list_dir(lua_State *L) { return property_directory(L, TINYMIRE_DIRECTORY_LIST); }
+
 static int handle_index(lua_State *L) {
   ObjectHandle *handle = luaL_checkudata(L, 1, HANDLE_METATABLE);
   size_t length;
@@ -407,6 +469,12 @@ static int handle_index(lua_State *L) {
     lua_pushcfunction(L, property_delete);
   else if (length == 16 && memcmp(key, "prop_delete_tree", 16) == 0)
     lua_pushcfunction(L, property_delete_tree);
+  else if (length == 11 && memcmp(key, "prop_is_dir", 11) == 0)
+    lua_pushcfunction(L, property_is_dir);
+  else if (length == 9 && memcmp(key, "prop_find", 9) == 0)
+    lua_pushcfunction(L, property_find);
+  else if (length == 13 && memcmp(key, "prop_list_dir", 13) == 0)
+    lua_pushcfunction(L, property_list_dir);
   else
     lua_pushnil(L);
   return 1;
@@ -798,6 +866,14 @@ int tinymire_lua_set_property_writer(tinymire_lua *state,
   if (state == NULL || state->ran || writer == NULL) return TINYMIRE_LUA_INVALID;
   state->property_writer = writer;
   state->property_writer_userdata = userdata;
+  return TINYMIRE_LUA_OK;
+}
+
+int tinymire_lua_set_property_directory(tinymire_lua *state,
+    tinymire_lua_property_directory directory, void *userdata) {
+  if (state == NULL || state->ran || directory == NULL) return TINYMIRE_LUA_INVALID;
+  state->property_directory = directory;
+  state->property_directory_userdata = userdata;
   return TINYMIRE_LUA_OK;
 }
 

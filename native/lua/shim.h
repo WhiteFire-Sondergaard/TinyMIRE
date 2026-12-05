@@ -25,7 +25,9 @@ enum tinymire_lua_property_status {
   TINYMIRE_PROPERTY_FOUND = 0,
   TINYMIRE_PROPERTY_MISSING = 1,
   TINYMIRE_PROPERTY_DENIED = 2,
-  TINYMIRE_PROPERTY_FAILED = 3
+  TINYMIRE_PROPERTY_FAILED = 3,
+  TINYMIRE_PROPERTY_LIMIT = 4,
+  TINYMIRE_PROPERTY_INVALID = 5
 };
 
 struct tinymire_lua_property {
@@ -93,6 +95,17 @@ typedef int (*tinymire_lua_property_writer)(void *userdata, int operation,
     const char *uuid, size_t uuid_length, const char *path, size_t path_length,
     const char *type, size_t type_length, const char *value, size_t value_length);
 
+enum tinymire_lua_directory_operation {
+  TINYMIRE_DIRECTORY_IS_DIR = 0,
+  TINYMIRE_DIRECTORY_FIND = 1,
+  TINYMIRE_DIRECTORY_LIST = 2
+};
+
+/* Find/list results are big-endian 32-bit lengths followed by UTF-8 paths. */
+typedef int (*tinymire_lua_property_directory)(void *userdata, int operation,
+    const char *uuid, size_t uuid_length, const char *path, size_t path_length,
+    const char *pattern, size_t pattern_length, struct tinymire_lua_module *result);
+
 typedef int (*tinymire_lua_module_reader)(void *userdata,
     const char *uuid, size_t uuid_length, struct tinymire_lua_module *result);
 
@@ -118,6 +131,8 @@ TINYMIRE_LUA_API int tinymire_lua_set_property_reader_v2(tinymire_lua *state,
     tinymire_lua_property_reader reader, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_property_writer(tinymire_lua *state,
     tinymire_lua_property_writer writer, void *userdata);
+TINYMIRE_LUA_API int tinymire_lua_set_property_directory(tinymire_lua *state,
+    tinymire_lua_property_directory directory, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_module_reader(tinymire_lua *state,
     tinymire_lua_module_reader reader, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_matcher(tinymire_lua *state,

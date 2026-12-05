@@ -851,6 +851,133 @@ public class ExperimentalWorldIntegrationTest {
                 world.readScriptProperty(context, explorer, "/tree/child").orElseThrow());
     }
 
+    @Test(timeout = 60000)
+    public void luaPropertyDirectoriesFilterAndMatchVisiblePaths() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        for (String path : List.of("/Public", "/Public/Alpha", "/Public/folder/leaf",
+                "/Public/folder/_private", "/Public/_hidden/leaf", "/hiddenOnly/_secret",
+                "/literal[?]/Name", "/Public/star*", "/Case", "/case/kid", "/weird/line\nname")) {
+            world.changeProperty(wizard, PropertyCommand.parse("me=" + path + ":value", false));
+        }
+        ExecutionContext initial = publishJavaScript("LuaDirectories", explorer, wizard, "");
+        UUID script = initial.frame().revision().script();
+        String source = """
+                local h=world:object('%s')
+                local function same(t, expected)
+                  assert(#t == #expected, table.concat(t, ','))
+                  for i=1,#t do assert(t[i] == expected[i], t[i]) end
+                end
+                assert(h:prop_is_dir('/') and h:prop_is_dir('/PUBLIC'))
+                assert(h:prop_is_dir('/public/folder') and not h:prop_is_dir('/public/alpha'))
+                assert(not h:prop_is_dir('/missing') and not h:prop_is_dir('/hiddenOnly'))
+                assert(not pcall(h.prop_is_dir,h,'/hiddenOnly/_secret'))
+                assert(not pcall(h.prop_is_dir,h,'/bad:name'))
+                same(h:prop_list_dir('/PUBLIC/'), {'/Public/Alpha','/Public/folder','/Public/star*'})
+                same(h:prop_list_dir('/public','a*'), {'/Public/Alpha'})
+                same(h:prop_list_dir('/public','{alpha|folder}'), {'/Public/Alpha','/Public/folder'})
+                same(h:prop_list_dir('/public','star\\\\*'), {'/Public/star*'})
+                same(h:prop_list_dir('/literal[?]'), {'/literal[?]/Name'})
+                same(h:prop_list_dir('/weird'), {'/weird/line\\nname'})
+                assert(h:prop_list_dir('/case')[1] == h:prop_find('/case/*')[1])
+                same(h:prop_list_dir('/missing'), {})
+                same(h:prop_find('/public/**'), {'/Public/Alpha','/Public/folder','/Public/folder/leaf','/Public/star*'})
+                same(h:prop_find('/public/*'), {'/Public/Alpha','/Public/folder','/Public/star*'})
+                same(h:prop_find('/public/'), {'/Public/Alpha','/Public/folder','/Public/star*'})
+                same(h:prop_find('/public/folder'), {'/Public/folder'})
+                same(h:prop_find('/hiddenOnly/**'), {})
+                assert(not pcall(h.prop_list_dir,h,'/public/_hidden'))
+                assert(not pcall(h.prop_list_dir,h,'/missing','['))
+                assert(not pcall(h.prop_list_dir,h,'/public','a/b'))
+                assert(not pcall(h.prop_find,h,'/public/[abc'))
+                assert(#h:prop_find(string.rep('a',128)) == 0)
+                assert(not pcall(h.prop_find,h,string.rep('a',129)))
+                local max_pattern=string.rep('aaaa/',102)..'aa'
+                assert(#max_pattern == 512 and #h:prop_find(max_pattern) == 0)
+                assert(not pcall(h.prop_find,h,max_pattern..'a'))
+                local max_depth=string.rep('x/',127)..'x'
+                assert(#h:prop_find(max_depth) == 0)
+                assert(not pcall(h.prop_find,h,max_depth..'/x'))
+                local own=world:object('%s')
+                own:prop_write('/empty-list', h:prop_list_dir('/missing'))
+                assert(own:prop_type('/empty-list') == 'ARRAY')
+                assert(not pcall(world:object('%s').prop_list_dir, world:object('%s'), '/'))
+                print('ok')
+                """.formatted(wizard, explorer, objectId("root"), objectId("root"));
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 30, Path.of(library));
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
+        ExecutionContext context = enabled.startScript(wizard, script, null);
+        assertEquals("ok\n", runtime.execute(context).standard());
+        execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
+        LuaRuntime.Failure denied = assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context));
+        assertTrue(denied.getMessage().contains("Property access denied."));
+    }
+
+    @Test
+    public void scriptDirectoryResultLimitsCountOnlyReadableValues() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        ExecutionContext context = publishJavaScript("DirectoryLimit", explorer, wizard, "");
+        execute(admin, """
+                INSERT INTO object_properties(object_id, prop_path, prop_type, prop_text)
+                SELECT '%s', '/bulk/' || lpad(n::text, 4, '0'), 'STRING', ''
+                FROM generate_series(1, 4096) n
+                """.formatted(explorer));
+        WorldAuthorization filtering = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID actor, UUID target, String action) { return true; }
+            @Override
+            public boolean allowsProperty(UUID actor, UUID target, String path, String action) {
+                return (path.equals("/bulk") || path.startsWith("/bulk/")) && !path.contains("/_");
+            }
+        };
+        ExperimentalWorld limited = new ExperimentalWorld(database, filtering);
+        var operation = ExperimentalPropertyDirectories.Operation.LIST_DIR;
+        assertEquals(4096, limited.queryScriptPropertyDirectory(context, explorer, operation, "/bulk", "*").paths().size());
+        execute(admin, """
+                INSERT INTO object_properties(object_id, prop_path, prop_type, prop_text)
+                VALUES ('%s', '/bulk/_hidden', 'STRING', '')
+                """.formatted(explorer));
+        assertEquals(4096, limited.queryScriptPropertyDirectory(context, explorer, operation, "/bulk", "*").paths().size());
+        execute(admin, """
+                INSERT INTO object_properties(object_id, prop_path, prop_type, prop_text)
+                VALUES ('%s', '/bulk/4097', 'STRING', '')
+                """.formatted(explorer));
+        assertThrows(PropertyTree.LimitException.class,
+                () -> limited.queryScriptPropertyDirectory(context, explorer, operation, "/bulk", "*"));
+
+        execute(admin, """
+                INSERT INTO object_properties(object_id, prop_path, prop_type, prop_text)
+                SELECT '%s', '/long/' || lpad(n::text, 4, '0') || repeat('x', 2038), 'STRING', ''
+                FROM generate_series(1, 128) n
+                """.formatted(explorer));
+        WorldAuthorization longOnly = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID actor, UUID target, String action) { return true; }
+            @Override
+            public boolean allowsProperty(UUID actor, UUID target, String path, String action) {
+                return path.startsWith("/long/");
+            }
+        };
+        ExperimentalWorld longLimited = new ExperimentalWorld(database, longOnly);
+        var find = ExperimentalPropertyDirectories.Operation.FIND;
+        assertTrue(longLimited.queryScriptPropertyDirectory(context, explorer, find, "/absent", "").paths().isEmpty());
+        execute(admin, """
+                INSERT INTO object_properties(object_id, prop_path, prop_type, prop_text)
+                VALUES ('%s', '/long/0129' || repeat('x', 2038), 'STRING', '')
+                """.formatted(explorer));
+        assertThrows(PropertyTree.LimitException.class,
+                () -> longLimited.queryScriptPropertyDirectory(context, explorer, find, "/absent", ""));
+    }
+
     @Test(timeout = 30000)
     public void luaRequireLoadsPublishedSameOwnerLibraryAndCmdparse() throws Exception {
         String nativeLibrary = System.getProperty("tinymire.lua.testLibrary");

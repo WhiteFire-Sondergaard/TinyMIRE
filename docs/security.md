@@ -303,7 +303,9 @@ or clearing is denied atomically if any affected property is not writable.
 Listings filter inaccessible paths and counts. Room `look` intentionally
 displays `/_/desc` as a description without exposing it through direct
 property access. JSON values are not separately filtered inside a visible
-property.
+property. Lua directory queries use the same filtering: an implicit directory
+is visible only through a readable descendant, and querying a specifically
+denied directory raises an error.
 
 These are prototype rules, not a complete security boundary. Look, movement,
 object examination, and messaging remain permissive. The JavaScript and Lua

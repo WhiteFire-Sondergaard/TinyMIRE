@@ -66,6 +66,12 @@ final class LuaRuntime {
                     PropertyCommand.Type type, String value) throws SQLException {
                 world.mutateScriptProperty(execution, target, path, operation, type, value);
             }
+
+            @Override
+            public ExperimentalPropertyDirectories.Result directory(UUID target,
+                    ExperimentalPropertyDirectories.Operation operation, String path, String pattern) throws SQLException {
+                return world.queryScriptPropertyDirectory(execution, target, operation, path, pattern);
+            }
         };
         return coordinator.execute(control -> {
             LuaNative.Result result = nativeLibrary.execute(execution.frame().revision().source(),

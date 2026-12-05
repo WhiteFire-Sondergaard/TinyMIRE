@@ -12,6 +12,9 @@ import java.util.regex.PatternSyntaxException;
 final class PropertyTree {
     record Value(String type, String text) { }
     record Entry(String path, Value value, boolean directory) { }
+    static final class LimitException extends IllegalArgumentException {
+        LimitException() { super("Property query limit exceeded"); }
+    }
 
     private static final class Node {
         final String name;
@@ -55,6 +58,14 @@ final class PropertyTree {
     }
 
     List<Entry> matchCanonical(String pattern) {
+        return matchCanonical(pattern, null, Integer.MAX_VALUE);
+    }
+
+    List<Entry> matchCanonical(String pattern, long workLimit, int resultLimit) {
+        return matchCanonical(pattern, new MatchBudget(workLimit), resultLimit);
+    }
+
+    private List<Entry> matchCanonical(String pattern, MatchBudget budget, int resultLimit) {
         String expression = pattern;
         if (expression.endsWith("/")) {
             expression += "*";
@@ -68,28 +79,84 @@ final class PropertyTree {
             segments[i] = compileSegment(parts[i]);
         }
         List<Entry> entries = new ArrayList<>();
-        collect(root, "", parts, segments, 0, entries);
+        collect(root, "", parts, segments, 0, entries, budget, resultLimit);
+        return entries;
+    }
+
+    List<Entry> listCanonical(String directory, String pattern, long workLimit, int resultLimit) {
+        if (pattern.indexOf('/') >= 0) {
+            throw new IllegalArgumentException("Directory pattern must match one component");
+        }
+        Pattern segment = compileSegment(pattern);
+        MatchBudget budget = new MatchBudget(workLimit);
+        Node current = root;
+        StringBuilder prefix = new StringBuilder();
+        for (String part : directory.replaceFirst("^/+", "").split("/+")) {
+            if (part.isEmpty()) continue;
+            budget.step();
+            current = current.children.get(part);
+            if (current == null) return List.of();
+            prefix.append('/').append(current.name);
+        }
+        List<Entry> entries = new ArrayList<>();
+        for (Map.Entry<String, Node> child : current.children.entrySet()) {
+            budget.step();
+            if (segment.matcher(new BudgetSequence(child.getKey(), budget)).matches()) {
+                if (entries.size() >= resultLimit) throw new LimitException();
+                Node node = child.getValue();
+                entries.add(new Entry(prefix + "/" + node.name, node.value, !node.children.isEmpty()));
+            }
+        }
         return entries;
     }
 
     private void collect(Node parent, String path, String[] parts, Pattern[] segments,
-            int index, List<Entry> entries) {
+            int index, List<Entry> entries, MatchBudget budget, int resultLimit) {
         boolean recursive = index == parts.length - 1 && parts[index].equals("**");
         for (Map.Entry<String, Node> child : parent.children.entrySet()) {
             Node node = child.getValue();
-            if (!segments[index].matcher(child.getKey()).matches()) {
+            if (budget != null) budget.step();
+            CharSequence name = budget == null ? child.getKey() : new BudgetSequence(child.getKey(), budget);
+            if (!segments[index].matcher(name).matches()) {
                 continue;
             }
             String childPath = path + "/" + node.name;
             if (index == parts.length - 1) {
+                if (entries.size() >= resultLimit) throw new LimitException();
                 entries.add(new Entry(childPath, node.value, !node.children.isEmpty()));
                 if (recursive) {
-                    collect(node, childPath, parts, segments, index, entries);
+                    collect(node, childPath, parts, segments, index, entries, budget, resultLimit);
                 }
             } else {
-                collect(node, childPath, parts, segments, index + 1, entries);
+                collect(node, childPath, parts, segments, index + 1, entries, budget, resultLimit);
             }
         }
+    }
+
+    private static final class MatchBudget {
+        private long remaining;
+
+        MatchBudget(long remaining) { this.remaining = remaining; }
+
+        void step() {
+            if (remaining-- <= 0) throw new LimitException();
+        }
+    }
+
+    private record BudgetSequence(String text, int start, int end, MatchBudget budget) implements CharSequence {
+        BudgetSequence(String text, MatchBudget budget) { this(text, 0, text.length(), budget); }
+        @Override public int length() { budget.step(); return end - start; }
+        @Override public char charAt(int index) {
+            budget.step();
+            if (index < 0 || index >= end - start) throw new IndexOutOfBoundsException(index);
+            return text.charAt(start + index);
+        }
+        @Override public CharSequence subSequence(int from, int to) {
+            budget.step();
+            if (from < 0 || to < from || to > end - start) throw new IndexOutOfBoundsException();
+            return new BudgetSequence(text, start + from, start + to, budget);
+        }
+        @Override public String toString() { return text.substring(start, end); }
     }
 
     private static Pattern compileSegment(String source) {
