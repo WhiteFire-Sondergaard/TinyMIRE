@@ -124,6 +124,135 @@ transaction strategy. Failure to obtain required facts should not become a
 grant. Direct database access must be appropriately restricted, since SQL
 operations do not check in-world permissions.
 
+### Object matching and registration trust
+
+**Current experimental behavior:** Matching identifies an object; it does
+not grant permission to examine, edit, link, execute, or otherwise use it.
+Each operation must still authorize its own action. Do not treat possession of
+a UUID, dbref, registration, or Lua object handle as authority.
+
+The shared selector used by `examine`, property and building commands, and
+other object-taking commands distinguishes:
+
+- `me` and `here`, a `#dbref`, or `#` plus a canonical UUID. Account objects
+  are excluded. Numeric dbref display suffixes are ignored; a bare UUID is
+  an ordinary name, not a reference.
+- `$name` for a registration, or `$#<group>:name` for an explicitly selected
+  group registry. Registration lookup has the separate trust rules below.
+- `*name` for a persona, restricted to an unquelled WIZARD principal.
+- Ordinary names: exact local non-exit names first, then exact exit aliases
+  attached to the subject, nearby things, or environment ancestors, then
+  word-prefix local non-exit names. Exit priority precedes distance; a tie at
+  the winning priority and distance is ambiguous. Other ambiguous matches
+  fail rather than granting authority over an arbitrary object.
+
+This selector is distinct from exit **command dispatch** and is not a full
+legacy matcher. In particular, ordinary name matching can find an inherited
+exit without trusting its room as a registration source. Command dispatch
+has its own precedence and invocation rules; see
+[built-in commands](builtin-commands.md) and [execution](execution.md).
+
+Registrations normally live at `/_reg/<name>` as typed `REFERENCE` properties
+containing stable object UUIDs. Paths are matched case-insensitively and
+names may contain subdirectories, such as `lib/parser`, but not whitespace,
+colons, empty path components, or leading or trailing slashes. The first
+existing registration wins. A wrong type, recycled or missing target, or USER
+target is an error; lookup must not fall through to a different registration.
+UUID-backed references do not redirect to a new object when a dbref is reused.
+
+For ordinary `$name` matching, the search is:
+
+1. The subject itself.
+2. Its owner for ordinary objects. A persona does **not** search its USER
+   account, and a GROUP does not search its owning persona. A group-owned
+   object searches its GROUP, not the group's owner or members.
+3. Rooms and things in the subject's location chain, nearest first, only when
+   their owner is the applicable owner (or the subject itself for a persona
+   or GROUP), or they have a public `registration.environment` policy.
+   Untrusted ancestors are skipped, not treated as a stop. Traversal stops at
+   a cycle or after 256 ancestors.
+
+The configured global environment is not a separate unconditional fallback
+for ordinary matching: it is considered only if reached in that chain and
+eligible under the same rules. New-world seeding and the migration initially
+approve it. Only a grant manager or unquelled WIZARD can manage a public
+`registration.environment` policy on a room or thing; owning the object is
+not sufficient. An ownership change revokes that object's approval in the
+same transaction, including for the global environment. It must be explicitly
+approved again, although ordinary matching may still use an ancestor that
+shares the subject's applicable owner.
+
+An explicit `$#42:name` or `$#<UUID>:name` searches **only** the selected
+group. The group itself, its owning persona, current members, an unquelled
+WIZARD, and principals with global `grant.manage` may select it. A persona's
+memberships are not searched automatically, and membership does not itself
+grant control of group-owned objects. Group-owned scripts use their group as
+their owner rather than inheriting a member's or the group owner's registry.
+
+`@register` writes UUID references using normal property-write authorization.
+Without a prefix it selects the configured global environment; `#me` selects
+the persona, and `#prop` selects an object and optionally another property
+directory. A different directory is useful for property management but is
+not searched by `$name`. Property commands can also create or remove
+registration values. See [`@register`](builtin-commands.md#register) for
+syntax and aliases.
+
+**Disclosure limitation:** Registration resolution reads the selected
+`/_reg` entry directly after the source and group checks; it does **not**
+apply the per-property read checks described below to that entry or its
+individual path components. The default global `@register` listing also
+lists matching paths and target dbrefs without those checks; `#me` and
+`#prop` listings do apply property-read checks. Therefore protected-looking
+components under a registry must not be assumed confidential from someone
+allowed to resolve that registry, and global registrations must not be
+assumed private. This exception matters when changing property visibility,
+registration APIs, or registry trust.
+
+#### Lua matching and library imports
+
+`world:match` normally uses the invoking persona as its matching subject, but
+checks privileges against the script's effective principal. `$` lookup in
+that default context requires the principal to be allowed to read the
+invoker's `/_reg`; an explicit origin UUID requires that permission on the
+origin for any match. The group and `*name` checks also use the principal,
+not the invoker. After the origin check, registration entries have the
+disclosure limitation above. MPI has no runtime yet; a future implementation
+must preserve these distinctions rather than assuming an invoker's authority.
+
+Lua `require` uses a stricter, separate lookup profile. A canonical UUID
+without `#` identifies a library directly. `require("$parser")` looks up
+`/_reg/lib/parser` in this order:
+
+1. The **top-level script** object.
+2. Its selected owner principal, a persona or GROUP.
+3. The configured global environment, only while its public
+   `registration.environment` policy is present.
+
+This is the same context for nested imports: neither the invoking persona,
+the room chain, the exit owner, nor a nested library's registry or owner is
+searched. The script's current owner must still equal the selected principal
+for named lookup; a change fails the lookup rather than adopting the new
+owner. A bare library name, dbref, or filesystem path is not a substitute
+for the registered-name or UUID form.
+
+Resolving a name is **not** library approval. On the first load of a UUID,
+the object must be an enabled script with a published Lua revision and either
+have the same owner as the selected top-level principal or have the public
+`script.approved_library` policy and pass the authorization check. Library
+code runs with the top-level script's authority, context, and limits.
+Approval is attached to the script object, not a revision: publication and
+ownership changes do not clear it, so approval trusts future writers as well.
+
+The module cache is per execution and keyed by resolved UUID. Aliases for the
+same UUID share a module. A named lookup is resolved again before checking
+the cache; if its registration changes it can resolve to a different UUID.
+An already cached module is returned without rechecking library approval or
+publication, and revocation does not unload it. The next execution checks
+again. Name resolution and library loading are separate database operations,
+not a snapshot of the whole module graph. Preserve these boundaries when
+adding languages, delegated authority, caching, or registry inheritance;
+see [Lua libraries](lua.md#libraries) for operational details.
+
 ### Object control and building
 
 The experimental policy grants control of a persona to itself, of an object

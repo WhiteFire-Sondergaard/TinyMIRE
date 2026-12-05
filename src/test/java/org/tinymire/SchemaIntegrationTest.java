@@ -208,7 +208,8 @@ public class SchemaIntegrationTest {
             """);
         execute("DELETE FROM objects WHERE dbref IN (10, 11, 12)");
         assertEquals(0, scalar("SELECT count(*) FROM capability_grants"));
-        assertEquals(0, scalar("SELECT count(*) FROM object_capability_policies"));
+        assertEquals(0, scalar("SELECT count(*) FROM object_capability_policies "
+                + "WHERE capability <> 'registration.environment'"));
         execute("""
             BEGIN;
             INSERT INTO objects (dbref, object_type, name, owner_id)

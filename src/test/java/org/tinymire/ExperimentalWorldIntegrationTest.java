@@ -99,6 +99,155 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test
+    public void registrationsUseTrustedSourcesAndRevokeEnvironmentApprovalOnTransfer() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        UUID north = objectId("north", "Start/Limbo");
+        UUID south = objectId("south", "Garden");
+        assertEquals(List.of("Property set."), world.registrationCommand(wizard, "#prop @ #" + south + "=alias"));
+        assertEquals(south, ExperimentalExamine.resolve(admin, explorer, "$alias").id());
+        assertEquals(List.of("Property set."),
+                world.registrationCommand(wizard, "#prop :/scratch #" + south + "=entry"));
+        assertTrue(world.examine(wizard, "me", "/scratch/entry").getFirst().contains("#"));
+        assertEquals(List.of("Property set."), world.registrationCommand(wizard, "#" + south + "=choice"));
+        assertEquals(south, ExperimentalExamine.resolve(admin, explorer, "$choice").id());
+        assertEquals("Permission denied.",
+                world.changeProperty(explorer, PropertyCommand.parse("$choice=example:value", false)));
+        assertEquals(List.of("Property set."),
+                world.registrationCommand(wizard, "#prop here #" + north + "=choice"));
+        assertEquals(south, ExperimentalExamine.resolve(admin, explorer, "$choice").id());
+        world.capabilityCommand(wizard, "objectgrant", "#" + room, "registration.environment *");
+        assertEquals(north, ExperimentalExamine.resolve(admin, explorer, "$choice").id());
+        assertEquals(List.of("Property set."), world.registrationCommand(explorer, "#me #" + south + "=choice"));
+        assertEquals(south, ExperimentalExamine.resolve(admin, explorer, "$choice").id());
+        execute(admin, "UPDATE object_properties SET prop_type='STRING', prop_reference_id=NULL, prop_text='bad' "
+                + "WHERE object_id='" + explorer + "' AND prop_path='/_reg/choice'");
+        assertTrue(ExperimentalExamine.resolve(admin, explorer, "$choice").error().contains("invalid"));
+        world.build(wizard, "@create", "Disposable Registration Target");
+        UUID disposable = objectId("Disposable Registration Target");
+        world.registrationCommand(wizard, "#" + south + "=deleted");
+        world.registrationCommand(explorer, "#me #" + disposable + "=deleted");
+        execute(admin, "DELETE FROM objects WHERE id='" + disposable + "'");
+        assertTrue(ExperimentalExamine.resolve(admin, explorer, "$deleted").error().contains("missing"));
+        execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE id='" + room + "'");
+        try (PreparedStatement query = admin.prepareStatement(
+                "SELECT count(*) FROM object_capability_policies WHERE object_id=? AND capability='registration.environment'")) {
+            query.setObject(1, room);
+            try (ResultSet rows = query.executeQuery()) {
+                rows.next();
+                assertEquals(0, rows.getInt(1));
+            }
+        }
+    }
+
+    @Test
+    public void matchingFindsInheritedExitsAndExplicitGroupRegistrations() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        assertEquals(explorer, ExperimentalExamine.resolve(admin, wizard, "*Explorer").id());
+        assertEquals("I don't see that here.", ExperimentalExamine.resolve(admin, explorer, "*Wizard").error());
+        world.build(wizard, "@action", "inherited-test=#0");
+        UUID exit = objectId("inherited-test");
+        assertEquals(exit, ExperimentalExamine.resolve(admin, explorer, "inherited-test").id());
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id)
+                  SELECT 50, 'GROUP', 'Matching Group', id FROM objects WHERE id='%s';
+                INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=50;
+                INSERT INTO group_members (group_id, persona_id, role)
+                  SELECT (SELECT id FROM objects WHERE dbref=50), '%s', 'member';
+                """.formatted(wizard, explorer));
+        assertEquals(List.of("Property set."), world.registrationCommand(wizard, "#prop #50 #" + exit + "=item"));
+        assertEquals(exit, ExperimentalExamine.resolve(admin, explorer, "$#50:item").id());
+        assertEquals("I don't see that here.", ExperimentalExamine.resolve(admin, explorer, "$item").error());
+        execute(admin, "DELETE FROM group_members WHERE group_id=(SELECT id FROM objects WHERE dbref=50)");
+        assertEquals("Group registration unavailable.", ExperimentalExamine.resolve(admin, explorer, "$#50:item").error());
+    }
+
+    @Test
+    public void objectMatchingHonorsExitPriorityAndWordPrefixes() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        world.build(wizard, "@action", "matching-exit=#0");
+        world.build(wizard, "@action", "matching-exit=here");
+        UUID local = objectId("matching-exit", "Start/Limbo");
+        UUID global = objectId("matching-exit", "Global Environment");
+        assertEquals(local, ExperimentalExamine.resolve(admin, explorer, "matching-exit").id());
+        world.capabilityCommand(wizard, "grant", "#" + global, "exit.dispatch_priority global");
+        assertEquals(global, ExperimentalExamine.resolve(admin, explorer, "matching-exit").id());
+        world.build(wizard, "@create", "Test Orange");
+        assertEquals(objectId("Test Orange"), ExperimentalExamine.resolve(admin, wizard, "oran").id());
+    }
+
+    @Test
+    public void startupRequiresRegistrationMigration() throws Exception {
+        execute(admin, """
+                DROP TRIGGER after_change_registration_environment_owner ON objects;
+                DROP FUNCTION trg_revoke_registration_environment();
+                DELETE FROM object_capability_policies WHERE capability='registration.environment';
+                DELETE FROM capability_allowed_scopes WHERE capability='registration.environment';
+                DELETE FROM capability_definitions WHERE name='registration.environment';
+                """);
+        assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
+                .contains("registration-environment-migration.sql"));
+        execute(admin, resource("/db/registration-environment-migration.sql"));
+        world.verify();
+    }
+
+    @Test(timeout = 30000)
+    public void luaNamedRequireUsesTopLevelRegistrationsAndUuidCache() throws Exception {
+        String nativeLibrary = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests",
+                nativeLibrary != null && !nativeLibrary.isBlank());
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID library = publishJavaScript("NamedLibrary", explorer, wizard, "").frame().revision().script();
+        UUID script = publishJavaScript("NamedCaller", explorer, wizard, "").frame().revision().script();
+        UUID nested = publishJavaScript("NamedNested", explorer, wizard, "").frame().revision().script();
+        UUID unapproved = publishJavaScript("NamedUnapproved", wizard, wizard, "").frame().revision().script();
+        world.saveScript(explorer, library, World.ScriptLanguage.LUA, "return {}");
+        world.scriptCommand(explorer, "publish", "#" + library, "");
+        world.saveScript(explorer, nested, World.ScriptLanguage.LUA, "return require('$parser')");
+        world.scriptCommand(explorer, "publish", "#" + nested, "");
+        world.saveScript(wizard, unapproved, World.ScriptLanguage.LUA, "return {}");
+        world.scriptCommand(wizard, "publish", "#" + unapproved, "");
+        assertEquals(List.of("Property set."),
+                world.registrationCommand(explorer, "#prop #" + script + " #" + library + "=lib/parser"));
+        world.registrationCommand(explorer, "#prop #" + nested + " #" + unapproved + "=lib/parser");
+        world.registrationCommand(explorer, "#prop #" + script + " #" + unapproved + "=lib/unapproved");
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, """
+                local a=require('$parser')
+                assert(a==require('%s'))
+                assert(a==require('%s'))
+                local ok,err=pcall(require,'$unapproved')
+                assert(not ok and err:find('unavailable'))
+                assert(world:match('me')=='%s')
+                assert(world:match('$lib/parser','%s')=='%s')
+                assert(world:match('*Wizard')==nil)
+                assert(not pcall(world.match,world,'$private'))
+                local missing,reason=world:match('not a real object')
+                assert(missing==nil and reason=='notFound')
+                print('matched')
+                """.formatted(library, nested, wizard, script, library));
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        ExecutionContext context = world.startScript(wizard, script, null);
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(nativeLibrary));
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(nativeLibrary));
+        assertEquals("matched\n", runtime.execute(context).standard());
+        world.registrationCommand(wizard, "#" + library + "=lib/global-library");
+        assertEquals(library, enabled.matchScriptObject(context, true, "global-library", null).id());
+        execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE dbref=0");
+        assertEquals("I don't see that here.",
+                enabled.matchScriptObject(context, true, "global-library", null).error());
+    }
+
+    @Test
     public void startupRequiresObjectNameMigration() throws Exception {
         execute(admin, "DROP INDEX idx_objects_persona_name");
         try {
@@ -614,7 +763,7 @@ public class ExperimentalWorldIntegrationTest {
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         UUID explorer = actor();
         UUID library = publishJavaScript("ParserLibrary", explorer, wizard, "").frame().revision().script();
-        world.saveScript(explorer, library, World.ScriptLanguage.LUA, Files.readString(Path.of("lua/cmdparse.lua")));
+        world.saveScript(explorer, library, World.ScriptLanguage.LUA, Files.readString(Path.of("lua/lib-cmdparse.lua")));
         world.scriptCommand(explorer, "publish", "#" + library, "");
         UUID script = publishJavaScript("UseParser", explorer, wizard, "").frame().revision().script();
         world.saveScript(explorer, script, World.ScriptLanguage.LUA, """
@@ -2258,6 +2407,8 @@ public class ExperimentalWorldIntegrationTest {
             assertTrue(command(client, "@set me=BUILDER").contains("Flag set."));
             assertTrue(command(client, "@set me=!BUILDER").contains("Flag reset."));
             assertTrue(command(client, "@set me=NOT_A_FLAG").contains("Invalid flag: Unknown flag."));
+            assertTrue(command(client, "@reg #me here=room-test").contains("Property set."));
+            assertTrue(command(client, "examine $room-test").contains("Start/Limbo"));
             assertTrue(command(client, "@s here=Sample//Name/:  text:=  ").contains("Property set."));
             assertTrue(command(client, "ex here=/sample/name").contains("str /Sample/Name:  text:=  \r\n"));
             assertTrue(command(client, "@propset here=int:/SAMPLE/name:0").contains("Property set."));

@@ -71,6 +71,13 @@ promise a MUF runtime. Legacy pennies, thing values, and MUCKER-level bits
 are intended to be retired in favor of a later security design, rather than
 recreated merely for compatibility.
 
+**Direction:** Drop the legacy VEHICLE and ZOMBIE features. They are disabled
+on the existing system despite code remaining in the legacy tree, and their
+legacy behavior is not a compatibility or migration requirement for TinyMIRE.
+They introduced substantial security problems and should not be reintroduced
+implicitly through matching, containment, commands, or scripting. Ordinary
+things and containers remain part of the object model.
+
 ### Quotas
 
 **Direction:** Replace the existing MUF-managed quota system with a core

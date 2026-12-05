@@ -235,6 +235,13 @@ updated. Reusing the old dbref does not redirect the reference. UUIDs must
 not be deliberately reused for different objects, although the schema does
 not keep a history to enforce that after deletion.
 
+Registrations use `REFERENCE` properties under `/_reg`; an invalid or dangling
+entry blocks fallback to another registry. The public
+`registration.environment` policy marks an approved environment registry.
+An object-owner update removes that policy in the same transaction. New-world
+seeding and the registration migration initially approve the configured global
+environment; see [usage](usage.md) for the migration.
+
 References embedded in JSON are not checked or tracked, and numeric dbrefs
 inside JSON must not be treated as stable internal identities. Legacy
 property conversion, locks, special references such as `NOTHING`, and

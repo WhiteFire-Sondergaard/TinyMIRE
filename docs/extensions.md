@@ -112,7 +112,7 @@ reference properties, but JSON-embedded references are not tracked; see
 
 | Legacy names | Needed server functionality |
 |---|---|
-| `MATCH`, `RMATCH`, `PART_PMATCH`, `DBREF`, `OK?` | Resolve human-facing names, registered names and dbrefs under explicit scope, visibility and ambiguity rules. Return a structured match/not-found/ambiguous result instead of conflating special negative dbrefs with real objects. |
+| `MATCH`, `RMATCH`, `PART_PMATCH`, `DBREF`, `OK?` | Resolve human-facing names, registered names and dbrefs under explicit scope, visibility and ambiguity rules. Lua exposes the current matcher as `world:match`; MPI integration and the remaining legacy variants are future work. Return a structured match/not-found/ambiguous result instead of conflating special negative dbrefs with real objects. |
 | `NAME`, `TRUENAME`, `UNPARSEOBJ`, `PLAYER?`, `THING?`, `ROOM?`, `PROGRAM?`, `EXIT?` | Typed object identity and authorized names, types and display formatting. PLAYER maps to PERSONA, not necessarily USER. |
 | `LOCATION`, `CONTENTS`, `EXITS`, `NEXT`, `GETLINK` | Authorized location, contents, exits, destinations, home and drop-to queries. Return bounded collections or iterators with explicit ordering, pagination and visibility, not linked-list pointers. Distinguish no destination, HOME and a possible future NOTHING destination. |
 | `OWNER`, `CONTROLS`, `FLAG?`, `MLEVEL` | Query permitted ownership, relationships, selected flags and policy decisions. Replace legacy control and level tests with action-specific authorization; do not make group ownership or a flag an automatic grant. |

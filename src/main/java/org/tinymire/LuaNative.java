@@ -68,6 +68,9 @@ final class LuaNative {
             ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS);
     private static final FunctionDescriptor INPUT_READER = FunctionDescriptor.of(ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS);
+    private static final FunctionDescriptor MATCHER = FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS);
 
     @FunctionalInterface
     interface PropertyReader {
@@ -82,6 +85,11 @@ final class LuaNative {
     @FunctionalInterface
     interface InputReader {
         String read(String output) throws Exception;
+    }
+
+    @FunctionalInterface
+    interface Matcher {
+        ExperimentalExamine.Target match(boolean library, String name, UUID origin) throws SQLException;
     }
 
     record Result(int status, String output, String message) { }
@@ -101,6 +109,7 @@ final class LuaNative {
     private final MethodHandle create;
     private final MethodHandle setReader;
     private final MethodHandle setModuleReader;
+    private final MethodHandle setMatcher;
     private final MethodHandle setInputReader;
     private final MethodHandle setContext;
     private final MethodHandle run;
@@ -123,6 +132,8 @@ final class LuaNative {
             setReader = downcall(library, "tinymire_lua_set_property_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setModuleReader = downcall(library, "tinymire_lua_set_module_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            setMatcher = downcall(library, "tinymire_lua_set_matcher", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setInputReader = downcall(library, "tinymire_lua_set_input_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
@@ -162,6 +173,11 @@ final class LuaNative {
 
     Result execute(String source, PropertyReader reader, Cancellation cancellation, List<ContextField> fields,
             ModuleReader moduleReader, InputReader inputReader) {
+        return execute(source, reader, cancellation, fields, moduleReader, inputReader, null);
+    }
+
+    Result execute(String source, PropertyReader reader, Cancellation cancellation, List<ContextField> fields,
+            ModuleReader moduleReader, InputReader inputReader, Matcher matcher) {
         try (Arena arena = Arena.ofConfined(); Callback callback = new Callback(reader);
                 ModuleCallback moduleCallback = moduleReader == null ? null : new ModuleCallback(moduleReader);
                 InputCallback inputCallback = inputReader == null ? null : new InputCallback(inputReader)) {
@@ -198,6 +214,19 @@ final class LuaNative {
                             moduleStatus = (int) setModuleReader.invokeExact(state, moduleStub, MemorySegment.NULL);
                         } catch (Throwable e) {
                             throw nativeFailure(e);
+                        }
+                        if (matcher != null) {
+                            MatchCallback matchCallback = new MatchCallback(matcher);
+                            MemorySegment stubMatch = linker.upcallStub(matchCallback.handle(), MATCHER, arena);
+                            int matchStatus;
+                            try {
+                                matchStatus = (int) setMatcher.invokeExact(state, stubMatch, MemorySegment.NULL);
+                            } catch (Throwable e) {
+                                throw nativeFailure(e);
+                            }
+                            if (matchStatus != OK) {
+                                throw new IllegalStateException("Unable to install Lua matcher: " + matchStatus);
+                            }
                         }
                         if (moduleStatus != OK) {
                             throw new IllegalStateException("Unable to install Lua module callback: " + moduleStatus);
@@ -258,6 +287,46 @@ final class LuaNative {
                 } catch (Throwable e) {
                     throw nativeFailure(e);
                 }
+            }
+        }
+    }
+
+    private static final class MatchCallback {
+        private final Matcher matcher;
+
+        MatchCallback(Matcher matcher) {
+            this.matcher = matcher;
+        }
+
+        MethodHandle handle() {
+            try {
+                return MethodHandles.lookup().findVirtual(MatchCallback.class, "match",
+                        MethodType.methodType(int.class, MemorySegment.class, int.class, MemorySegment.class,
+                                long.class, MemorySegment.class, long.class, MemorySegment.class)).bindTo(this);
+            } catch (NoSuchMethodException | IllegalAccessException e) {
+                throw new IllegalStateException("Unable to create Lua match callback.", e);
+            }
+        }
+
+        private int match(MemorySegment userdata, int library, MemorySegment name, long length,
+                MemorySegment origin, long originLength, MemorySegment output) {
+            try {
+                UUID subject = origin.equals(MemorySegment.NULL) ? null
+                        : UUID.fromString(Callback.decode(origin, originLength));
+                ExperimentalExamine.Target result = matcher.match(library != 0, Callback.decode(name, length), subject);
+                if (result.error() != null) {
+                    if (result.error().equals("I don't see that here.")) return 1;
+                    if (result.error().equals("I don't know which one you mean.")) return 2;
+                    return 3;
+                }
+                byte[] uuid = result.id().toString().getBytes(StandardCharsets.US_ASCII);
+                MemorySegment.copy(uuid, 0, output.reinterpret(uuid.length), ValueLayout.JAVA_BYTE, 0, uuid.length);
+                return 0;
+            } catch (ScriptPermissionException e) {
+                return 4;
+            } catch (Throwable e) {
+                LOG.log(Level.WARNING, "Unable to match Lua object", e);
+                return 3;
             }
         }
     }

@@ -366,6 +366,7 @@ INSERT INTO capability_definitions (name, description, target_type, principal_ty
     ('script.publish_delegated', 'Publish scripts eligible for delegated authority', 'SCRIPT', NULL),
     ('script.approve_library', 'Manage library approval for scripts', 'SCRIPT', 'PERSONA'),
     ('script.approved_library', 'Allow this script to be loaded as a library', 'SCRIPT', NULL),
+    ('registration.environment', 'Trust registrations on this environment object', NULL, NULL),
     ('build.create', 'Create world objects', NULL, NULL),
     ('exit.dispatch_priority', 'Prioritize this exit over ordinary matching exits', NULL, 'EXIT'),
     ('exit.override_builtin', 'Allow this exit to intercept exact eligible built-in names or aliases', NULL, 'EXIT'),
@@ -378,6 +379,7 @@ INSERT INTO capability_allowed_scopes (capability, scope_kind) VALUES
     ('script.publish_delegated', 'GROUP_OWNED'),
     ('script.approve_library', 'GLOBAL'), ('script.approve_library', 'OBJECT'),
     ('script.approve_library', 'GROUP_OWNED'), ('script.approved_library', 'OBJECT'),
+    ('registration.environment', 'OBJECT'),
     ('exit.dispatch_priority', 'GLOBAL'), ('exit.override_builtin', 'GLOBAL'),
     ('room.randomize_exit_ambiguity', 'GLOBAL');
 
@@ -504,6 +506,20 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER before_change_object_capability_policy
     BEFORE INSERT OR UPDATE ON object_capability_policies
     FOR EACH ROW EXECUTE FUNCTION trg_check_object_capability_policy();
+
+CREATE FUNCTION trg_revoke_registration_environment() RETURNS TRIGGER AS $$
+BEGIN
+    IF OLD.owner_id IS DISTINCT FROM NEW.owner_id THEN
+        DELETE FROM object_capability_policies
+        WHERE object_id=NEW.id AND capability='registration.environment';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER after_change_registration_environment_owner
+    AFTER UPDATE OF owner_id ON objects
+    FOR EACH ROW EXECUTE FUNCTION trg_revoke_registration_environment();
 
 -- Rooms & global environments (Object Type: ROOM / R)
 CREATE TABLE IF NOT EXISTS rooms (

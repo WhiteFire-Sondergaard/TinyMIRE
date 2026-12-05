@@ -8,7 +8,7 @@ fresh environment provided to an enabled Lua script, not whether a script can
 choose to overwrite a global during its execution.
 
 The shim opens the base, string, math, and table libraries. It does not open
-the OS library. The base `require` is replaced with TinyMIRE's UUID-based,
+the OS library. The base `require` is replaced with TinyMIRE's UUID and registered-name,
 authorized script-library loader; it is available in the server runtime
 because the server installs a module reader. The shim's standalone test state
 has no `require` unless a module reader is installed.
@@ -39,7 +39,7 @@ is charged to TinyMIRE's shared budget.
 | `rawget` | Yes | Unchanged |
 | `rawlen` | Yes | Unchanged |
 | `rawset` | Yes | Unchanged |
-| `require` | Yes | Replaced with TinyMIRE's UUID-only script-library loader; not Lua's package searcher |
+| `require` | Yes | Replaced with TinyMIRE's authorized script-library loader; not Lua's package searcher |
 | `select` | Yes | Unchanged |
 | `setmetatable` | No | Removed |
 | `tonumber` | Yes | Unchanged |

@@ -109,6 +109,21 @@ final class ExperimentalWorld implements World {
                     throw new SQLException("Missing exit argument capability; apply exit-arguments-migration.sql");
                 }
             }
+            try (PreparedStatement registrations = connection.prepareStatement("""
+                    SELECT EXISTS (
+                      SELECT 1 FROM capability_definitions d
+                      JOIN capability_allowed_scopes s ON s.capability=d.name
+                      WHERE d.name='registration.environment' AND NOT d.owner_manageable
+                        AND s.scope_kind='OBJECT')
+                      AND EXISTS (SELECT 1 FROM pg_trigger
+                        WHERE tgrelid='objects'::regclass
+                          AND tgname='after_change_registration_environment_owner'
+                          AND NOT tgisinternal)
+                    """); ResultSet rows = registrations.executeQuery()) {
+                if (!rows.next() || !rows.getBoolean(1)) {
+                    throw new SQLException("Missing registration environment policy; apply registration-environment-migration.sql");
+                }
+            }
             try (PreparedStatement names = connection.prepareStatement("""
                     SELECT
                       (SELECT count(*) FROM pg_constraint
@@ -379,6 +394,7 @@ final class ExperimentalWorld implements World {
                         source = rows.next() ? Optional.of(rows.getString(1)) : Optional.empty();
                         sameOwner = source.isPresent() && rows.getBoolean(2);
                     }
+
                 }
                 if (source.isPresent() && !sameOwner
                         && !authorization.hasCapability(connection, principal, "script.approved_library", library)) {
@@ -386,6 +402,36 @@ final class ExperimentalWorld implements World {
                 }
                 connection.commit();
                 return source;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
+    ExperimentalExamine.Target matchScriptObject(ExecutionContext context, boolean library, String name, UUID origin)
+            throws SQLException {
+        try (Connection connection = database.connect()) {
+            configureScriptConnection(connection);
+            try {
+                lockAuthorization(connection);
+                ExecutionContext.requirePrincipal(connection, context.frame().principal());
+                UUID subject = origin == null ? context.process().invoker() : origin;
+                if ((origin != null || (!library && name.startsWith("$")))
+                        && !authorization.allowsProperty(connection, context.frame().principal(),
+                                subject, "/_reg", "read_property")) {
+                    throw new ScriptPermissionException("Match origin access denied.");
+                }
+                ExperimentalExamine.Target result = library
+                        ? RegistrationLookup.library(connection, context.frame().revision().script(),
+                                context.frame().principal(), name)
+                        : ExperimentalExamine.resolve(connection, subject, context.frame().principal(), name);
+                connection.commit();
+                return result;
             } catch (SQLException | RuntimeException e) {
                 try {
                     connection.rollback();
@@ -489,8 +535,30 @@ final class ExperimentalWorld implements World {
                 try (PreparedStatement lock = connection.prepareStatement("SELECT pg_advisory_xact_lock(1414348114, 3)")) {
                     lock.execute();
                 }
+
                 requirePersona(connection, actor, false);
                 List<String> result = CapabilityGrants.command(connection, actor, option, principal, argument, authorization);
+                connection.commit();
+                return result;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
+    @Override
+    public List<String> registrationCommand(UUID actor, String argument) throws SQLException {
+        try (Connection connection = database.connect()) {
+            connection.setAutoCommit(false);
+            try {
+                lockAuthorization(connection);
+                requirePersona(connection, actor, false);
+                List<String> result = RegistrationCommand.apply(connection, actor, argument, authorization);
                 connection.commit();
                 return result;
             } catch (SQLException | RuntimeException e) {

@@ -76,7 +76,7 @@ public class LuaNativeTest {
 
     @Test
     public void cmdparseWorksWithTheRestrictedStandardLibraries() throws Exception {
-        String library = Files.readString(Path.of("lua", "cmdparse.lua"));
+        String library = Files.readString(Path.of("lua", "lib-cmdparse.lua"));
         UUID libraryId = UUID.fromString("01234567-89ab-cdef-0123-456789abcdef");
         LuaNative.Result result = lua.execute("""
                 local cmdparse = require('01234567-89ab-cdef-0123-456789abcdef')

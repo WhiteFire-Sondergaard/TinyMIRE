@@ -277,6 +277,16 @@ psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/lua-library-capabilities-mig
 New schemas include these capabilities. Rebuild the native Lua shim after
 updating the server so its module callback is available.
 
+Existing databases also need the registration policy migration, applied after
+the object policy migration:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/registration-environment-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+New schemas include the policy and ownership-transfer trigger. Rebuild the
+Lua shim after updating to use named library imports and object matching.
+
 Existing databases also need the object-name migration:
 
 ```sh
@@ -303,8 +313,9 @@ examine here=/_/*
 examine here=/_/**
 ```
 
-An object can be selected by `here`, `me`, an exact local name, `#dbref`, or
-`#` followed by its full UUID. A bare UUID-shaped string is treated as a local
+An object can be selected by `here`, `me`, a local name, `$registration`,
+`#dbref`, or `#` followed by its full UUID. An unquelled WIZARD can also
+select a persona with `*name`. A bare UUID-shaped string is treated as a local
 object name. A numeric dbref may include trailing letters and digits, such as
 `#1RAL`; the suffix is ignored, not checked against the object's flags. Other
 malformed `#` references are rejected rather than matched by name.
@@ -319,9 +330,13 @@ is case-insensitive and also supports `?`, character classes such as
 escaping. Listings use legacy-style type prefixes and counts; newer property
 types have prototype-specific prefixes.
 
+Local non-exit names also match prefixes at word boundaries; exact matches
+take precedence. Actions on nearby things and exits in parent environments
+can be selected by exact alias. See [registrations](builtin-commands.md#register)
+for lookup trust and explicit group selection.
+
 This is not a full implementation of legacy matching or examine output:
-local names must match exactly, and registered names, inherited exits, locks,
-and several legacy object fields are not implemented. Account objects and
+locks and several legacy object fields are not implemented. Account objects and
 account ownership are hidden. Property listings are filtered by path
 permissions, but values of visible JSON properties are displayed in full.
 Use synthetic data only.

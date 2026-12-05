@@ -52,6 +52,9 @@ interface World {
     ScriptDraft openScript(UUID actor, String target) throws SQLException;
     void saveScript(UUID actor, UUID script, ScriptLanguage language, String source) throws SQLException;
     List<String> capabilityCommand(UUID actor, String option, String principal, String argument) throws SQLException;
+    default List<String> registrationCommand(UUID actor, String argument) throws SQLException {
+        throw new UnsupportedOperationException("Registration is not supported.");
+    }
     RoomAudience roomAudience(UUID actor) throws SQLException;
     void authorizeNotification(UUID actor, UUID target) throws SQLException;
 }

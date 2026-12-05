@@ -36,7 +36,7 @@ aliases, and prefixes, even when a prefix is ambiguous.
 The current overridable built-ins are `help`, `look`, `go`, `say`, `pose`, and
 `examine`. The protected built-ins are `connect`, `@set`, `@propset`,
 `@action`, `@create`, `@dig`, `@open`, `@link`, `@unlink`, `@teleport`,
-`@attach`, `@program`, `@capability`, and `quit`. For maintainers, this policy
+`@attach`, `@program`, `@capability`, `@register`, and `quit`. For maintainers, this policy
 is declared by the `overridable` value in the command table in
 [`MudServer.java`](../src/main/java/org/tinymire/MudServer.java). Set the
 fourth `overridable` argument to `true` only for eligible commands; the
@@ -67,6 +67,7 @@ multiword exit names. `go <exit>` remains available without an override grant.
 | `@attach <action>=<source>` | After connecting |
 | `@program #<option> ...` | After connecting |
 | `@capability #<option> ...` | After connecting |
+| `@register [#me\|#prop <object>[:<directory>]] [<object>=]<name>` | After connecting |
 | `quit` | Before and after connecting |
 
 ## `help`
@@ -212,16 +213,20 @@ Omitting the object selects the current room.
 An object can be selected by:
 
 - `here`, for the current room, or `me`, for the selected persona.
-- An exact, case-insensitive local name for an object in the room or carried
-  by the persona, including an exit alias. Ambiguous names are rejected.
+- A case-insensitive local name for an object in the room or carried by the
+  persona. Exact names take precedence over word-prefix matches.
+- An exact exit alias on the persona, a nearby thing, or an environment room.
+  Priority exits take precedence; ties at the same distance are ambiguous.
+- `$name` or `$#group:name` as described under [`@register`](#register).
+- `*name` for a persona anywhere, available to an unquelled WIZARD.
 - `#` followed by a numeric dbref or a full, canonical UUID. Numeric dbrefs
   may include ignored trailing ASCII letters and digits, such as `#1RAL`.
   A bare UUID-shaped string is treated as a local name, not a reference.
 
 Displayed object identifiers include the type initial followed by
 alphabetically ordered flag initials, for example `Start/Limbo(#1RAL)`.
-Account objects and account ownership are hidden. Registered names, inherited
-exits, locks, and several legacy fields are not implemented.
+Account objects and account ownership are hidden. Locks and several legacy
+fields are not implemented.
 
 With a nonempty pattern after `=`, lists matching properties and a count.
 An empty pattern shows object details instead. Property paths are
@@ -313,11 +318,43 @@ Values retain their spaces and any further `:` or `=` characters. These
 commands require control of the target and obey protected-path rules. Use
 disposable synthetic data only.
 
+## `@register`
+
+```text
+@register
+@register #me #123=lib/parser
+@register #prop #456 #123=lib/parser
+@register #prop #456:/other-directory #123=example
+@register #me lib/
+```
+
+Without a prefix, the configured global environment is the registry.
+`#me` selects the persona; `#prop` selects a controlled object and optionally
+a property directory (default `/_reg`). In `#prop`, `@` selects the global
+environment and an empty object before `:` selects the persona. A name without `=` lists up to 100
+matching entries. Setting requires property-write authority; references are
+stored as UUIDs. Use `@propset <object>=clear:_reg/<name>` to remove a value.
+The aliases `@reg`, `@regi`, `@regis`, `@regist`, and `@registe` are supported.
+
+`$name` searches the persona's registry, then eligible environment ancestors
+from nearest to farthest. An ancestor is eligible when it has the same owner
+or has the public
+`registration.environment` object policy. A grant manager can approve or
+revoke this policy using `@capability #objectgrant` or `#objectrevoke`;
+approval is removed when the object's owner changes. New-world setup and the
+migration approve the configured global environment initially; after an owner
+change it must be approved again. A selected invalid or
+dangling reference is an error, not a reason to try a more distant registry.
+
+`$#42:name` selects group #42 explicitly, as does `$#<UUID>:name`. The
+group, its owner, members, and grant managers may use that registry. Group membership does not
+automatically add it to ordinary lookup. Matching does not authorize an
+operation on the result.
+
 ## Building commands
 
 These commands use the same object selectors as `examine`; room names are not
-matched locally, so refer to rooms with `here` or `#dbref`. An action attached
-to a thing is not matched by name through that thing; use its `#dbref`.
+matched locally, so refer to rooms with `here`, a registration, or `#dbref`.
 New objects are owned by the selected persona. Creation and optional linking
 are atomic. Creating rooms, things, exits, actions, and scripts requires
 BUILDER, WIZARD, or the global `build.create` capability. A creation grant
@@ -519,6 +556,7 @@ The initial catalog contains:
 | `script.publish_delegated` | global, object, group | Reserved for publishing scripts eligible for delegated authority; object scope requires a script target. |
 | `script.approve_library` | global, object, group | Permit a persona to manage library approval for scripts in scope. |
 | `script.approved_library` | object | Mark a script as an approved Lua library through a public object policy. |
+| `registration.environment` | object | Trust a room or thing's registrations through a public object policy. |
 | `exit.dispatch_priority` | global | Let an exit outrank ordinary matching exits at any depth. |
 | `exit.override_builtin` | global | Permit an exit to intercept the exact name or explicit alias of an eligible built-in. |
 | `exit.accept_arguments` | object | Allow an exit to match trailing arguments through a public object policy or HAVEN. |

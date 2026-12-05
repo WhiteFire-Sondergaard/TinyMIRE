@@ -51,6 +51,8 @@ struct tinymire_lua {
   atomic_int cancelled;
   tinymire_lua_property_reader property_reader;
   void *property_userdata;
+  tinymire_lua_matcher matcher;
+  void *matcher_userdata;
   tinymire_lua_module_reader module_reader;
   void *module_userdata;
   tinymire_lua_input_reader input_reader;
@@ -372,10 +374,22 @@ static int require_module(lua_State *L) {
   luaL_checktype(L, 1, LUA_TSTRING);
   size_t length;
   const char *name = lua_tolstring(L, 1, &length);
-  luaL_argcheck(L, valid_uuid(name, length), 1, "library must be a canonical UUID");
   char uuid[UUID_LENGTH + 1];
-  for (size_t i = 0; i < UUID_LENGTH; i++)
-    uuid[i] = name[i] >= 'A' && name[i] <= 'F' ? (char)(name[i] + ('a' - 'A')) : name[i];
+  if (length > 1 && name[0] == '$') {
+    tinymire_lua *state = get_state(L);
+    if (length > PATH_LIMIT || state->matcher == NULL)
+      return luaL_error(L, "Lua library unavailable.");
+    consume_budget(L, 1);
+    int status = state->matcher(state->matcher_userdata, 1, name + 1, length - 1, NULL, 0, uuid);
+    consume_budget(L, 1);
+    if (status == 1) return luaL_error(L, "Lua library unavailable.");
+    if (status != 0 || !valid_uuid(uuid, UUID_LENGTH))
+      return luaL_error(L, "Unable to resolve Lua library.");
+  } else {
+    luaL_argcheck(L, valid_uuid(name, length), 1, "library must be a canonical UUID or registered name");
+    for (size_t i = 0; i < UUID_LENGTH; i++)
+      uuid[i] = name[i] >= 'A' && name[i] <= 'F' ? (char)(name[i] + ('a' - 'A')) : name[i];
+  }
   uuid[UUID_LENGTH] = '\0';
 
   lua_settop(L, 1);
@@ -438,12 +452,43 @@ static int world_object(lua_State *L) {
   return 1;
 }
 
+static int world_match(lua_State *L) {
+  luaL_checkudata(L, 1, WORLD_METATABLE);
+  size_t length;
+  const char *name = luaL_checklstring(L, 2, &length);
+  luaL_argcheck(L, length <= PATH_LIMIT, 2, "match input is too long");
+  size_t origin_length = 0;
+  const char *origin = NULL;
+  if (!lua_isnoneornil(L, 3)) {
+    origin = luaL_checklstring(L, 3, &origin_length);
+    luaL_argcheck(L, valid_uuid(origin, origin_length), 3, "origin must be a canonical UUID");
+  }
+  tinymire_lua *state = get_state(L);
+  if (state->matcher == NULL) return luaL_error(L, "Object matching is unavailable.");
+  char uuid[UUID_LENGTH];
+  consume_budget(L, 1);
+  int status = state->matcher(state->matcher_userdata, 0, name, length, origin, origin_length, uuid);
+  consume_budget(L, 1);
+  if (status == 1 || status == 2) {
+    lua_pushnil(L);
+    lua_pushstring(L, status == 1 ? "notFound" : "ambiguous");
+    return 2;
+  }
+  if (status == 4) return luaL_error(L, "Match origin access denied.");
+  if (status != 0 || !valid_uuid(uuid, UUID_LENGTH))
+    return luaL_error(L, "Unable to match object.");
+  lua_pushlstring(L, uuid, UUID_LENGTH);
+  return 1;
+}
+
 static int world_index(lua_State *L) {
   luaL_checkudata(L, 1, WORLD_METATABLE);
   size_t length;
   const char *key = luaL_checklstring(L, 2, &length);
   if (length == 6 && memcmp(key, "object", 6) == 0)
     lua_pushcfunction(L, world_object);
+  else if (length == 5 && memcmp(key, "match", 5) == 0)
+    lua_pushcfunction(L, world_match);
   else
     lua_pushnil(L);
   return 1;
@@ -692,6 +737,14 @@ int tinymire_lua_set_module_reader(tinymire_lua *state,
   if (state == NULL || state->ran || reader == NULL) return TINYMIRE_LUA_INVALID;
   state->module_reader = reader;
   state->module_userdata = userdata;
+  return TINYMIRE_LUA_OK;
+}
+
+int tinymire_lua_set_matcher(tinymire_lua *state,
+    tinymire_lua_matcher matcher, void *userdata) {
+  if (state == NULL || state->ran || matcher == NULL) return TINYMIRE_LUA_INVALID;
+  state->matcher = matcher;
+  state->matcher_userdata = userdata;
   return TINYMIRE_LUA_OK;
 }
 

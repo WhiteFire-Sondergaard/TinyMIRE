@@ -25,6 +25,8 @@ BEGIN
     INSERT INTO personas (object_id, home_id) VALUES (u_admin, u_start);
     INSERT INTO world_settings (global_room_id, player_start_id, lost_found_id)
         VALUES (u_env, u_start, u_lost);
+    INSERT INTO object_capability_policies (object_id, capability)
+        VALUES (u_env, 'registration.environment');
 END $seed$;
 
 COMMIT;

@@ -49,6 +49,8 @@ final class MudServer implements Closeable {
             new CommandMatcher.Command("@attach", false, List.of()),
             new CommandMatcher.Command("@program", false, List.of()),
             new CommandMatcher.Command("@capability", false, List.of()),
+            new CommandMatcher.Command("@register", false,
+                    List.of("@registe", "@regist", "@regis", "@regi", "@reg")),
             new CommandMatcher.Command("quit", false, List.of())));
     private final List<ServerSocket> listeners = new ArrayList<>();
     private final ExecutorService workers = Executors.newCachedThreadPool();
@@ -313,7 +315,7 @@ final class MudServer implements Closeable {
                 player.sendLine(player.actor == null
                         ? "Commands: help, connect <persona> <password>, quit"
                         : "Commands: help, look, go, say, pose, examine, @set, @propset, @action, @create, @dig, "
-                                + "@open, @link, @unlink, @teleport, @attach, @program, @capability, quit");
+                                + "@open, @link, @unlink, @teleport, @attach, @program, @capability, @register, quit");
                 break;
             case "connect":
                 connect(player, argument);
@@ -354,6 +356,9 @@ final class MudServer implements Closeable {
                 break;
             case "@capability":
                 capability(player, argument);
+                break;
+            case "@register":
+                register(player, argument);
                 break;
             case "quit":
                 player.sendLine("Goodbye!");
@@ -495,6 +500,7 @@ final class MudServer implements Closeable {
             player.sendLine("Use @capability #catalog, #grant, #revoke, #list, #check, #objectgrant, #objectrevoke, or #objectlist.");
             return;
         }
+
         int equals = body.indexOf('=');
         String principal = (equals < 0 ? body : body.substring(0, equals)).trim();
         String value = equals < 0 ? "" : body.substring(equals + 1).trim();
@@ -507,6 +513,19 @@ final class MudServer implements Closeable {
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to operate on capability grants", e);
             player.sendLine("Unable to operate on capability grants; see server log.");
+        }
+    }
+
+    private void register(Player player, String argument) throws IOException {
+        try {
+            for (String line : world.registrationCommand(player.actor, argument)) {
+                player.sendLine(safeText(line));
+            }
+        } catch (IllegalArgumentException e) {
+            player.sendLine("Unable to use @register: " + safeText(e.getMessage()));
+        } catch (SQLException e) {
+            LOG.log(Level.WARNING, "Unable to manage registrations", e);
+            player.sendLine("Unable to manage registrations; see server log.");
         }
     }
 

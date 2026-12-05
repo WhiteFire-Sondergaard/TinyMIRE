@@ -138,3 +138,10 @@ world = {}
 ---@param id string Canonical UUID of a world object.
 ---@return TinyMIRE.Object object
 function world:object(id) end
+
+---Match using the invoking persona's context; the result grants no authority.
+---@param name string Object selector.
+---@param origin? string Optional controlled origin object's canonical UUID.
+---@return string? id Canonical UUID, or nil if not found or ambiguous.
+---@return "notFound"|"ambiguous"|nil reason
+function world:match(name) end

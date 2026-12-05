@@ -69,7 +69,7 @@ final class LuaRuntime {
                         } finally {
                             control.endInput();
                         }
-                    });
+                    }, (library, name, origin) -> world.matchScriptObject(execution, library, name, origin));
             if (aborted.get()) throw new Aborted();
             return switch (result.status()) {
                 case LuaNative.OK -> new Output(result.output(), "");

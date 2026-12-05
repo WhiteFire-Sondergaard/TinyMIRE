@@ -66,9 +66,12 @@ for function-by-function availability and shim modifications.
 
 `require("script-uuid")` loads the current published Lua revision of an
 enabled script object. Use the script's full canonical UUID, without `#`;
-hexadecimal case is ignored. Names, dbrefs, version labels, registered names,
-filesystem paths, `package`, and Lua's normal searchers are not supported.
-Registered-name lookup is a future goal.
+hexadecimal case is ignored. `require("$parser")` looks up `lib/parser` in
+registrations on the top-level script, its owner, then the configured global
+environment if its registration policy is approved. Nested imports use that same context, not the nested library's
+registrations or the invoking persona's environment. A selected invalid or
+missing reference fails without falling through. Bare names, dbrefs, version
+labels, filesystem paths, `package`, and Lua's normal searchers are unsupported.
 
 The library must have the same owner UUID as the top-level script, including
 group owners, or have the public `script.approved_library` object policy.
@@ -77,7 +80,7 @@ cannot bring in its owner's other unapproved libraries. Code in a library
 runs with the top-level script's authority and shares its `world`, `context`,
 output and execution limits.
 
-For example, create a Lua script, paste [cmdparse.lua](../lua/cmdparse.lua)
+For example, create a Lua script, paste [lib-cmdparse.lua](../lua/lib-cmdparse.lua)
 into its editor, and publish it:
 
 ```text
@@ -99,6 +102,10 @@ local parsed, err = cmdparse.parse(context.command.arguments, {
     options = { verbose = { type = "flag" } }
 })
 ```
+
+Alternatively, register it on the calling script or its owner as `lib/cmdparse`
+and use `require("$cmdparse")`. Registration lookup alone does not approve the
+library. Aliases resolving to the same UUID share the execution's module cache.
 
 For a differently owned library, a grant manager may authorize a persona to
 approve a specific script (or use a broader supported scope), after which
@@ -149,13 +156,25 @@ The definitions describe read-only userdata, although editor type checking
 does not enforce all of the runtime's immutability or library restrictions.
 Keep the definitions in sync when the implemented API changes.
 
-The world API uses canonical UUID strings, not dbrefs:
+The world API uses canonical UUID strings for handles:
 
 ```lua
 local object = world:object("01234567-89ab-cdef-0123-456789abcdef")
+local id, reason = world:match("$example")
 local prop = object:property("/example")
 if prop ~= nil then print(prop.type, prop.value) end
 ```
+
+`world:match(text)` uses the invoking persona's command-matching context and
+returns a UUID, or `nil, "notFound"` / `nil, "ambiguous"`. Invalid
+registrations and lookup failures raise an error. It identifies an object
+without granting any permission on it. Lua library imports use their separate
+top-level-script registration context instead. An optional second argument is
+the canonical UUID of an origin whose `/_reg` properties the script principal
+may read; matching then uses that object's own context. Registered-name lookup
+using the default invoker also requires permission to read that invoker's
+`/_reg`. Global `*persona` lookup uses the script principal's privileges, not
+the invoker's.
 
 Handles and properties are protected read-only userdata. Every property read
 checks the script owner's current authority, not the invoker's. Missing values

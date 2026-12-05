@@ -84,6 +84,10 @@ typedef int (*tinymire_lua_property_reader)(void *userdata,
 typedef int (*tinymire_lua_module_reader)(void *userdata,
     const char *uuid, size_t uuid_length, struct tinymire_lua_module *result);
 
+/* Writes 36 UUID bytes on success. Returns 0 found, 1 not found, 2 ambiguous, 3 failure, 4 denied. */
+typedef int (*tinymire_lua_matcher)(void *userdata, int library,
+    const char *name, size_t name_length, const char *origin, size_t origin_length, char *uuid);
+
 /* Return 0 for input, 1 for cancellation, or 2 for an input failure. */
 typedef int (*tinymire_lua_input_reader)(void *userdata,
     const char *output, size_t output_length, struct tinymire_lua_input *result);
@@ -102,6 +106,8 @@ TINYMIRE_LUA_API int tinymire_lua_set_property_reader(tinymire_lua *state,
     tinymire_lua_property_reader reader, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_module_reader(tinymire_lua *state,
     tinymire_lua_module_reader reader, void *userdata);
+TINYMIRE_LUA_API int tinymire_lua_set_matcher(tinymire_lua *state,
+    tinymire_lua_matcher matcher, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_input_reader(tinymire_lua *state,
     tinymire_lua_input_reader reader, void *userdata);
 /* Fields and their strings are borrowed and must remain valid until state close. */

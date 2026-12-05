@@ -53,6 +53,10 @@ final class ExperimentalExamine {
     }
 
     static Target resolve(Connection connection, UUID actor, String target) throws SQLException {
+        return resolve(connection, actor, actor, target);
+    }
+
+    static Target resolve(Connection connection, UUID actor, UUID principal, String target) throws SQLException {
         String expression;
         Object value;
         if (target.isEmpty() || target.equalsIgnoreCase("here")) {
@@ -63,6 +67,10 @@ final class ExperimentalExamine {
             value = actor;
         } else if (target.startsWith("#")) {
             return reference(connection, target.substring(1));
+        } else if (target.startsWith("$")) {
+            return RegistrationLookup.object(connection, actor, principal, target.substring(1));
+        } else if (target.startsWith("*")) {
+            return playerName(connection, principal, target.substring(1));
         } else {
             return localName(connection, actor, target);
         }
@@ -123,23 +131,99 @@ final class ExperimentalExamine {
     private static Target localName(Connection connection, UUID actor, String name) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT o.id FROM objects o JOIN objects actor ON actor.id=?
-                WHERE o.object_type NOT IN ('ROOM', 'USER')
+                WHERE o.object_type NOT IN ('ROOM', 'USER', 'EXIT')
                     AND o.location_id IN (actor.id, actor.location_id)
-                    AND (lower(o.name)=lower(?) OR (o.object_type='EXIT' AND EXISTS (
-                        SELECT 1 FROM unnest(string_to_array(o.name, ';')) alias
-                        WHERE lower(trim(alias))=lower(?))))
+                    AND lower(o.name)=lower(?)
                 ORDER BY o.location_order DESC, o.id
                 """)) {
             query.setObject(1, actor);
             query.setString(2, name);
-            query.setString(3, name);
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) {
-                    return new Target(null, "I don't see that here.");
+                    Target inherited = inheritedExit(connection, actor, name);
+                    return inherited.id() != null || !inherited.error().equals("I don't see that here.")
+                            ? inherited : partialName(connection, actor, name);
                 }
                 UUID id = rows.getObject(1, UUID.class);
                 return rows.next() ? new Target(null, "I don't know which one you mean.")
                         : new Target(id, null);
+            }
+        }
+    }
+
+    private static Target inheritedExit(Connection connection, UUID actor, String name) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement("""
+                WITH RECURSIVE environment(id, parent, distance, path) AS (
+                    SELECT room.id, room.location_id, 0, ARRAY[room.id]
+                    FROM objects a JOIN objects room ON room.id=a.location_id WHERE a.id=?
+                    UNION ALL
+                    SELECT o.id, o.location_id, e.distance+1, e.path || o.id
+                    FROM environment e JOIN objects o ON o.id=e.parent
+                    WHERE NOT o.id=ANY(e.path) AND cardinality(e.path)<256
+                ), sources(id, distance) AS (
+                    SELECT id, distance FROM environment
+                    UNION ALL
+                    SELECT id, 0 FROM objects WHERE id=?
+                    UNION ALL
+                    SELECT item.id, 0 FROM objects actor
+                    JOIN objects item ON item.location_id IN (actor.id, actor.location_id)
+                    WHERE actor.id=? AND item.object_type='THING'
+                )
+                SELECT DISTINCT exit.id, sources.distance, EXISTS (
+                    SELECT 1 FROM capability_grants g WHERE g.principal_id=exit.id
+                      AND g.capability='exit.dispatch_priority' AND g.scope_kind='GLOBAL') AS priority
+                FROM sources JOIN objects exit ON exit.location_id=sources.id AND exit.object_type='EXIT'
+                WHERE EXISTS (SELECT 1 FROM unnest(string_to_array(exit.name, ';')) alias
+                              WHERE lower(trim(alias))=lower(?))
+                ORDER BY priority DESC, sources.distance, exit.id
+                """)) {
+            query.setObject(1, actor);
+            query.setObject(2, actor);
+            query.setObject(3, actor);
+            query.setString(4, name);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) return new Target(null, "I don't see that here.");
+                UUID id = rows.getObject(1, UUID.class);
+                int distance = rows.getInt(2);
+                boolean priority = rows.getBoolean(3);
+                return rows.next() && rows.getInt(2) == distance && rows.getBoolean(3) == priority
+                        ? new Target(null, "I don't know which one you mean.") : new Target(id, null);
+            }
+        }
+    }
+
+    private static Target playerName(Connection connection, UUID actor, String name) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT p.id FROM objects p JOIN objects actor ON actor.id=?
+                WHERE p.object_type='PERSONA' AND lower(p.name)=lower(?)
+                  AND actor.object_type='PERSONA' AND 'WIZARD'::object_flag_enum=ANY(actor.flags)
+                  AND NOT 'QUELL'::object_flag_enum=ANY(actor.flags)
+                """)) {
+            query.setObject(1, actor);
+            query.setString(2, name.trim());
+            try (ResultSet rows = query.executeQuery()) {
+                return rows.next() ? new Target(rows.getObject(1, UUID.class), null)
+                        : new Target(null, "I don't see that here.");
+            }
+        }
+    }
+
+    private static Target partialName(Connection connection, UUID actor, String name) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT o.id FROM objects o JOIN objects actor ON actor.id=?
+                WHERE o.object_type NOT IN ('ROOM', 'USER', 'EXIT')
+                  AND o.location_id IN (actor.id, actor.location_id)
+                  AND EXISTS (
+                    SELECT 1 FROM regexp_split_to_table(lower(o.name), '[^[:alnum:]]+') word
+                    WHERE starts_with(word, lower(?)))
+                ORDER BY o.id
+                """)) {
+            query.setObject(1, actor);
+            query.setString(2, name);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) return new Target(null, "I don't see that here.");
+                UUID id = rows.getObject(1, UUID.class);
+                return rows.next() ? new Target(null, "I don't know which one you mean.") : new Target(id, null);
             }
         }
     }
