@@ -33,6 +33,7 @@ final class LuaNative {
     private static final int PROPERTY_FAILED = 3;
     private static final int PROPERTY_LIMIT = 4;
     private static final int PROPERTY_INVALID = 5;
+    private static final int PROPERTY_CONFLICT = 6;
     private static final int MODULE_FOUND = 0;
     private static final int MODULE_UNAVAILABLE = 1;
     private static final int MODULE_FAILED = 2;
@@ -70,6 +71,11 @@ final class LuaNative {
             ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
             ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
             ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS);
+    private static final FunctionDescriptor TRANSFER = FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS);
     private static final FunctionDescriptor DIRECTORY = FunctionDescriptor.of(ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
             ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
@@ -107,6 +113,11 @@ final class LuaNative {
                 ExperimentalWorld.AtomicPropertyOperation operation, PropertyCommand.Type type, String value)
                 throws SQLException {
             throw new SQLException("Atomic property updates unavailable.");
+        }
+
+        default int transfer(UUID source, UUID destination, String sourcePath, String destinationPath,
+                boolean pattern, boolean move) throws SQLException {
+            throw new SQLException("Property transfers unavailable.");
         }
 
         default ExperimentalPropertyDirectories.Result directory(UUID target,
@@ -148,6 +159,7 @@ final class LuaNative {
     private final MethodHandle setReader;
     private final MethodHandle setWriter;
     private final MethodHandle setAtomic;
+    private final MethodHandle setTransfer;
     private final MethodHandle setDirectory;
     private final MethodHandle setModuleReader;
     private final MethodHandle setMatcher;
@@ -175,6 +187,8 @@ final class LuaNative {
             setWriter = downcall(library, "tinymire_lua_set_property_writer", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setAtomic = downcall(library, "tinymire_lua_set_property_atomic", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            setTransfer = downcall(library, "tinymire_lua_set_property_transfer", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setDirectory = downcall(library, "tinymire_lua_set_property_directory", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
@@ -273,6 +287,16 @@ final class LuaNative {
                     }
                     if (atomicStatus != OK) {
                         throw new IllegalStateException("Unable to install Lua atomic property callback: " + atomicStatus);
+                    }
+                    MemorySegment transferStub = linker.upcallStub(callback.transferHandle(), TRANSFER, arena);
+                    int transferStatus;
+                    try {
+                        transferStatus = (int) setTransfer.invokeExact(state, transferStub, MemorySegment.NULL);
+                    } catch (Throwable e) {
+                        throw nativeFailure(e);
+                    }
+                    if (transferStatus != OK) {
+                        throw new IllegalStateException("Unable to install Lua property transfer callback: " + transferStatus);
                     }
                     MemorySegment directoryStub = linker.upcallStub(callback.directoryHandle(), DIRECTORY, arena);
                     int directoryStatus;
@@ -601,6 +625,47 @@ final class LuaNative {
                                 MemorySegment.class)).bindTo(this);
             } catch (NoSuchMethodException | IllegalAccessException e) {
                 throw new IllegalStateException("Unable to create Lua atomic property callback.", e);
+            }
+        }
+
+        MethodHandle transferHandle() {
+            try {
+                return MethodHandles.lookup().findVirtual(Callback.class, "transfer",
+                        MethodType.methodType(int.class, MemorySegment.class, int.class, int.class,
+                                MemorySegment.class, long.class, MemorySegment.class, long.class,
+                                MemorySegment.class, long.class, MemorySegment.class, long.class,
+                                MemorySegment.class)).bindTo(this);
+            } catch (NoSuchMethodException | IllegalAccessException e) {
+                throw new IllegalStateException("Unable to create Lua property transfer callback.", e);
+            }
+        }
+
+        private int transfer(MemorySegment userdata, int move, int pattern,
+                MemorySegment source, long sourceLength, MemorySegment destination, long destinationLength,
+                MemorySegment sourcePath, long sourcePathLength, MemorySegment destinationPath, long destinationPathLength,
+                MemorySegment result) {
+            try {
+                if ((move != 0 && move != 1) || (pattern != 0 && pattern != 1)) {
+                    throw new IllegalArgumentException("Invalid property transfer operation.");
+                }
+                int count = reader.transfer(UUID.fromString(decode(source, sourceLength)),
+                        UUID.fromString(decode(destination, destinationLength)), decode(sourcePath, sourcePathLength),
+                        decode(destinationPath, destinationPathLength), pattern != 0, move != 0);
+                result.reinterpret(ValueLayout.JAVA_LONG.byteSize()).set(ValueLayout.JAVA_LONG, 0, count);
+                return PROPERTY_FOUND;
+            } catch (ScriptPermissionException e) {
+                return PROPERTY_DENIED;
+            } catch (ExperimentalPropertyTransfers.Missing e) {
+                return PROPERTY_MISSING;
+            } catch (ExperimentalPropertyTransfers.Conflict e) {
+                return PROPERTY_CONFLICT;
+            } catch (PropertyTree.LimitException e) {
+                return PROPERTY_LIMIT;
+            } catch (IllegalArgumentException | CharacterCodingException e) {
+                return PROPERTY_INVALID;
+            } catch (Throwable e) {
+                LOG.log(Level.WARNING, "Unable to transfer Lua script properties", e);
+                return PROPERTY_FAILED;
             }
         }
 

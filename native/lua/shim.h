@@ -2,6 +2,7 @@
 #define TINYMIRE_LUA_SHIM_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #if defined(__GNUC__)
 #define TINYMIRE_LUA_API __attribute__((visibility("default")))
@@ -27,7 +28,8 @@ enum tinymire_lua_property_status {
   TINYMIRE_PROPERTY_DENIED = 2,
   TINYMIRE_PROPERTY_FAILED = 3,
   TINYMIRE_PROPERTY_LIMIT = 4,
-  TINYMIRE_PROPERTY_INVALID = 5
+  TINYMIRE_PROPERTY_INVALID = 5,
+  TINYMIRE_PROPERTY_CONFLICT = 6
 };
 
 struct tinymire_lua_property {
@@ -105,6 +107,11 @@ typedef int (*tinymire_lua_property_atomic)(void *userdata, int operation,
     const char *type, size_t type_length, const char *value, size_t value_length,
     struct tinymire_lua_property *result);
 
+typedef int (*tinymire_lua_property_transfer)(void *userdata, int move, int pattern,
+    const char *source, size_t source_length, const char *destination, size_t destination_length,
+    const char *source_path, size_t source_path_length,
+    const char *destination_path, size_t destination_path_length, int64_t *count);
+
 enum tinymire_lua_directory_operation {
   TINYMIRE_DIRECTORY_IS_DIR = 0,
   TINYMIRE_DIRECTORY_FIND = 1,
@@ -143,6 +150,8 @@ TINYMIRE_LUA_API int tinymire_lua_set_property_writer(tinymire_lua *state,
     tinymire_lua_property_writer writer, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_property_atomic(tinymire_lua *state,
     tinymire_lua_property_atomic atomic, void *userdata);
+TINYMIRE_LUA_API int tinymire_lua_set_property_transfer(tinymire_lua *state,
+    tinymire_lua_property_transfer transfer, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_property_directory(tinymire_lua *state,
     tinymire_lua_property_directory directory, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_module_reader(tinymire_lua *state,

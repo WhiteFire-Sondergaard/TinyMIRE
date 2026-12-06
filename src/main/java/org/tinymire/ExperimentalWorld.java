@@ -550,6 +550,43 @@ final class ExperimentalWorld implements World {
         }
     }
 
+    int transferScriptProperties(ExecutionContext context, UUID source, UUID destination, String sourcePath,
+            String destinationPath, boolean pattern, boolean move) throws SQLException {
+        try (Connection connection = database.connect()) {
+            configureScriptConnection(connection);
+            try {
+                lockAuthorization(connection);
+                UUID principal = context.frame().principal();
+                ExecutionContext.requirePrincipal(connection, principal);
+                try (PreparedStatement lock = connection.prepareStatement("""
+                        SELECT id FROM objects WHERE id IN (?, ?) AND object_type <> 'USER'
+                        ORDER BY id FOR UPDATE
+                        """)) {
+                    lock.setObject(1, source);
+                    lock.setObject(2, destination);
+                    try (ResultSet rows = lock.executeQuery()) {
+                        int count = 0;
+                        while (rows.next()) count++;
+                        if (count != (source.equals(destination) ? 1 : 2)) {
+                            throw new ScriptPermissionException("Property access denied.");
+                        }
+                    }
+                }
+                int count = ExperimentalPropertyTransfers.transfer(connection, principal, source, destination,
+                        sourcePath, destinationPath, pattern, move, authorization);
+                connection.commit();
+                return count;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
     ExperimentalPropertyDirectories.Result queryScriptPropertyDirectory(ExecutionContext context, UUID target,
             ExperimentalPropertyDirectories.Operation operation, String path, String pattern) throws SQLException {
         try (Connection connection = database.connect()) {

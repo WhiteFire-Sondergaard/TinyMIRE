@@ -56,6 +56,23 @@ final class ExperimentalPropertyDirectories {
         return new Result(false, entries.stream().map(PropertyTree.Entry::path).toList());
     }
 
+    static List<String> findValues(Connection connection, UUID principal, UUID target, String pattern,
+            WorldAuthorization authorization) throws SQLException {
+        validatePattern(pattern, false);
+        String canonical;
+        try (PreparedStatement query = connection.prepareStatement("SELECT lower(?)")) {
+            query.setString(1, pattern);
+            try (ResultSet rows = query.executeQuery()) {
+                rows.next();
+                canonical = rows.getString(1);
+            }
+        }
+        List<PropertyTree.Entry> entries = visibleTree(connection, principal, target, authorization)
+                .matchCanonical(canonical, MATCH_WORK, MAX_VALUES);
+        return entries.stream().filter(entry -> entry.value() != null)
+                .map(entry -> entry.value().text()).toList();
+    }
+
     private static String directory(String path) {
         if (path.chars().allMatch(c -> c == '/')) return "/";
         return PropertyCommand.path(path);
@@ -112,7 +129,7 @@ final class ExperimentalPropertyDirectories {
                             path.chars().filter(c -> c == '/').count() > MAX_DEPTH) {
                         throw new PropertyTree.LimitException();
                     }
-                    tree.add(path, rows.getString(2), new PropertyTree.Value("", ""));
+                    tree.add(path, rows.getString(2), new PropertyTree.Value("", path));
                 }
             }
         }

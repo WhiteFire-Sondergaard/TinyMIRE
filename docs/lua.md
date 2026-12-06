@@ -238,6 +238,46 @@ unchanged. Concurrent property mutations are coordinated so updates do not
 overwrite one another. Cancellation, a lost database response, or a Lua
 resource error may occur after the update commits.
 
+`object:prop_copy(source_path, destination_path, destination_object, options)`
+and `object:prop_move(...)` atomically transfer property values and return the
+number transferred. The destination object defaults to the source object.
+By default the source is one literal path, even if it contains wildcard
+characters; the destination is the exact new path. A missing source raises an
+error. Children are not implicitly transferred or deleted.
+
+Set `options` to `{pattern=true}` to select values using the `prop_find`
+wildcard syntax. Pass `nil` for the destination object to use the source object:
+
+```lua
+object:prop_copy("/old/**", "/new", nil, {pattern=true})
+```
+
+In pattern mode, the destination is a directory and matched values retain
+their path relative to the components preceding the first wildcard component.
+Thus `/old/a/b` maps to `/new/a/b`; `/old/**` matches descendants, not the
+value at `/old`. A trailing slash selects immediate children. If the pattern
+contains no wildcard component, the prefix is the source's parent directory.
+The destination directory may be `"/"` or `""` for the root. Implicit
+directories are not values and are not transferred. No matches returns `0`.
+Unreadable sources are filtered as in `prop_find`.
+
+Copy requires source read and destination write permission; move also requires
+source write permission. Existing destination values, duplicate destination
+paths, or overlapping selected source and destination values on the same
+object cause the whole operation to fail. Path identity is case-insensitive.
+Existing descendants that are not themselves destination values are preserved.
+The database copies typed values directly, without Lua conversion. A dangling
+top-level reference cannot be newly assigned, so its transfer fails; embedded
+JSON references retain their existing behavior.
+
+Transfers use the `prop_find` pattern and visible-tree limits. Each operation
+also limits source and destination path bytes to 256 KiB apiece, and the total
+logical value bytes to 8 MiB: UTF-8 bytes for strings and JSON text, 16 bytes
+for references, one for booleans, and eight for numbers. Exceeding a limit
+raises an error rather than performing a partial transfer. Each call commits
+independently; cancellation, a lost database response, or a Lua resource
+error may occur after commit.
+
 Property paths are limited to 64 KiB of UTF-8; a property result larger than
 the 8 MiB state ceiling is rejected. JSON conversion also consumes the Lua
 work budget. Java/JDBC allocations are not included in the state ceiling.

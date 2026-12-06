@@ -75,6 +75,13 @@ final class LuaRuntime {
             }
 
             @Override
+            public int transfer(UUID source, UUID destination, String sourcePath, String destinationPath,
+                    boolean pattern, boolean move) throws SQLException {
+                return world.transferScriptProperties(execution, source, destination, sourcePath, destinationPath,
+                        pattern, move);
+            }
+
+            @Override
             public ExperimentalPropertyDirectories.Result directory(UUID target,
                     ExperimentalPropertyDirectories.Operation operation, String path, String pattern) throws SQLException {
                 return world.queryScriptPropertyDirectory(execution, target, operation, path, pattern);

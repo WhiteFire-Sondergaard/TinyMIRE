@@ -147,6 +147,27 @@ function Object:prop_increment(path, delta) end
 ---@return integer length
 function Object:prop_array_append(path, values) end
 
+---@class TinyMIRE.PropertyTransferOptions
+---@field pattern? boolean Treat the source as a full-path wildcard pattern.
+
+---Atomically copy property values, returning the number copied.
+---By default the source is one literal value and the destination is this object.
+---@param source_path string Literal property path or wildcard pattern.
+---@param destination_path string Literal destination path or directory for a pattern.
+---@param destination_object? TinyMIRE.Object
+---@param options? TinyMIRE.PropertyTransferOptions
+---@return integer count
+function Object:prop_copy(source_path, destination_path, destination_object, options) end
+
+---Atomically move property values, returning the number moved.
+---By default the source is one literal value and the destination is this object.
+---@param source_path string Literal property path or wildcard pattern.
+---@param destination_path string Literal destination path or directory for a pattern.
+---@param destination_object? TinyMIRE.Object
+---@param options? TinyMIRE.PropertyTransferOptions
+---@return integer count
+function Object:prop_move(source_path, destination_path, destination_object, options) end
+
 ---A world-object reference captured in the invocation snapshot.
 ---@class TinyMIRE.ObjectReference
 ---@field id string Canonical UUID; compare IDs rather than handle identity.

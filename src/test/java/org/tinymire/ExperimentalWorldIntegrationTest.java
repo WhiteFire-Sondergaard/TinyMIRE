@@ -1016,6 +1016,199 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test(timeout = 60000)
+    public void luaPropertyTransfersPreserveValuesAndEnforceAtomicRules() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        ExecutionContext initial = publishJavaScript("LuaTransfers", explorer, wizard, "");
+        UUID script = initial.frame().revision().script();
+        world.changeProperty(wizard, PropertyCommand.parse("#" + explorer + "=/from/@hidden:secret", false));
+        world.changeProperty(wizard, PropertyCommand.parse("#" + explorer + "=/protected/~locked:secret", false));
+        world.changeProperty(wizard, PropertyCommand.parse("me=/public-source:public", false));
+        try (PreparedStatement insert = admin.prepareStatement("""
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
+                VALUES (?, '/precise-json', 'DICTIONARY', '{"n":0.123456789012345678901234567890}'::jsonb)
+                """)) {
+            insert.setObject(1, explorer);
+            insert.executeUpdate();
+        }
+        String source = """
+                local h=world:object('%s')
+                local dest=world:object('%s')
+                local other=world:object('%s')
+                h:prop_write('/literal*', 12)
+                h:prop_write('/literal*/child', 'child')
+                h:prop_write('/single/child', 'keep')
+                assert(h:prop_copy('/literal*', '/single') == 1)
+                assert(h:prop_read('/single') == 12 and h:prop_read('/single/child') == 'keep')
+                assert(not pcall(h.prop_copy, h, '/literal*', '/SINGLE'))
+                assert(not pcall(h.prop_move, h, '/literal*', '/LITERAL*'))
+                assert(not pcall(h.prop_copy, h, '/missing', '/missing-copy'))
+                assert(not pcall(h.prop_copy, h, '/literal*', '/invalid', nil, {pattern='true'}))
+                assert(not pcall(h.prop_copy, h, '/literal*', '/invalid', nil, {unknown=true}))
+                assert(h:prop_move('/literal*', '/moved', dest) == 1)
+                assert(not h:prop_exists('/literal*') and h:prop_read('/literal*/child') == 'child')
+                assert(dest:prop_read('/moved') == 12)
+                h:prop_write('/from/ONE', 123)
+                h:prop_write('/FROM/two/leaf', {false, world.null, dest})
+                h:prop_write('/from', 'parent')
+                assert(h:prop_copy('/from/**', '/copied', dest, {pattern=true}) == 2)
+                assert(dest:prop_read('/copied/ONE') == 123)
+                local a=dest:prop_read('/copied/two/leaf')
+                assert(a[1] == false and a[2] == world.null and a[3].id == dest.id)
+                assert(not pcall(dest.prop_exists, dest, '/copied/@hidden'))
+                assert(h:prop_read('/from') == 'parent')
+                assert(h:prop_copy('/from/*', '/immediate', dest, {pattern=true}) == 1)
+                assert(not dest:prop_exists('/immediate/two'))
+                assert(h:prop_copy('/from/ONE', '/exact-pattern', dest, {pattern=true}) == 1)
+                assert(dest:prop_read('/exact-pattern/ONE') == 123)
+                h:prop_write('/wild/group1/value', 'first')
+                h:prop_write('/wild/group2/value', 'second')
+                assert(h:prop_copy('/wild/group*/value', '/mapped', dest, {pattern=true}) == 2)
+                assert(dest:prop_read('/mapped/group1/value') == 'first')
+                h:prop_write('/escaped/*/leaf', 'escaped')
+                assert(h:prop_copy([[/escaped/\\*/**]], '/escaped-copy', dest, {pattern=true}) == 1)
+                assert(dest:prop_read('/escaped-copy/leaf') == 'escaped')
+                assert(h:prop_copy('/no-match/**', '/empty', dest, {pattern=true}) == 0)
+                assert(h:prop_copy('/from/', '/trailing', dest, {pattern=true}) == 1)
+                h:prop_write('/rooted/child', 'root value')
+                assert(h:prop_copy('/rooted/*', '/', dest, {pattern=true}) == 1)
+                assert(dest:prop_read('/child') == 'root value')
+                h:prop_write('/local/a', 'local')
+                assert(h:prop_move('/local/**', '/local-new', nil, {pattern=true}) == 1)
+                assert(not h:prop_exists('/local/a') and h:prop_read('/local-new/a') == 'local')
+                h:prop_write('/protected/open', 'visible')
+                assert(not pcall(h.prop_move, h, '/protected/**', '/denied', dest, {pattern=true}))
+                assert(h:prop_read('/protected/open') == 'visible' and not dest:prop_exists('/denied/open'))
+                h:prop_write('/conflict/a', 'a')
+                h:prop_write('/conflict/b', 'b')
+                dest:prop_write('/occupied/b', 'existing')
+                assert(not pcall(h.prop_move, h, '/conflict/**', '/occupied', dest, {pattern=true}))
+                assert(h:prop_read('/conflict/a') == 'a' and not dest:prop_exists('/occupied/a'))
+                assert(not pcall(h.prop_move, h, '/conflict/**', '/conflict', nil, {pattern=true}))
+                assert(not pcall(h.prop_copy, h, '/conflict/a', '/target', other))
+                assert(other:prop_copy('/public-source', '/foreign-copy', dest) == 1)
+                assert(not pcall(other.prop_move, other, '/public-source', '/foreign-move', dest))
+                assert(not pcall(other.prop_copy, other, '/.private', '/foreign-private', dest))
+                assert(dest:prop_read('/foreign-copy') == 'public')
+                assert(h:prop_move('/conflict/**', '/relocated', dest, {pattern=true}) == 2)
+                assert(not h:prop_exists('/conflict/a') and dest:prop_read('/relocated/b') == 'b')
+                assert(h:prop_copy('/precise-json', '/precise-copy', dest) == 1)
+                h:prop_write('/reference', other)
+                assert(h:prop_copy('/reference', '/reference-copy', dest) == 1)
+                assert(dest:prop_read('/reference-copy').id == other.id)
+                assert(not pcall(function() h:prop_copy('/from/ONE', '/committed', dest); error('later') end))
+                assert(dest:prop_read('/committed') == 123)
+                print('ok')
+                """.formatted(explorer, script, wizard);
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 30, Path.of(library));
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        ExecutionContext context = enabled.startScript(wizard, script, null);
+        LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
+        assertEquals("ok\n", runtime.execute(context).standard());
+        try (PreparedStatement query = admin.prepareStatement("""
+                SELECT prop_json = '{"n":0.123456789012345678901234567890}'::jsonb
+                FROM object_properties WHERE object_id=? AND prop_path='/precise-copy'
+                """)) {
+            query.setObject(1, script);
+            try (ResultSet rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                assertTrue(rows.getBoolean(1));
+            }
+        }
+    }
+
+    @Test(timeout = 60000)
+    public void propertyTransferLimitsAndDanglingReferencesRollBack() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        ExecutionContext context = publishJavaScript("TransferLimits", explorer, wizard, "");
+        world.build(wizard, "@create", "Temporary Reference");
+        UUID temporary = objectId("Temporary Reference");
+        world.changeProperty(wizard, PropertyCommand.parse("#" + temporary + "=/item:root", false));
+        assertEquals(1, world.transferScriptProperties(context, temporary, explorer, "/", "/from-root", true, false));
+        assertEquals("root", world.readScriptProperty(context, explorer, "/from-root/item").orElseThrow().value());
+        try (PreparedStatement insert = admin.prepareStatement("""
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_reference_id)
+                VALUES (?, '/dangling/ref', 'REFERENCE', ?)
+                """)) {
+            insert.setObject(1, explorer);
+            insert.setObject(2, temporary);
+            insert.executeUpdate();
+        }
+        execute(admin, "DELETE FROM objects WHERE id='" + temporary + "'");
+        world.changeProperty(explorer, PropertyCommand.parse("me=/dangling/good:value", false));
+        assertThrows(SQLException.class, () -> world.transferScriptProperties(context, explorer, explorer,
+                "/dangling/**", "/failed", true, true));
+        assertTrue(world.readScriptProperty(context, explorer, "/failed/good").isEmpty());
+        assertTrue(world.readScriptProperty(context, explorer, "/dangling/good").isPresent());
+        assertTrue(world.readScriptProperty(context, explorer, "/dangling/ref").isPresent());
+        try (PreparedStatement insert = admin.prepareStatement("""
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                VALUES (?, '/sized', 'STRING', repeat('x', 8388608)),
+                       (?, '/oversized', 'STRING', repeat('x', 8388609))
+                """)) {
+            insert.setObject(1, explorer);
+            insert.setObject(2, explorer);
+            insert.executeUpdate();
+        }
+        assertEquals(1, world.transferScriptProperties(context, explorer, explorer,
+                "/sized", "/sized-copy", false, false));
+        assertThrows(PropertyTree.LimitException.class, () -> world.transferScriptProperties(context,
+                explorer, explorer, "/oversized", "/oversized-copy", false, true));
+        assertTrue(world.inspectScriptProperty(context, explorer, "/oversized").isPresent());
+        assertTrue(world.inspectScriptProperty(context, explorer, "/oversized-copy").isEmpty());
+        try (PreparedStatement insert = admin.prepareStatement("""
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                SELECT object_id, '/batch/large', prop_type, prop_text FROM object_properties
+                WHERE object_id=? AND prop_path='/sized'
+                """)) {
+            insert.setObject(1, explorer);
+            insert.executeUpdate();
+        }
+        world.changeProperty(explorer, PropertyCommand.parse("me=/batch/small:a", false));
+        assertThrows(PropertyTree.LimitException.class, () -> world.transferScriptProperties(context,
+                explorer, explorer, "/batch/**", "/batch-copy", true, true));
+        assertTrue(world.inspectScriptProperty(context, explorer, "/batch/large").isPresent());
+        assertTrue(world.inspectScriptProperty(context, explorer, "/batch/small").isPresent());
+        assertTrue(world.inspectScriptProperty(context, explorer, "/batch-copy/small").isEmpty());
+    }
+
+    @Test(timeout = 60000)
+    public void propertyTransfersSerializeConcurrentConflicts() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        ExecutionContext context = publishJavaScript("TransferConcurrent", explorer, wizard, "");
+        world.changeProperty(explorer, PropertyCommand.parse("me=/race:value", false));
+        CountDownLatch start = new CountDownLatch(1);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            List<Future<Boolean>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                futures.add(workers.submit(() -> {
+                    start.await();
+                    try {
+                        world.transferScriptProperties(context, explorer, explorer, "/race", "/race-copy", false, false);
+                        return true;
+                    } catch (ExperimentalPropertyTransfers.Conflict expected) {
+                        return false;
+                    }
+                }));
+            }
+            start.countDown();
+            int successes = 0;
+            for (Future<Boolean> future : futures) if (future.get(30, TimeUnit.SECONDS)) successes++;
+            assertEquals(1, successes);
+        }
+    }
+
+    @Test(timeout = 60000)
     public void luaPropertyDirectoriesFilterAndMatchVisiblePaths() throws Exception {
         String library = System.getProperty("tinymire.lua.testLibrary");
         assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());

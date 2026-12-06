@@ -49,6 +49,8 @@ struct tinymire_lua {
   void *property_writer_userdata;
   tinymire_lua_property_atomic property_atomic;
   void *property_atomic_userdata;
+  tinymire_lua_property_transfer property_transfer;
+  void *property_transfer_userdata;
   tinymire_lua_property_directory property_directory;
   void *property_directory_userdata;
   tinymire_lua_matcher matcher;
@@ -426,6 +428,53 @@ static int property_atomic(lua_State *L, int operation) {
 static int property_increment(lua_State *L) { return property_atomic(L, TINYMIRE_ATOMIC_INCREMENT); }
 static int property_array_append(lua_State *L) { return property_atomic(L, TINYMIRE_ATOMIC_ARRAY_APPEND); }
 
+static int property_transfer(lua_State *L, int move) {
+  ObjectHandle *source = luaL_checkudata(L, 1, HANDLE_METATABLE);
+  luaL_checktype(L, 2, LUA_TSTRING);
+  luaL_checktype(L, 3, LUA_TSTRING);
+  size_t source_length, destination_length;
+  const char *source_path = lua_tolstring(L, 2, &source_length);
+  const char *destination_path = lua_tolstring(L, 3, &destination_length);
+  luaL_argcheck(L, source_length <= PATH_LIMIT, 2, "property path is too long");
+  luaL_argcheck(L, destination_length <= PATH_LIMIT, 3, "property path is too long");
+  ObjectHandle *destination = lua_isnoneornil(L, 4) ? source : luaL_checkudata(L, 4, HANDLE_METATABLE);
+  int pattern = 0;
+  if (!lua_isnoneornil(L, 5)) {
+    luaL_checktype(L, 5, LUA_TTABLE);
+    lua_pushnil(L);
+    while (lua_next(L, 5) != 0) {
+      consume_budget(L, 1);
+      size_t length;
+      const char *key = lua_type(L, -2) == LUA_TSTRING ? lua_tolstring(L, -2, &length) : NULL;
+      if (key == NULL || length != 7 || memcmp(key, "pattern", 7) != 0 ||
+          lua_type(L, -1) != LUA_TBOOLEAN)
+        return luaL_error(L, "Invalid property transfer option.");
+      pattern = lua_toboolean(L, -1);
+      lua_pop(L, 1);
+    }
+  }
+  tinymire_lua *state = get_state(L);
+  if (state->property_transfer == NULL) return luaL_error(L, "Property transfers are unavailable.");
+  int64_t count = 0;
+  consume_budget(L, 1);
+  int status = state->property_transfer(state->property_transfer_userdata, move, pattern,
+      source->uuid, UUID_LENGTH, destination->uuid, UUID_LENGTH,
+      source_path, source_length, destination_path, destination_length, &count);
+  consume_budget(L, 1);
+  if (status == TINYMIRE_PROPERTY_DENIED) return luaL_error(L, "Property access denied.");
+  if (status == TINYMIRE_PROPERTY_MISSING) return luaL_error(L, "Source property does not exist.");
+  if (status == TINYMIRE_PROPERTY_CONFLICT) return luaL_error(L, "Property transfer conflict.");
+  if (status == TINYMIRE_PROPERTY_LIMIT) return luaL_error(L, "Property transfer limit exceeded.");
+  if (status == TINYMIRE_PROPERTY_INVALID) return luaL_error(L, "Invalid property transfer.");
+  if (status != TINYMIRE_PROPERTY_FOUND || count < 0 || count > 4096)
+    return luaL_error(L, "Unable to transfer properties.");
+  lua_pushinteger(L, (lua_Integer)count);
+  return 1;
+}
+
+static int property_copy(lua_State *L) { return property_transfer(L, 0); }
+static int property_move(lua_State *L) { return property_transfer(L, 1); }
+
 static int property_directory(lua_State *L, int operation) {
   ObjectHandle *handle = luaL_checkudata(L, 1, HANDLE_METATABLE);
   luaL_checktype(L, 2, LUA_TSTRING);
@@ -512,6 +561,10 @@ static int handle_index(lua_State *L) {
     lua_pushcfunction(L, property_increment);
   else if (length == 17 && memcmp(key, "prop_array_append", 17) == 0)
     lua_pushcfunction(L, property_array_append);
+  else if (length == 9 && memcmp(key, "prop_copy", 9) == 0)
+    lua_pushcfunction(L, property_copy);
+  else if (length == 9 && memcmp(key, "prop_move", 9) == 0)
+    lua_pushcfunction(L, property_move);
   else if (length == 11 && memcmp(key, "prop_is_dir", 11) == 0)
     lua_pushcfunction(L, property_is_dir);
   else if (length == 9 && memcmp(key, "prop_find", 9) == 0)
@@ -917,6 +970,14 @@ int tinymire_lua_set_property_atomic(tinymire_lua *state,
   if (state == NULL || state->ran || atomic == NULL) return TINYMIRE_LUA_INVALID;
   state->property_atomic = atomic;
   state->property_atomic_userdata = userdata;
+  return TINYMIRE_LUA_OK;
+}
+
+int tinymire_lua_set_property_transfer(tinymire_lua *state,
+    tinymire_lua_property_transfer transfer, void *userdata) {
+  if (state == NULL || state->ran || transfer == NULL) return TINYMIRE_LUA_INVALID;
+  state->property_transfer = transfer;
+  state->property_transfer_userdata = userdata;
   return TINYMIRE_LUA_OK;
 }
 
