@@ -23,6 +23,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.net.ssl.SSLSocket;
@@ -57,6 +58,8 @@ final class MudServer implements Closeable {
     private final Semaphore slots;
     private final World world;
     private final MessagingService messaging;
+    private final CriticalAlerts criticalAlerts;
+    private final Object wizardStatusLock = new Object();
     private final Set<Socket> connections = new HashSet<>();
     private final Map<UUID, Integer> personaConnections = new HashMap<>();
     private final Map<UUID, EditorSession> editors = new HashMap<>();
@@ -66,8 +69,13 @@ final class MudServer implements Closeable {
     private final CountDownLatch stopped = new CountDownLatch(1);
 
     MudServer(ServerConfig config, World world) throws IOException {
+        this(config, world, System::nanoTime);
+    }
+
+    MudServer(ServerConfig config, World world, LongSupplier clock) throws IOException {
         this.world = Objects.requireNonNull(world, "world");
         this.messaging = new MessagingService(world);
+        this.criticalAlerts = new CriticalAlerts(messaging, clock);
         slots = new Semaphore(config.maxClients);
         try {
             for (ServerConfig.ListenerConfig listener : config.listeners) {
@@ -184,6 +192,7 @@ final class MudServer implements Closeable {
                 }
             } catch (SQLException e) {
                 LOG.log(Level.WARNING, "Unable to check connection block", e);
+                criticalAlerts.databaseFailure();
                 return;
             }
             if (client instanceof SSLSocket) {
@@ -382,6 +391,7 @@ final class MudServer implements Closeable {
             player.sendLine("Unable to send message: " + safeText(e.getMessage()));
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to send room message", e);
+            criticalAlerts.databaseFailure();
             player.sendLine("Unable to send message; see server log.");
         }
     }
@@ -393,6 +403,7 @@ final class MudServer implements Closeable {
             player.sendLine("Unable to build: " + safeText(e.getMessage()));
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to execute building command", e);
+            criticalAlerts.databaseFailure();
             player.sendLine("Unable to execute building command; see server log.");
         }
     }
@@ -402,7 +413,16 @@ final class MudServer implements Closeable {
         boolean flag = !typed && equals >= 0 && argument.indexOf(':', equals + 1) < 0;
         try {
             if (flag) {
-                player.sendLine(safeText(world.changeFlag(player.actor, FlagCommand.parse(argument))));
+                FlagCommand command = FlagCommand.parse(argument);
+                if (command.flag() == FlagCommand.Flag.WIZARD) {
+                    synchronized (wizardStatusLock) {
+                        String result = world.changeFlag(player.actor, command);
+                        refreshWizardStatuses();
+                        player.sendLine(safeText(result));
+                    }
+                } else {
+                    player.sendLine(safeText(world.changeFlag(player.actor, command)));
+                }
             } else {
                 PropertyCommand command = PropertyCommand.parse(argument, typed);
                 player.sendLine(safeText(world.changeProperty(player.actor, command)));
@@ -411,6 +431,7 @@ final class MudServer implements Closeable {
             player.sendLine((flag ? "Invalid flag: " : "Invalid property: ") + safeText(e.getMessage()));
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to change property", e);
+            criticalAlerts.databaseFailure();
             player.sendLine("Unable to change property; see server log.");
         }
     }
@@ -432,15 +453,34 @@ final class MudServer implements Closeable {
                 player.sendLine("Invalid persona or password.");
                 return;
             }
-            player.actor = actor.get();
-            synchronized (editors) {
-                personaConnections.merge(player.actor, 1, Integer::sum);
+            synchronized (wizardStatusLock) {
+                player.actor = actor.get();
+                synchronized (editors) {
+                    personaConnections.merge(player.actor, 1, Integer::sum);
+                }
+                messaging.register(player.actor, player.output);
+                refreshWizardStatus(player.actor);
             }
-            messaging.register(player.actor, player.output);
             showRoom(player);
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to authenticate", e);
+            criticalAlerts.databaseFailure();
             player.sendLine("Unable to authenticate; see server log.");
+        }
+    }
+
+    private void refreshWizardStatuses() {
+        for (UUID persona : messaging.connectedPersonas()) {
+            refreshWizardStatus(persona);
+        }
+    }
+
+    private void refreshWizardStatus(UUID persona) {
+        try {
+            messaging.wizardStatus(persona, world.isWizard(persona));
+        } catch (SQLException e) {
+            LOG.log(Level.WARNING, "Unable to refresh wizard alert eligibility", e);
+            criticalAlerts.databaseFailure();
         }
     }
 
@@ -449,7 +489,7 @@ final class MudServer implements Closeable {
         String option = (space < 0 ? argument : argument.substring(0, space)).toLowerCase(Locale.ROOT);
         String body = space < 0 ? "" : argument.substring(space + 1).trim();
         if (!option.startsWith("#")) {
-            player.sendLine("Use @program #create, #edit, #resume, #language, #list, #versions, #show, #publish, #restore, or #drop.");
+            player.sendLine("Use @program #create, #edit, #resume, #language, #list, #versions, #show, #publish, #publish-delegated, #authority, #restore, or #drop.");
             return;
         }
         option = option.substring(1);
@@ -488,6 +528,7 @@ final class MudServer implements Closeable {
             player.sendLine("Unable to use @program: " + safeText(e.getMessage()));
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to operate on script", e);
+            criticalAlerts.databaseFailure();
             player.sendLine("Unable to operate on script; see server log.");
         }
     }
@@ -512,6 +553,7 @@ final class MudServer implements Closeable {
             player.sendLine("Unable to use @capability: " + safeText(e.getMessage()));
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to operate on capability grants", e);
+            criticalAlerts.databaseFailure();
             player.sendLine("Unable to operate on capability grants; see server log.");
         }
     }
@@ -525,6 +567,7 @@ final class MudServer implements Closeable {
             player.sendLine("Unable to use @register: " + safeText(e.getMessage()));
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to manage registrations", e);
+            criticalAlerts.databaseFailure();
             player.sendLine("Unable to manage registrations; see server log.");
         }
     }
@@ -578,6 +621,7 @@ final class MudServer implements Closeable {
             player.sendLine("Editor: " + safeText(e.getMessage()));
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to save script draft", e);
+            criticalAlerts.databaseFailure();
             player.sendLine("Unable to save draft; editor remains open. See server log.");
         }
     }
@@ -614,6 +658,7 @@ final class MudServer implements Closeable {
             player.sendLine("Exits: " + (exits.isEmpty() ? "(none)" : String.join(", ", exits)));
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to look in experimental world", e);
+            criticalAlerts.databaseFailure();
             player.sendLine("Unable to load the room; see server log.");
         }
     }
@@ -628,6 +673,7 @@ final class MudServer implements Closeable {
             }
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to examine experimental world object", e);
+            criticalAlerts.databaseFailure();
             player.sendLine("Unable to examine object; see server log.");
         } catch (IllegalArgumentException e) {
             player.sendLine("Invalid property pattern: " + e.getMessage());
@@ -643,7 +689,7 @@ final class MudServer implements Closeable {
     private boolean tryMove(Player player, String exit, boolean requireBuiltinOverride,
             TelnetConnection.InputLine input) throws IOException {
         try {
-            Player.ScriptChannel channel = new Player.ScriptChannel(player);
+            Player.ScriptChannel channel = new Player.ScriptChannel(player, criticalAlerts);
             World.MoveOutcome outcome = world.move(player.actor, exit, requireBuiltinOverride,
                     new World.CommandInput(input.text(), input.truncated(), input.rejected()), channel);
             switch (outcome.result()) {
@@ -670,6 +716,7 @@ final class MudServer implements Closeable {
             return true;
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to move in experimental world", e);
+            criticalAlerts.databaseFailure();
             player.sendLine("Unable to move; see server log.");
             return true;
         }
@@ -742,12 +789,19 @@ final class MudServer implements Closeable {
 
         private static final class ScriptChannel implements World.ScriptInteraction {
             private final Player player;
+            private final CriticalAlerts criticalAlerts;
             private boolean cancelled;
             private boolean reading;
             private volatile boolean outputSent;
 
-            ScriptChannel(Player player) {
+            ScriptChannel(Player player, CriticalAlerts criticalAlerts) {
                 this.player = player;
+                this.criticalAlerts = criticalAlerts;
+            }
+
+            @Override
+            public void databaseFailure() {
+                criticalAlerts.databaseFailure();
             }
 
             @Override

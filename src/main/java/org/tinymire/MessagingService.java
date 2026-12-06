@@ -13,11 +13,17 @@ final class MessagingService {
 
     interface Recipient {
         void deliver(OutboundMessage message);
+
+        default boolean deliverCritical(OutboundMessage message) {
+            deliver(message);
+            return true;
+        }
     }
 
     private static final int MAX_MESSAGE_LENGTH = 16384;
     private final World world;
     private final Map<UUID, Set<Recipient>> sessions = new HashMap<>();
+    private final Set<UUID> wizards = new HashSet<>();
 
     MessagingService(World world) {
         this.world = world;
@@ -33,8 +39,30 @@ final class MessagingService {
             recipients.remove(recipient);
             if (recipients.isEmpty()) {
                 sessions.remove(persona);
+                wizards.remove(persona);
             }
         }
+    }
+
+    synchronized void wizardStatus(UUID persona, boolean wizard) {
+        if (wizard && sessions.containsKey(persona)) wizards.add(persona);
+        else wizards.remove(persona);
+    }
+
+    synchronized Set<UUID> connectedPersonas() {
+        return Set.copyOf(sessions.keySet());
+    }
+
+    synchronized int critical(String text) {
+        validate(text);
+        OutboundMessage message = new OutboundMessage(OutboundMessage.Kind.CRITICAL, null, text);
+        int attempted = 0;
+        for (UUID wizard : wizards) {
+            for (Recipient recipient : sessions.getOrDefault(wizard, Set.of())) {
+                if (recipient.deliverCritical(message)) attempted++;
+            }
+        }
+        return attempted;
     }
 
     void room(UUID actor, Text text) throws SQLException {

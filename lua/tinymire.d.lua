@@ -211,8 +211,8 @@ function Object:pronoun_sub(text) end
 ---@field caller nil Not applicable to the current exit invocation.
 
 ---@class TinyMIRE.Authority
----@field principal TinyMIRE.ObjectReference The script owner.
----@field mode "scriptOwner"
+---@field principal TinyMIRE.ObjectReference The selected script or exit owner.
+---@field mode "scriptOwner"|"exitOwner"
 
 ---@class TinyMIRE.Process
 ---@field id string Execution UUID, not a world object.

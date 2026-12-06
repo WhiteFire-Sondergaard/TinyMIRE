@@ -1,7 +1,7 @@
 # Execution, events, and scheduling
 
 **Status:** The starter has an execution-context foundation and experimental
-administrator-only JavaScript and opt-in Lua exit execution, but no world event system,
+JavaScript and opt-in Lua exit execution for active personas, but no world event system,
 scheduler, or shell. The execution context and
 authority boundaries are described in [security](security.md).
 
@@ -99,10 +99,10 @@ channel. The server retains authority-bearing context separately from any
 read-only view exposed to code. API calls authorize the actual operation and
 target; actor information does not itself grant authority.
 
-The current prototype uses script-owner authority. A future design may allow
-eligible revisions and exits to select caller-context or exit-owner authority
-as described in [security](security.md#script-and-exit-authority); neither
-mode is implemented. Nested invocation and delegation remain to be designed.
+The prototype supports script-owner authority by default and opt-in
+exit-owner authority for eligible revisions, as described in
+[security](security.md#script-and-exit-authority). Caller-context authority
+and nested invocation remain to be designed.
 An execution retains its selected principal even if the script or triggering
 object changes owners; each API call still evaluates current permissions and
 object ownership, which can either grant or remove access during the run.
@@ -110,7 +110,7 @@ object ownership, which can either grant or remove access during the run.
 The internal foundation can construct a process identity and initial frame
 from an active persona, optional existing trigger, and an enabled script's
 published revision. It snapshots the revision's source and language and
-selects the script owner as principal, including group owners. Its internal
+selects the script or exit owner as principal, including group owners. Its internal
 property read checks the principal and current jCasbin policy using stable
 UUIDs and reports denial with a typed exception.
 
@@ -138,19 +138,18 @@ from GraalJS; see [Lua](lua.md) for restrictions and limitations.
 Lua property writes and deletions commit per call; later script failure or
 cancellation does not roll back previously committed operations.
 
-An unquelled WIZARD can invoke a single enabled, published JavaScript or Lua
+An active persona can invoke a single enabled, published JavaScript or Lua
 destination of a room exit. The server verifies the exit and dedicated
-invocation policy and snapshots the revision and owner under transaction
-locks, then releases the locks before running guest code. Other users are
-denied. Constructing a context alone is **not** permission to invoke it.
+invocation policy and snapshots the revision, script owner and selected
+principal under transaction locks, then releases the locks before running
+guest code. Constructing a context alone is **not** permission to invoke it.
 See the [JavaScript](javascript.md#current-experimental-api) and
 [Lua](lua.md#current-experimental-api) APIs for output and failure behavior.
 Cancellation cannot guarantee immediate interruption of
 a blocked host call. Lua supports the restricted in-world library loading
 described in [Lua](lua.md#libraries); JavaScript modules and separately
 authorized nested script invocations are not implemented. The experiment
-does not provide reviewed OS isolation, scheduling, or caller/exit-owner
-authority.
+does not provide reviewed OS isolation, scheduling, or caller-context authority.
 
 The prototype script editor and Lua `read()` route input separately from
 ordinary commands, before command parsing strips leading whitespace or
@@ -197,15 +196,23 @@ configurable threshold that disables a script for subsequent invocations
 pending review. This would not stop an already running execution. System
 error logs might be written to a file rather than depending on the database;
 logging destinations, thresholds and failure handling are not decided.
-Database failures should be logged with diagnostic details and stack traces
-for shell-accessible debugging, currently via stderr and eventually through
-proper log files. Consider notifying online wizards that a database failure
-may indicate a stability problem, using concise alerts without query details
-or property values. Rate-limit and group alerts so repeated failures do not
-make wizard connections unusable; do not suppress the diagnostic logs as a
-result. The notification and logging paths should not depend on the failing
-database. Alert delivery, log access, retention and handling of sensitive
-details need design.
+Unexpected SQL exceptions reported by server operations, including JavaScript
+and Lua host calls, are logged with diagnostic details and stack traces to
+stderr. Connected WIZARD personas, including quelled wizards, receive a concise
+database stability alert without exception messages, query details or property
+values. Alerts are limited to one per minute per server, with the number of
+rate-limited failures included in the next alert. Diagnostics are never
+rate-limited. Delivery uses existing bounded output queues without querying the
+database; an alert that cannot be queued is logged and dropped without closing
+the connection. If no eligible connection can accept an alert, the next failure
+can try again immediately. Alerts are not persisted or replayed on login.
+
+Wizard eligibility is the last successfully checked status for each connected
+persona, refreshed at login and after in-game WIZARD flag changes. Failed
+checks retain the previous status; initially unknown status is ineligible.
+Direct database edits, and changes whose refresh fails, may leave it stale
+until a later refresh. Future work includes proper log files, log access,
+retention and handling of sensitive details.
 Lowering worker priority may reduce contention but is not a guaranteed stop
 mechanism. Evaluate process isolation separately if hard termination of
 runaway native code is required. The intended deployment places the database

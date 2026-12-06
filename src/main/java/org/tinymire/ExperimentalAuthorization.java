@@ -50,7 +50,7 @@ final class ExperimentalAuthorization implements WorldAuthorization {
                 "notify", "receive_notification")) {
             enforcer.addPolicy(action, "*", "any");
         }
-        enforcer.addPolicy("invoke_script", "*", "wizard");
+        enforcer.addPolicy("invoke_script", "*", "active");
         for (String action : List.of("property.read.owner", "property.write.owner", "flag.ordinary",
                 "create_exit", "link", "unlink", "teleport", "attach", "read_script", "edit_script",
                 "publish_script", "drop_script_revision")) {

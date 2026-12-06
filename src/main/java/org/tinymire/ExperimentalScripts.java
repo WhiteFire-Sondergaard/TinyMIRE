@@ -33,13 +33,17 @@ final class ExperimentalScripts {
                 }
             }
         }
-        boolean modifies = option.equals("publish") || option.equals("restore") || option.equals("drop")
+        if (option.equals("authority")) {
+            return authority(connection, actor, target, argument, authorization);
+        }
+        boolean modifies = option.equals("publish") || option.equals("publish-delegated")
+                || option.equals("restore") || option.equals("drop")
                 || option.equals("language");
         Script script = resolve(connection, actor, target, modifies);
         String action = switch (option) {
             case "list", "show", "versions" -> "read_script";
             case "restore", "language" -> "edit_script";
-            case "publish" -> "publish_script";
+            case "publish", "publish-delegated" -> "publish_script";
             case "drop" -> "drop_script_revision";
             default -> throw new IllegalArgumentException("Unknown @program option.");
         };
@@ -56,7 +60,13 @@ final class ExperimentalScripts {
                 String range = equals < 0 ? "" : argument.substring(equals + 1).trim();
                 yield ScriptText.display(revision(connection, script.id(), version).source(), range, true);
             }
-            case "publish" -> publish(connection, script, argument);
+            case "publish", "publish-delegated" -> {
+                boolean delegated = option.equals("publish-delegated");
+                if (delegated && !authorization.hasCapability(connection, actor, "script.publish_delegated", script.id())) {
+                    throw new IllegalArgumentException("Permission denied.");
+                }
+                yield publish(connection, script, argument, delegated ? actor : null);
+            }
             case "restore" -> restore(connection, script, argument);
             case "drop" -> drop(connection, script, argument);
             case "language" -> language(connection, script, argument);
@@ -128,7 +138,38 @@ final class ExperimentalScripts {
         }
     }
 
-    private static List<String> publish(Connection connection, Script script, String label) throws SQLException {
+    private static List<String> authority(Connection connection, UUID actor, String target, String argument,
+            WorldAuthorization authorization) throws SQLException {
+        ExperimentalExamine.Target resolved = ExperimentalExamine.resolve(connection, actor, target);
+        if (resolved.error() != null) throw new IllegalArgumentException(resolved.error());
+        authorize(connection, authorization, actor, resolved.id(), "link");
+        String mode = switch (argument.toLowerCase(Locale.ROOT)) {
+            case "" -> null;
+            case "script-owner" -> "SCRIPT_OWNER";
+            case "exit-owner" -> "EXIT_OWNER";
+            default -> throw new IllegalArgumentException("Use @program #authority <exit>[=script-owner|exit-owner].");
+        };
+        if (mode == null) {
+            try (PreparedStatement query = connection.prepareStatement(
+                    "SELECT authority_mode FROM exits WHERE object_id=?")) {
+                query.setObject(1, resolved.id());
+                try (ResultSet rows = query.executeQuery()) {
+                    if (!rows.next()) throw new IllegalArgumentException("That object is not an exit.");
+                    return List.of("Exit authority: " + rows.getString(1).toLowerCase(Locale.ROOT).replace('_', '-') + ".");
+                }
+            }
+        }
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE exits SET authority_mode=? WHERE object_id=?")) {
+            update.setString(1, mode);
+            update.setObject(2, resolved.id());
+            if (update.executeUpdate() != 1) throw new IllegalArgumentException("That object is not an exit.");
+        }
+        return List.of("Exit authority set to " + argument.toLowerCase(Locale.ROOT) + ".");
+    }
+
+    private static List<String> publish(Connection connection, Script script, String label, UUID delegatedPublisher)
+            throws SQLException {
         ScriptText.validate(script.source());
         if (label.indexOf('=') >= 0 || label.startsWith("#")) {
             throw new IllegalArgumentException("A version label cannot contain '=' or start with '#'.");
@@ -150,9 +191,11 @@ final class ExperimentalScripts {
                 }
             }
         }
-        try (PreparedStatement query = connection.prepareStatement("SELECT publish_script(?, ?)")) {
+        try (PreparedStatement query = connection.prepareStatement(delegatedPublisher == null
+                ? "SELECT publish_script(?, ?)" : "SELECT publish_script(?, ?, ?)")) {
             query.setObject(1, script.id());
             query.setString(2, label.isEmpty() ? null : label);
+            if (delegatedPublisher != null) query.setObject(3, delegatedPublisher);
             try (ResultSet rows = query.executeQuery()) {
                 rows.next();
                 return List.of("Published revision #" + rows.getObject(1, UUID.class) + ".");
@@ -174,7 +217,7 @@ final class ExperimentalScripts {
         }
         List<String> output = new ArrayList<>();
         try (PreparedStatement query = connection.prepareStatement("""
-                SELECT revision_id, version_label, published_at FROM script_revisions
+                SELECT revision_id, version_label, published_at, delegated_publisher FROM script_revisions
                 WHERE script_id=? ORDER BY published_at DESC, revision_id DESC LIMIT 51 OFFSET ?
                 """)) {
             query.setObject(1, script.id());
@@ -188,6 +231,7 @@ final class ExperimentalScripts {
                     UUID id = rows.getObject(1, UUID.class);
                     String label = rows.getString(2);
                     output.add("#" + id + (id.equals(script.published()) ? " [published]" : "")
+                            + (rows.getObject(4, UUID.class) == null ? "" : " [delegated by " + rows.getObject(4, UUID.class) + "]")
                             + (label == null ? "" : " label=" + safeLabel(label))
                             + " " + rows.getObject(3));
                 }

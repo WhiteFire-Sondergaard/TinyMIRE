@@ -1,7 +1,7 @@
 # JavaScript: experimental API and runtime evaluation
 
-**Status:** GraalJS Community is integrated experimentally. An unquelled
-WIZARD can invoke a published JavaScript revision through a single-script
+**Status:** GraalJS Community is integrated experimentally. An active
+persona can invoke a published JavaScript revision through a single-script
 room exit. This is a test feature, not a production security boundary.
 For language-neutral requirements and migration planning, see
 [extension languages](extensions.md); for MPI, see [MPI research](mpi.md).
@@ -24,8 +24,8 @@ go run
 later edits do not run until published again. If a name is ambiguous, use
 the `#dbref` returned when the script or exit was created. To change an
 exit's destination, `@unlink` it first. Only one enabled script with a
-published JS revision can be invoked this way. Ordinary personas and quelled
-WIZARDs are denied; multiple destinations and exit chains do not execute.
+published JS revision can be invoked this way. Multiple destinations and
+exit chains do not execute.
 The invoking persona stays in the room. Invocation records that persona and
 the exit internally, but neither identity is exposed to JavaScript yet.
 
@@ -46,17 +46,16 @@ references are UUID strings, and arrays and dictionaries are PostgreSQL JSON
 text. In particular, do not convert large integers to JavaScript `Number`
 when exactness matters.
 
-The script runs as its **owner**, not as the invoking administrator or exit
-owner. Each read checks the owner's current activity and property permissions,
-including grants to the script;
-private and hidden property access may therefore be denied even to a script
+The script runs as its owner by default, or as the exit owner when explicitly
+configured for an eligible revision. Each read checks the selected principal's
+current activity and property permissions, including grants to the script.
+Private and hidden property access may therefore be denied even to a script
 invoked by a WIZARD. Denial and invalid arguments throw catchable exceptions;
 database failures are logged and exposed as `Unable to read property.`
 Invoker-scoped grants apply only to the invoking persona object and their
 specified property paths. Configured property type defaults can match the
-script or its owner as recipient.
-without database details. There are no property writes, object lookup,
-messaging, interactive input, module imports, or nested script calls yet.
+script or its effective principal as recipient. There are no property writes,
+object lookup, messaging, interactive input, module imports, or nested script calls yet.
 
 `print(...)` and `console.log(...)` write to captured standard output;
 `console.error(...)` writes to captured standard error. Output goes only to

@@ -29,7 +29,7 @@ The current application is a Telnet prototype for local testing, backed by
 PostgreSQL world objects; the schema is not automatically applied. It supports
 password authentication, persona selection, looking, limited room movement,
 examining and building objects, property editing, live room speech, and script
-editing and publication. An unquelled WIZARD can test a single enabled,
+editing and publication. An active persona can invoke a single enabled,
 published JavaScript or opt-in Lua destination through a room exit. This is
 experimental: substantial authorization remains permissive, and there is no MPI engine, importer,
 complete security policy, or implementation of the other proposed messaging

@@ -139,6 +139,39 @@ final class ExperimentalWorld implements World {
                     throw new SQLException("Missing object type defaults; apply object-type-defaults-migration.sql");
                 }
             }
+            try (PreparedStatement audit = connection.prepareStatement("""
+                    SELECT to_regclass('capability_grant_history') IS NOT NULL
+                       AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='objects'::regclass
+                         AND tgname='audit_capability_flags' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('capability_grants')
+                         AND tgname='audit_principal_capability_grant' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('object_capability_policies')
+                         AND tgname='audit_object_capability_policy' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('principal_capability_type_defaults')
+                         AND tgname='audit_principal_capability_type_default' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('object_capability_type_defaults')
+                         AND tgname='audit_object_capability_type_default' AND NOT tgisinternal)
+                    """); ResultSet rows = audit.executeQuery()) {
+                if (!rows.next() || !rows.getBoolean(1)) {
+                    throw new SQLException("Missing capability audit; apply capability-audit-migration.sql");
+                }
+            }
+            try (PreparedStatement authority = connection.prepareStatement("""
+                    SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('exits')
+                              AND attname='authority_mode' AND NOT attisdropped)
+                       AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('script_revisions')
+                              AND attname='delegated_publisher' AND NOT attisdropped)
+                       AND EXISTS (SELECT 1 FROM pg_proc
+                              WHERE oid=to_regprocedure('publish_script(uuid,text,uuid)')
+                                AND pronamespace=(SELECT relnamespace FROM pg_class
+                                  WHERE oid=to_regclass('script_revisions')))
+                       AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='objects'::regclass
+                              AND tgname='after_change_exit_authority_owner' AND NOT tgisinternal)
+                    """); ResultSet rows = authority.executeQuery()) {
+                if (!rows.next() || !rows.getBoolean(1)) {
+                    throw new SQLException("Missing exit authority; apply exit-owner-execution-migration.sql");
+                }
+            }
             try (PreparedStatement dispatchCapabilities = connection.prepareStatement("""
                     SELECT count(*) = 3
                     FROM capability_definitions d
@@ -301,6 +334,7 @@ final class ExperimentalWorld implements World {
                 }
                 String operation = command.clear() ? "array_remove(flags, ?::object_flag_enum)"
                         : "array_append(array_remove(flags, ?::object_flag_enum), ?::object_flag_enum)";
+                CapabilityAudit.setActor(connection, actor);
                 try (PreparedStatement update = connection.prepareStatement(
                         "UPDATE objects SET flags=" + operation + ", updated_at=clock_timestamp() WHERE id=?")) {
                     update.setString(1, command.flag().name());
@@ -834,7 +868,7 @@ final class ExperimentalWorld implements World {
                 }
                 ExperimentalExamine.Target result = library
                         ? RegistrationLookup.library(connection, context.frame().revision().script(),
-                                context.frame().principal(), name)
+                                context.frame().revision().owner(), name)
                         : ExperimentalExamine.resolve(connection, subject, context.frame().principal(), name);
                 connection.commit();
                 return result;
@@ -943,6 +977,7 @@ final class ExperimentalWorld implements World {
                 }
 
                 requirePersona(connection, actor, false);
+                CapabilityAudit.setActor(connection, actor);
                 List<String> result = CapabilityGrants.command(connection, actor, option, principal, argument, authorization);
                 connection.commit();
                 return result;
@@ -986,6 +1021,24 @@ final class ExperimentalWorld implements World {
     @Override
     public Optional<UUID> authenticate(String name, String password, InetAddress address) throws SQLException {
         return login.authenticate(name, password, address);
+    }
+
+    @Override
+    public boolean isWizard(UUID persona) throws SQLException {
+        try (Connection connection = database.connect();
+                PreparedStatement query = connection.prepareStatement("""
+                        SELECT EXISTS (
+                          SELECT 1 FROM objects o JOIN personas p ON p.object_id=o.id
+                          JOIN users u ON u.object_id=o.owner_id
+                          WHERE o.id=? AND p.is_active AND u.is_active
+                            AND 'WIZARD'::object_flag_enum=ANY(o.flags))
+                        """)) {
+            query.setObject(1, persona);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) throw new SQLException("Unable to check wizard status");
+                return rows.getBoolean(1);
+            }
+        }
     }
 
     Optional<UUID> findPersona(String name) throws SQLException {
@@ -1337,13 +1390,14 @@ final class ExperimentalWorld implements World {
         try {
             return switch (execution.frame().revision().language()) {
                 case JS -> {
-                    JavaScriptRuntime.Output output = javaScript.execute(execution);
+                    JavaScriptRuntime.Output output = javaScript.execute(execution, interaction);
                     yield new MoveOutcome(MoveResult.SCRIPT, output.standard(), output.error());
                 }
                 case LUA -> {
                     if (lua == null) yield new MoveOutcome(MoveResult.UNAVAILABLE);
                     LuaRuntime.Output output = lua.execute(execution,
-                            input != null && execution.exitInvocation() ? interaction : null);
+                            input != null && execution.exitInvocation() ? interaction : null,
+                            interaction == null ? null : interaction::databaseFailure);
                     yield new MoveOutcome(MoveResult.SCRIPT, output.standard(), output.error());
                 }
                 default -> new MoveOutcome(MoveResult.UNAVAILABLE);

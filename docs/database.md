@@ -104,8 +104,8 @@ principal, scope, granting persona, and time. A unique constraint prevents
 duplicate grants, and constraints and a trigger enforce allowed scopes and
 the catalog's object and principal types. Grants reference stable UUIDs:
 deleting a principal or scope object removes the affected grant, while
-deleting the granting persona clears its metadata. Reusing a dbref cannot
-transfer or widen a grant. Active-grant metadata is not an audit history.
+deleting the granting persona clears its active metadata. Reusing a dbref cannot
+transfer or widen a grant. Active-grant metadata alone is not an audit history.
 Dispatch capabilities are attached to the relevant object as their principal:
 `exit.dispatch_priority` and `exit.override_builtin` apply to EXIT objects,
 while `room.randomize_exit_ambiguity` applies to ROOM objects. They are
@@ -131,8 +131,7 @@ mutations coordinate with grant commands. Direct SQL and future writers of
 ownership, membership, activity, or flags must coordinate too. The catalog entry
 for delegated script publishing is reserved; revision eligibility and
 enforcement do not exist yet. The global `build.create` capability authorizes
-creation without granting control over other objects. Zone scopes and general
-capability audit history are deferred.
+creation without granting control over other objects. Zone scopes are deferred.
 See [security](security.md) and the
 [`@capability` command](builtin-commands.md#capability).
 
@@ -157,6 +156,16 @@ Property defaults participate in grant history and remove named-recipient
 entries on ownership transfer. Capability and property operations coordinate
 with default changes using the same advisory authorization lock.
 
+`capability_grant_history` records principal grants, object policies, type
+defaults, and relevant flag changes, with stable source IDs, actor and issuer
+UUIDs when known, and snapshots. Issuer deletion clears active metadata but
+not history. Triggers record automatic removals and metadata changes; their
+actor may be unknown. A one-time migration records existing rows and flags as
+baselines, without inventing their earlier history. Direct SQL writers must
+set the transaction-local `tinymire.capability_actor` if actor attribution is
+known, and coordinate using the authorization lock. History has no automatic
+retention limit.
+
 **Future review:** These global advisory locks also serialize otherwise
 unrelated operations, including script property reads. Investigate narrower
 locking or other approaches while preserving database consistency and clearly
@@ -178,7 +187,7 @@ recycling requires it.
 `HOME` requires a null destination and represents the legacy special
 destination resolved against the mover. `(exit_id, link_order)` is unique.
 For ordinary movement, the prototype traverses a single room destination or
-`HOME` link. An unquelled WIZARD may instead invoke a single enabled, published
+`HOME` link. An active persona may instead invoke a single enabled, published
 JavaScript or enabled Lua script destination through a room exit; the persona remains in
 place. Multiple destinations and other destination types are not traversable.
 A separate `NOTHING` destination for no-op links is a design direction, not a
@@ -213,10 +222,15 @@ the script or WIZARD authority. Its source size limit is enforced by the
 application rather than the database, and there is no scheduler or
 version-history quota. Direct database access must be trusted. The JS, LUA,
 MPI, and MUF enum values do not themselves implement a runtime; the experimental
-administrator-only execution paths are described in [execution](execution.md).
+execution paths are described in [execution](execution.md).
 
-The planned revision eligibility for caller-context or exit-owner execution,
-and an exit's authority selection, are not stored yet. See
+`exits.authority_mode` defaults to script-owner and resets on ownership
+transfer. `script_revisions.delegated_publisher` records the stable UUID of
+the authorized publisher for an eligible revision; existing and ordinary
+revisions have no eligibility. The three-argument `publish_script` snapshots
+that UUID along with the source. Direct SQL writers must enforce publication
+authorization and coordinate with the authorization lock. Caller-context
+execution is not implemented. See
 [script and exit authority](security.md#script-and-exit-authority).
 
 `object_properties` stores one typed value per object and property path:

@@ -34,7 +34,7 @@ The Java 25+ server accepts Telnet connections, optionally wrapped in TLS,
 and supports looking at and moving through rooms, examining objects, and
 editing properties and script drafts, building objects, and live room speech
 in a PostgreSQL world. Multiple connections can select the same persona.
-An unquelled WIZARD can test a published JavaScript or opt-in Lua script through
+An active persona can invoke a published JavaScript or opt-in Lua script through
 a single-destination room exit. An importer and production-ready messaging
 services are not implemented.
 

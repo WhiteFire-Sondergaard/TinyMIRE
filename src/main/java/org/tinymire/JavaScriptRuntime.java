@@ -36,11 +36,15 @@ final class JavaScriptRuntime {
     }
 
     Output execute(ExecutionContext execution) {
+        return execute(execution, null);
+    }
+
+    Output execute(ExecutionContext execution, World.ScriptInteraction interaction) {
         Objects.requireNonNull(execution);
         Cancellation cancellation = new Cancellation();
         return coordinator.execute(() -> {
             try {
-                return evaluate(execution, cancellation);
+                return evaluate(execution, cancellation, interaction);
             } catch (RuntimeException | Error e) {
                 if (cancellation.cancelled()
                         && !(e instanceof PolyglotException polyglot && polyglot.isCancelled())
@@ -52,7 +56,7 @@ final class JavaScriptRuntime {
         }, cancellation::cancel);
     }
 
-    private Output evaluate(ExecutionContext execution, Cancellation cancellation) {
+    private Output evaluate(ExecutionContext execution, Cancellation cancellation, World.ScriptInteraction interaction) {
         ExecutionContext.Revision revision = execution.frame().revision();
         if (revision.language() != World.ScriptLanguage.JS) {
             throw new IllegalArgumentException("The published revision is not JavaScript.");
@@ -79,7 +83,7 @@ final class JavaScriptRuntime {
                 throw new ScriptExecutionCoordinator.DeadlineException();
             }
             try {
-                context.getBindings("js").putMember("world", new WorldAccess(world, execution, cancellation));
+                context.getBindings("js").putMember("world", new WorldAccess(world, execution, cancellation, interaction));
                 context.eval("js", revision.source());
                 return new Output(output.toString(StandardCharsets.UTF_8), error.toString(StandardCharsets.UTF_8));
             } finally {
@@ -142,11 +146,14 @@ final class JavaScriptRuntime {
         private final ExperimentalWorld world;
         private final ExecutionContext execution;
         private final Cancellation cancellation;
+        private final World.ScriptInteraction interaction;
 
-        private WorldAccess(ExperimentalWorld world, ExecutionContext execution, Cancellation cancellation) {
+        private WorldAccess(ExperimentalWorld world, ExecutionContext execution, Cancellation cancellation,
+                World.ScriptInteraction interaction) {
             this.world = world;
             this.execution = execution;
             this.cancellation = cancellation;
+            this.interaction = interaction;
         }
 
         @HostAccess.Export
@@ -164,6 +171,7 @@ final class JavaScriptRuntime {
                 return world.readScriptProperty(execution, id, path).map(Property::new).orElse(null);
             } catch (SQLException e) {
                 LOG.log(Level.WARNING, "Unable to read script property", e);
+                if (interaction != null) interaction.databaseFailure();
                 throw new IllegalStateException("Unable to read property.", e);
             }
         }

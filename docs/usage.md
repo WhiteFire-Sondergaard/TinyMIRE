@@ -247,6 +247,25 @@ psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/object-type-defaults-migrati
 Apply it after the invoker property-grant migration. It preserves existing
 grants and policies and creates no defaults.
 
+Existing disposable databases also need general capability auditing:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/capability-audit-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+Apply it after the object-type defaults migration. Existing grants, policies,
+defaults, and relevant flags are recorded as baseline snapshots, not as
+newly issued grants.
+
+Existing disposable databases also need exit-owner execution storage:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/exit-owner-execution-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+Apply it after the capability audit migration. Existing exits remain in
+script-owner mode and existing revisions are not eligible for exit-owner mode.
+
 Earlier typed-property test databases also need the login-lockout tables:
 
 ```sh
@@ -388,7 +407,7 @@ current room and its parent chain through the global room. Eligible exits can
 accept arguments, including after multiword names; see the
 [command reference](builtin-commands.md#go) for precedence and spacing.
 Single links to rooms and `HOME` links to the persona's home room work.
-Unquelled WIZARDs can also invoke a single JavaScript or enabled Lua script destination.
+Active personas can also invoke a single JavaScript or enabled Lua script destination.
 Unlinked, multiple-destination, other non-room, and ambiguous exits are rejected.
 Descriptions are read as `STRING` properties from `/_/desc`; MPI and scripts
 are not evaluated. jCasbin is called through a small server interface, but
@@ -465,7 +484,8 @@ limits and remaining native-operation risks.
 If a Lua exit reports `That exit has no supported destination.`, check that
 Lua is enabled in the running server's configuration. The same message can
 also mean that the exit has no single supported destination, the script is
-disabled or has no published revision, or the script owner is unavailable.
+disabled or has no published revision, the selected principal is unavailable,
+or an exit-owner exit points to a revision not eligible for delegated execution.
 Use `examine <exit>` to inspect its destinations and
 `@program #versions <script>` to check the published revision.
 
@@ -607,9 +627,8 @@ rejected operations, the prototype authorization boundary, the experimental
 JavaScript sandbox and the loopback restriction. GraalJS Community isolate
 dependencies include platform-specific native resources; the runtime extracts
 them into its user cache on first use. GraalVM 25.6.5.1 provides resources
-for Linux x86-64/AArch64, macOS AArch64 and Windows x86-64. Script exits
-remain administrator-only and require additional isolation and authorization
-before wider exposure. For just the world and existing server tests:
+for Linux x86-64/AArch64, macOS AArch64 and Windows x86-64. For just the
+world and existing server tests:
 
 ```sh
 TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG="$PWD/database.test.properties" \

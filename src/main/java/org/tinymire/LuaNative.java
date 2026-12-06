@@ -262,8 +262,13 @@ final class LuaNative {
 
     Result execute(String source, PropertyReader reader, Cancellation cancellation, List<ContextField> fields,
             ModuleReader moduleReader, InputReader inputReader, Matcher matcher) {
-        try (Arena arena = Arena.ofConfined(); Callback callback = new Callback(reader);
-                ModuleCallback moduleCallback = moduleReader == null ? null : new ModuleCallback(moduleReader);
+        return execute(source, reader, cancellation, fields, moduleReader, inputReader, matcher, null);
+    }
+
+    Result execute(String source, PropertyReader reader, Cancellation cancellation, List<ContextField> fields,
+            ModuleReader moduleReader, InputReader inputReader, Matcher matcher, Runnable databaseFailure) {
+        try (Arena arena = Arena.ofConfined(); Callback callback = new Callback(reader, databaseFailure);
+                ModuleCallback moduleCallback = moduleReader == null ? null : new ModuleCallback(moduleReader, databaseFailure);
                 InputCallback inputCallback = inputReader == null ? null : new InputCallback(inputReader)) {
             MemorySegment resultPointer = arena.allocate(ValueLayout.ADDRESS);
             int createStatus;
@@ -360,7 +365,7 @@ final class LuaNative {
                             throw nativeFailure(e);
                         }
                         if (matcher != null) {
-                            MatchCallback matchCallback = new MatchCallback(matcher);
+                            MatchCallback matchCallback = new MatchCallback(matcher, databaseFailure);
                             MemorySegment stubMatch = linker.upcallStub(matchCallback.handle(), MATCHER, arena);
                             int matchStatus;
                             try {
@@ -437,9 +442,11 @@ final class LuaNative {
 
     private static final class MatchCallback {
         private final Matcher matcher;
+        private final Runnable databaseFailure;
 
-        MatchCallback(Matcher matcher) {
+        MatchCallback(Matcher matcher, Runnable databaseFailure) {
             this.matcher = matcher;
+            this.databaseFailure = databaseFailure;
         }
 
         MethodHandle handle() {
@@ -471,6 +478,7 @@ final class LuaNative {
                 return 4;
             } catch (Throwable e) {
                 LOG.log(Level.WARNING, "Unable to match Lua object", e);
+                reportDatabaseFailure(e, databaseFailure);
                 return 3;
             }
         }
@@ -543,9 +551,10 @@ final class LuaNative {
         object(fields, "script", execution.frame().revision().script(), ContextStatus.AVAILABLE);
         add(fields, "script.revisionId", execution.frame().revision().id().toString(),
                 ContextType.STRING, ContextStatus.AVAILABLE);
-        object(fields, "script.owner", execution.frame().principal(), ContextStatus.AVAILABLE);
+        object(fields, "script.owner", execution.frame().revision().owner(), ContextStatus.AVAILABLE);
         object(fields, "authority.principal", execution.frame().principal(), ContextStatus.AVAILABLE);
-        add(fields, "authority.mode", "scriptOwner", ContextType.STRING, ContextStatus.AVAILABLE);
+        add(fields, "authority.mode", execution.frame().authorityMode() == ExecutionContext.AuthorityMode.EXIT_OWNER
+                ? "exitOwner" : "scriptOwner", ContextType.STRING, ContextStatus.AVAILABLE);
         add(fields, "process.id", execution.process().id().toString(), ContextType.STRING, ContextStatus.AVAILABLE);
         add(fields, "event", null, ContextType.STRING,
                 execution.exitInvocation() ? ContextStatus.NOT_APPLICABLE : ContextStatus.UNAVAILABLE);
@@ -621,10 +630,12 @@ final class LuaNative {
 
     private static final class Callback implements AutoCloseable {
         private final PropertyReader reader;
+        private final Runnable databaseFailure;
         private Arena resultArena;
 
-        Callback(PropertyReader reader) {
+        Callback(PropertyReader reader, Runnable databaseFailure) {
             this.reader = reader;
+            this.databaseFailure = databaseFailure;
         }
 
         MethodHandle handle() {
@@ -720,6 +731,7 @@ final class LuaNative {
                 return PROPERTY_INVALID;
             } catch (Throwable e) {
                 LOG.log(Level.WARNING, "Unable to resolve Lua pronouns", e);
+                reportDatabaseFailure(e, databaseFailure);
                 return PROPERTY_FAILED;
             }
         }
@@ -761,6 +773,7 @@ final class LuaNative {
                 return PROPERTY_INVALID;
             } catch (Throwable e) {
                 LOG.log(Level.WARNING, "Unable to transfer Lua script properties", e);
+                reportDatabaseFailure(e, databaseFailure);
                 return PROPERTY_FAILED;
             }
         }
@@ -798,6 +811,7 @@ final class LuaNative {
                 return PROPERTY_INVALID;
             } catch (Throwable e) {
                 LOG.log(Level.WARNING, "Unable to update Lua script property", e);
+                reportDatabaseFailure(e, databaseFailure);
                 return PROPERTY_FAILED;
             }
         }
@@ -848,6 +862,7 @@ final class LuaNative {
                 return PROPERTY_INVALID;
             } catch (Throwable e) {
                 LOG.log(Level.WARNING, "Unable to query Lua script properties", e);
+                reportDatabaseFailure(e, databaseFailure);
                 return PROPERTY_FAILED;
             }
         }
@@ -876,6 +891,7 @@ final class LuaNative {
                 return PROPERTY_MISSING;
             } catch (Throwable e) {
                 LOG.log(Level.WARNING, "Unable to write Lua script property", e);
+                reportDatabaseFailure(e, databaseFailure);
                 return PROPERTY_FAILED;
             }
         }
@@ -913,6 +929,7 @@ final class LuaNative {
                 return PROPERTY_FAILED;
             } catch (Throwable e) {
                 LOG.log(Level.WARNING, "Unable to read Lua script property", e);
+                reportDatabaseFailure(e, databaseFailure);
                 return PROPERTY_FAILED;
             }
         }
@@ -949,6 +966,7 @@ final class LuaNative {
                 return PROPERTY_FAILED;
             } catch (Throwable e) {
                 LOG.log(Level.WARNING, "Unable to read Lua environment property", e);
+                reportDatabaseFailure(e, databaseFailure);
                 return PROPERTY_FAILED;
             }
         }
@@ -986,10 +1004,12 @@ final class LuaNative {
 
     private static final class ModuleCallback implements AutoCloseable {
         private final ModuleReader reader;
+        private final Runnable databaseFailure;
         private Arena resultArena;
 
-        ModuleCallback(ModuleReader reader) {
+        ModuleCallback(ModuleReader reader, Runnable databaseFailure) {
             this.reader = reader;
+            this.databaseFailure = databaseFailure;
         }
 
         MethodHandle handle() {
@@ -1022,13 +1042,20 @@ final class LuaNative {
                 return MODULE_FOUND;
             } catch (Throwable e) {
                 LOG.log(Level.WARNING, "Unable to load Lua library", e);
+                reportDatabaseFailure(e, databaseFailure);
                 return MODULE_FAILED;
             }
+
         }
 
         @Override
         public void close() {
             if (resultArena != null) resultArena.close();
         }
+
+    }
+
+    private static void reportDatabaseFailure(Throwable error, Runnable databaseFailure) {
+        if (error instanceof SQLException && databaseFailure != null) databaseFailure.run();
     }
 }

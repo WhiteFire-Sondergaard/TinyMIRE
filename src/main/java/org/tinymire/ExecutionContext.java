@@ -10,8 +10,9 @@ import java.util.UUID;
 /** Server-owned identity and source snapshot for a single initial invocation. */
 final class ExecutionContext {
     record Process(UUID id, UUID invoker, UUID trigger, UUID location) { }
-    record Revision(UUID script, UUID id, World.ScriptLanguage language, String source) { }
-    record Frame(UUID principal, Revision revision) { }
+    record Revision(UUID script, UUID owner, UUID id, World.ScriptLanguage language, String source) { }
+    enum AuthorityMode { SCRIPT_OWNER, EXIT_OWNER }
+    record Frame(UUID principal, AuthorityMode authorityMode, Revision revision) { }
     record Command(World.CommandInput input, String matchedName, String arguments) { }
 
     private final Process process;
@@ -74,8 +75,24 @@ final class ExecutionContext {
                 }
             }
         }
+        UUID exitOwner = null;
+        AuthorityMode mode = AuthorityMode.SCRIPT_OWNER;
+        if (exitInvocation) {
+            try (PreparedStatement query = connection.prepareStatement("""
+                    SELECT o.owner_id, e.authority_mode FROM exits e
+                    JOIN objects o ON o.id=e.object_id WHERE e.object_id=?
+                    """)) {
+                query.setObject(1, trigger);
+                try (ResultSet rows = query.executeQuery()) {
+                    if (!rows.next()) throw new IllegalArgumentException("Execution exit does not exist.");
+                    exitOwner = rows.getObject(1, UUID.class);
+                    mode = AuthorityMode.valueOf(rows.getString(2));
+                }
+            }
+        }
         try (PreparedStatement query = connection.prepareStatement("""
-                SELECT o.owner_id, s.is_enabled, r.revision_id, r.language::text, r.source_code
+                SELECT o.owner_id, s.is_enabled, r.revision_id, r.language::text, r.source_code,
+                       r.delegated_publisher IS NOT NULL
                 FROM objects o JOIN scripts s ON s.object_id=o.id
                 LEFT JOIN script_revisions r
                   ON r.script_id=s.object_id AND r.revision_id=s.published_revision_id
@@ -93,12 +110,16 @@ final class ExecutionContext {
                 if (revisionId == null) {
                     throw new IllegalStateException("Script has no published revision.");
                 }
-                UUID principal = rows.getObject(1, UUID.class);
+                UUID scriptOwner = rows.getObject(1, UUID.class);
+                if (mode == AuthorityMode.EXIT_OWNER && !rows.getBoolean(6)) {
+                    throw new ScriptPermissionException("Script revision is not eligible for delegated authority.");
+                }
+                UUID principal = mode == AuthorityMode.EXIT_OWNER ? exitOwner : scriptOwner;
                 requirePrincipal(connection, principal);
-                Revision revision = new Revision(script, revisionId,
+                Revision revision = new Revision(script, scriptOwner, revisionId,
                         World.ScriptLanguage.valueOf(rows.getString(4)), rows.getString(5));
                 return new ExecutionContext(new Process(UUID.randomUUID(), invoker, trigger, location),
-                        new Frame(principal, revision), command, exitInvocation);
+                        new Frame(principal, mode, revision), command, exitInvocation);
             }
         }
     }

@@ -17,10 +17,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.KeyStore;
+import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
@@ -33,6 +36,54 @@ import org.junit.rules.TemporaryFolder;
 public class MudServerTest {
     @Rule
     public TemporaryFolder temp = new TemporaryFolder();
+
+    @Test(timeout = 15000)
+    public void databaseAlertsFollowWizardFlagChangesAndLastKnownStatus() throws Exception {
+        TestWorld world = new TestWorld();
+        AtomicLong clock = new AtomicLong();
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 3), world, clock::get);
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        serverThread.start();
+        try (Socket actor = connect(server); Socket first = connect(server); Socket second = connect(server)) {
+            readUntil(actor, "Connect with: connect <persona> <password>\r\n");
+            readUntil(first, "Connect with: connect <persona> <password>\r\n");
+            readUntil(second, "Connect with: connect <persona> <password>\r\n");
+            command(actor, "connect Test ignored");
+            command(first, "connect Other ignored");
+            command(second, "connect Other ignored");
+            command(actor, "@set Other=WIZARD");
+            world.failBuild = true;
+            String response = command(actor, "@create thing");
+            assertTrue(response.contains("Unable to execute building command"));
+            assertFalse(response.contains("[System alert]"));
+            String alert = readUntil(first, "see server log.\r\n");
+            assertTrue(alert.contains("[System alert]"));
+            assertFalse(alert.contains("synthetic SQL secret"));
+            assertTrue(readUntil(second, "see server log.\r\n").contains("[System alert]"));
+
+            clock.addAndGet(TimeUnit.MINUTES.toNanos(1));
+            world.failWizardCheck = true;
+            command(actor, "@set Other=!WIZARD");
+            assertTrue(readUntil(first, "see server log.\r\n").contains("[System alert]"));
+            assertTrue(readUntil(second, "see server log.\r\n").contains("[System alert]"));
+            world.failWizardCheck = false;
+            command(actor, "@set Other=!WIZARD");
+            clock.addAndGet(TimeUnit.MINUTES.toNanos(1));
+            command(actor, "@create thing");
+            assertNoPendingOutput(first);
+            assertNoPendingOutput(second);
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+    }
 
     @Test
     public void clientsNegotiateConnectAndQuit() throws Exception {
@@ -476,8 +527,12 @@ public class MudServerTest {
 
     private static final class TestWorld implements World {
         private final UUID persona = UUID.randomUUID();
+        private final UUID other = UUID.randomUUID();
         private final String exitName;
         private volatile boolean sMoveRequiredBuiltinOverride;
+        private volatile boolean otherWizard;
+        private volatile boolean failWizardCheck;
+        private volatile boolean failBuild;
 
         private TestWorld() {
             this(null);
@@ -494,7 +549,15 @@ public class MudServerTest {
 
         @Override
         public Optional<UUID> authenticate(String name, String password, InetAddress address) {
-            return name.equalsIgnoreCase("Test") ? Optional.of(persona) : Optional.empty();
+            if (name.equalsIgnoreCase("Test")) return Optional.of(persona);
+            if (name.equalsIgnoreCase("Other")) return Optional.of(other);
+            return Optional.empty();
+        }
+
+        @Override
+        public boolean isWizard(UUID persona) throws SQLException {
+            if (failWizardCheck) throw new SQLException("synthetic SQL secret");
+            return persona.equals(other) && otherWizard;
         }
 
         @Override
@@ -540,11 +603,15 @@ public class MudServerTest {
 
         @Override
         public String changeFlag(UUID actor, FlagCommand command) {
+            if (command.target().equalsIgnoreCase("Other") && command.flag() == FlagCommand.Flag.WIZARD) {
+                otherWizard = !command.clear();
+            }
             return command.clear() ? "Flag reset." : "Flag set.";
         }
 
         @Override
-        public String build(UUID actor, String command, String argument) {
+        public String build(UUID actor, String command, String argument) throws SQLException {
+            if (failBuild) throw new SQLException("synthetic SQL secret");
             return "Done.";
         }
 

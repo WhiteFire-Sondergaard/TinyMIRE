@@ -18,6 +18,7 @@ interface World {
         void output(String text) throws IOException;
         ScriptInput readLine() throws IOException;
         void cancel();
+        default void databaseFailure() { }
     }
     enum MoveResult {
         MOVED, NOT_FOUND, AMBIGUOUS, UNAVAILABLE, DENIED,
@@ -31,6 +32,7 @@ interface World {
 
     boolean isAddressBlocked(InetAddress address) throws SQLException;
     Optional<UUID> authenticate(String name, String password, InetAddress address) throws SQLException;
+    boolean isWizard(UUID persona) throws SQLException;
     Room look(UUID actor) throws SQLException;
     MoveOutcome move(UUID actor, String name) throws SQLException;
     default MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride) throws SQLException {

@@ -224,13 +224,13 @@ without `#` identifies a library directly. `require("$parser")` looks up
 `/_reg/lib/parser` in this order:
 
 1. The **top-level script** object.
-2. Its selected owner principal, a persona or GROUP.
+2. Its owner captured at invocation, a persona or GROUP.
 3. The configured global environment, only while its public
    `registration.environment` policy is present.
 
 This is the same context for nested imports: neither the invoking persona,
 the room chain, the exit owner, nor a nested library's registry or owner is
-searched. The script's current owner must still equal the selected principal
+searched. The script's current owner must still equal its captured owner
 for named lookup; a change fails the lookup rather than adopting the new
 owner. A bare library name, dbref, or filesystem path is not a substitute
 for the registered-name or UUID form.
@@ -316,13 +316,13 @@ commands. Atomic increment and array append require both read and write
 permission. Property copy requires source read and destination write access;
 move additionally requires source write access. Wildcard transfers filter
 unreadable sources and fail atomically if a selected path cannot be written.
-Denials are exposed as script-visible errors. A separate jCasbin policy limits script exit
-invocation to active, unquelled WIZARD personas.
+Denials are exposed as script-visible errors. A separate jCasbin policy permits
+script exit invocation by active personas.
 
 **Implemented:** Property grants add read or write access for a named object
 and an exact path or subtree, for a named recipient or everyone. Matching is
 case-insensitive and uses complete path components. A grant to a script applies
-in addition to its owner's permissions, including in approved Lua libraries;
+in addition to its effective principal's permissions, including in approved Lua libraries;
 it covers future published revisions until revoked. Every property operation
 checks current permissions. A grant to a group applies to that group as
 principal, not automatically to its members.
@@ -417,8 +417,7 @@ deny an action that another grant or compatibility rule permits. Applying
 checks to future running processes, and the interactions among grants,
 denials and general policy precedence, still need explicit
 rules. Capability storage and administration exist, and Lua library approval
-is enforced as described below. Property grants have a separate audit history;
-general capability audit and delegated script-publishing eligibility and
+is enforced as described below. Delegated script-publishing eligibility and
 enforcement do not exist yet.
 
 Store principal and object-scope references using stable object UUIDs, not
@@ -452,10 +451,16 @@ jCasbin's current INFO logging includes authorization request identifiers and
 the capability and relationship facts supplied to its rules. Treat server logs
 as sensitive; this diagnostic logging is not a complete grant audit.
 
-General capability grant, default, and revocation history belongs in the broader
-logging design. Its storage, retention, visibility, and privacy rules are
-deferred; metadata on an active capability grant is not a complete audit
-history. Property grants have the separate history described above.
+General capability audit records changes to principal grants, object policies,
+type defaults, and capability-affecting flags, including WIZARD and QUELL.
+Snapshots retain stable issuer and actor UUIDs where known, including after
+persona deletion. Automatic changes and migration baselines may lack actor
+or issuer attribution; baselines are not historical grant events. Grant
+managers can search by issuer, actor, capability, or referenced object.
+Capability checks and changes in effective permission caused by ownership,
+membership, or activity are not recorded as grant events. Property grants
+have a separate history described above. No automatic history retention limit
+is implemented; broader logging, retention, and privacy policy remain open.
 
 ## Server-managed execution context
 
@@ -476,29 +481,29 @@ The context needs to distinguish at least:
 
 ### Script and exit authority
 
-**Direction:** A script runs with its object's owner as the effective
-principal by default. In a future design, a published revision could permit
-execution under another principal only when its writer is trusted to publish
-code for that purpose. This permission would belong to the revision, not a
-legacy object flag.
-
-**Future direction, not implemented:** An exit invoking an eligible script
-could separately select the script owner, the current caller context, or the
-exit owner as the effective principal. The current prototype supports only
-script-owner authority; it has no revision eligibility or exit authority
-selector.
-Selecting caller or exit-owner authority requires the script revision to be
-eligible; configuring an exit cannot grant an untrusted script those rights.
+**Implemented:** A script runs with its object's owner as the effective
+principal by default. An exit controller can instead select its exit owner.
+That mode requires a revision explicitly published for delegated execution
+by someone with both normal publication permission and
+`script.publish_delegated` for the script. WIZARDs need that capability too.
+Ordinary publication creates an ineligible revision, and an ineligible
+revision on an exit-owner exit is unavailable rather than falling back.
+Removing the publisher's capability does not revoke already-published
+eligibility. Transferring an exit resets its mode to script-owner; an
+already-running execution retains its selected principal. Caller-context
+authority is not implemented. See [commands](builtin-commands.md#program).
+The revision retains its publisher UUID, but publication and exit-mode changes
+are not recorded in the capability grant history.
 The initiating persona remains distinct from the effective principal, and
 every world operation still goes through the normal authorization API.
 
-For example, an area owner who owns an exit could choose exit-owner authority
+For example, an area owner who owns an exit can choose exit-owner authority
 for a trusted command that changes the area, without treating the visiting
 persona as the area owner. An ordinary script cannot obtain that authority
 merely because someone links it to an exit. The exit owner's authority is
 not necessarily the area's or zone's owner.
 
-Future execution may combine the selected principal with narrowly scoped
+Execution can combine the selected principal with narrowly scoped
 additional authority over the server-identified invoker, without conferring
 the invoker's general authority. For example, a rename script could be
 authorized to rename the invoker and maintain a protected last-rename time,
@@ -535,7 +540,7 @@ depends on the applicable policy.
 Module imports and nested calls must not bypass these boundaries. In
 particular, importing a library must not make an untrusted author's code run
 under someone else's authority. The experimental Lua loader permits the
-top-level owner's libraries or explicitly approved scripts, and applies that
+effective principal's libraries or explicitly approved scripts, and applies that
 same rule to nested imports; see [Lua](lua.md#libraries). Approval trusts
 future writers and revisions of the whole script until it is revoked. Trust
 and invocation checks for other module graphs, explicit calls, callbacks,
@@ -544,10 +549,9 @@ reproduce legacy SETUID/HARDUID flag behavior.
 
 Trust administration, the treatment of trust revocation for running code,
 details of group permissions, and authority for scheduled jobs remain open.
-The existing schema does not yet store execution eligibility or an exit's
-selection. An initial context, authorized property-read path, GraalJS runtime
-and in-process Lua experiment exist. Single-script exit invocation has a dedicated
-WIZARD-only policy; nested delegation is not implemented. See
+An initial context, authorized property-read path, GraalJS runtime
+and in-process Lua experiment exist. Single-script exit invocation is open
+to active personas; nested delegation is not implemented. See
 [execution](execution.md).
 
 ## Object methods and request-scoped relationships

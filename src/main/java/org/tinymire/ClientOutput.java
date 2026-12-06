@@ -41,6 +41,19 @@ final class ClientOutput implements MessagingService.Recipient {
         }
     }
 
+    @Override
+    public synchronized boolean deliverCritical(OutboundMessage message) {
+        if (closed) return false;
+        int size = message.text().length();
+        if (size > MAX_QUEUED_CHARS - queuedChars
+                || !events.offer(new Event(Type.MESSAGE, message.text(), message))) {
+            LOG.warning("Unable to queue critical alert for client");
+            return false;
+        }
+        queuedChars += size;
+        return true;
+    }
+
     private synchronized void enqueue(Event event) throws IOException {
         if (closed) {
             throw new IOException("Client output is closed");

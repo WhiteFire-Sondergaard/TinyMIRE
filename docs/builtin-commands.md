@@ -134,7 +134,7 @@ capability. The `go` command remains available
 for legacy command-line use. A selected exit that is denied or unavailable
 does not fall back to a shorter match. Movement persists across reconnects.
 
-Single links to rooms and `HOME` work. An unquelled WIZARD can also run a
+Single links to rooms and `HOME` work. An active persona can also run a
 single linked, enabled script with a published JavaScript or enabled Lua
 revision; the persona remains in the current room. See the
 [JavaScript](javascript.md#current-experimental-api) and
@@ -421,7 +421,7 @@ but are not executed.
 An unlinked exit can be linked to semicolon-separated rooms, things, personas,
 scripts, exits, or `HOME`. Exit-link cycles are rejected. Only a **single**
 room or `HOME` destination can currently be traversed. A single JavaScript or
-enabled Lua script destination can be invoked by an unquelled WIZARD. Multiple destinations,
+enabled Lua script destination can be invoked by an active persona. Multiple destinations,
 other non-room destinations, and exit chains are stored for inspection but
 cannot be executed. Unlink an exit before replacing its links.
 The caller must control the linked object; unlike legacy behavior, an
@@ -471,6 +471,8 @@ objects do not execute yet.
 @program #versions <script>[=<offset>]
 @program #show <script>=<label-or-#uuid>[=<start> [<end>]]
 @program #publish <script>[=<label>]
+@program #publish-delegated <script>[=<label>]
+@program #authority <exit>[=script-owner|exit-owner]
 @program #restore <script>=<label-or-#uuid>
 @program #drop <script>=<label-or-#uuid>
 ```
@@ -523,10 +525,34 @@ unique within a script, and optional; command-created labels cannot contain
 JavaScript or Lua syntax validation. `#restore` copies a revision's language and
 source to the draft without publishing. `#drop` permanently deletes a
 non-current revision; the published revision cannot be dropped. A deleted
-revision's label becomes available for reuse. An unquelled WIZARD can test a
+revision's label becomes available for reuse. An active persona can invoke a
 published JavaScript or enabled Lua revision through a single-script room exit,
 as described in the [JavaScript](javascript.md#current-experimental-api) and
 [Lua](lua.md#current-experimental-api) APIs.
+
+`#publish-delegated` explicitly marks the new immutable revision eligible for
+exit-owner execution. The publisher must have normal publication permission
+and `script.publish_delegated` for the script; even a WIZARD needs that
+capability. Revoking it later does not change existing revisions. `#versions`
+shows eligible revisions and their publisher UUID. The publisher is responsible
+for the saved draft, even if another persona edited it.
+
+An exit controller can inspect or change its authority using `#authority`.
+The default is `script-owner`; `exit-owner` selects the exit's owner, which
+may be a group. An exit-owner exit cannot run an ineligible revision.
+Transferring the exit resets its mode to `script-owner`; running executions
+retain their original principal. Operations still check current permissions.
+
+For example:
+
+```text
+@capability #grant me=script.publish_delegated object:#42
+@program #publish-delegated #42=reviewed
+@program #authority #43=exit-owner
+```
+
+For invocation, the exit must link to the script. A later ordinary publication
+makes the current revision ineligible until another delegated publication.
 
 ## `@capability`
 
@@ -539,6 +565,10 @@ as described in the [JavaScript](javascript.md#current-experimental-api) and
 @capability #objectgrant <object>=<capability> <principal|*>
 @capability #objectrevoke <object>=<capability> <principal|*>
 @capability #objectlist <object>[=<offset>]
+@capability #audit <issuer-uuid|persona>[=<offset>]
+@capability #auditactor <actor-uuid|persona>[=<offset>]
+@capability #auditcap <capability>[=<offset>]
+@capability #auditobject <object-uuid|object>[=<offset>]
 @capability #propgrant <object|invoker>=<read|write> <recipient|*> <exact|tree> <path>
 @capability #proprevoke <grant-uuid>
 @capability #proplist <object|invoker>[=<offset>]
@@ -569,7 +599,7 @@ The initial catalog contains:
 | `grant.manage` | global | Administer grants system-wide. |
 | `grant.view` | group | Allow a persona who is currently a member to view grants on objects owned by that group. |
 | `build.create` | global | Create world objects, subject to separate source and destination checks. |
-| `script.publish_delegated` | global, object, group | Reserved for publishing scripts eligible for delegated authority; object scope requires a script target. |
+| `script.publish_delegated` | global, object, group | Publish scripts eligible for exit-owner authority; object scope requires a script target. |
 | `script.approve_library` | global, object, group | Permit a persona to manage library approval for scripts in scope. |
 | `script.approved_library` | object | Mark a script as an approved Lua library through a public object policy. |
 | `registration.environment` | object | Trust a room or thing's registrations through a public object policy. |
@@ -600,6 +630,19 @@ its visibility and 50-item pagination follow the existing grant-list rules.
 `#check` evaluates all
 applicable sources. Removing one source does not remove another.
 
+Grant managers can search general capability history by issuer, actor,
+capability, or referenced object. UUID searches continue to work after an
+object or persona is deleted. Results contain snapshots and are paginated in
+50-entry pages. History covers direct grants, object policies, type defaults,
+and mapped flags plus WIZARD and QUELL. Flag changes are `FLAG_SET` and
+`FLAG_CLEAR`; setting a flag that is already set does not add an entry.
+`BASELINE` records describe existing state at migration, not when it was
+originally granted. `METADATA` records include changes such as removal of a
+deleted issuer's active-grant reference. Automatic changes and older
+baselines may have no known actor or issuer. A capability check itself, and
+effective changes from membership, ownership, or activity, are not grant
+history events.
+
 Property grants apply to one target, a named non-USER recipient or `*`, one
 operation, and either a value (`exact`) or its value and descendants (`tree`).
 A tree path of `/` covers all paths. Matching is case-insensitive and uses
@@ -611,7 +654,7 @@ use dbrefs or UUID references for names containing spaces.
 The `invoker` target is a separate scope: its recipient must be a named
 script, and its grant applies only while that script accesses the invoking
 persona itself. It does not apply to other personas or objects the invoker
-owns. Ordinary property commands cannot use it. Script owner permissions and
+owns. Ordinary property commands cannot use it. Effective-principal permissions and
 other grants remain independent.
 
 An object controller can issue grants on that object that exclude `@` paths
@@ -658,20 +701,20 @@ type a catalogued capability and its allowed global, object, or group scope.
 Target defaults give a named principal or everyone an object policy on every
 target of the specified type. The usual capability type and scope checks
 apply. A principal default for SCRIPT applies when the script object itself
-is checked as principal; it does not change script-owner execution authority.
+is checked as principal; it does not select a script's execution authority.
 `script.approved_library` and `registration.environment` remain
 individual-object trust decisions and cannot be type defaults.
 
 Property type defaults grant read or write access on targets of the specified
 type. The recipient is `object:<object>`, `type:<object-type>`, or `*`; script
-property operations check the selected owner principal and top-level script.
+property operations check the selected principal and top-level script.
 Exact/tree matching and normal/restricted protected-path rules are the same as
 property grants. Managers choose whether a default includes restricted paths.
 Changes affect existing and future objects on the next operation; individual
 objects cannot opt out, and other grants remain effective after removal.
 Named property recipients lose their type defaults on ownership transfer or
 deletion. Property-default creation and revocation appear in `#propaudit`;
-general capability default history is not yet implemented.
+capability default changes appear in the general audit.
 
 ```text
 @capability #typegrant PERSONA=build.create global
@@ -703,8 +746,7 @@ grants and the prototype WIZARD/ownership rules. Without a target it checks
 only global authority. Revoking one grant does not remove access supplied by
 another.
 
-This prototype does not enforce delegated script publishing or execution.
-Grant history and zone semantics are not implemented;
+Zone semantics are not implemented;
 these commands do not make the server safe for untrusted connections.
 
 ## `quit`

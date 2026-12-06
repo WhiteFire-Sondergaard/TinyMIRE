@@ -39,6 +39,10 @@ final class LuaRuntime {
     }
 
     Output execute(ExecutionContext execution, World.ScriptInteraction interaction) {
+        return execute(execution, interaction, interaction == null ? null : interaction::databaseFailure);
+    }
+
+    Output execute(ExecutionContext execution, World.ScriptInteraction interaction, Runnable databaseFailure) {
         Objects.requireNonNull(execution);
         if (execution.frame().revision().language() != World.ScriptLanguage.LUA) {
             throw new IllegalArgumentException("The published revision is not Lua.");
@@ -125,7 +129,8 @@ final class LuaRuntime {
                         } finally {
                             control.endInput();
                         }
-                    }, (library, name, origin) -> world.matchScriptObject(execution, library, name, origin));
+                    }, (library, name, origin) -> world.matchScriptObject(execution, library, name, origin),
+                    databaseFailure);
             if (aborted.get()) throw new Aborted();
             return switch (result.status()) {
                 case LuaNative.OK -> new Output(result.output(), "");

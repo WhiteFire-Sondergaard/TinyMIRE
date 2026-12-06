@@ -2,7 +2,7 @@
 
 **Status:** This document describes shared requirements and possible
 interfaces for extension languages; most are not implemented. Experimental
-JavaScript and opt-in Lua runtimes are available, and only unquelled WIZARDs
+JavaScript and opt-in Lua runtimes are available, and active personas
 can invoke them through a single-script room exit. There is no MUF runtime,
 general script API, event system, scheduler, or production-ready scripting
 boundary. See the [current JavaScript API and runtime evaluation](javascript.md)
@@ -343,13 +343,12 @@ mutable module state accidentally. Consider such optimizations only if
 needed, preserving the observable isolation contract.
 
 **Implemented Lua library resolution:** `require` loads an enabled script's
-published Lua revision by UUID when its owner is the top-level script's owner
-(including groups) or the script is approved. Nested imports use the same
-top-level owner. Approval applies to future publications until revoked.
+published Lua revision by UUID when its owner is the selected effective
+principal (including groups) or the script is approved. Nested imports use the
+same principal. Approval applies to future publications until revoked.
 Each execution caches its own imported values; versions are selected on first
 import, not snapshotted across the whole graph. See [Lua](lua.md#libraries)
-for authorization, caching and failure semantics. Registered-name lookup
-remains a future alternative.
+for authorization, caching and registered-name lookup.
 
 Illustrative only, omitting unresolved method names and return types:
 
@@ -382,9 +381,9 @@ origin and request relationship in server-managed state. Do not trust
 script-supplied actor or location claims. Each host operation authorizes its
 actual action and target with current facts; invocation and module access are
 separate decisions. A nested call, callback, event or scheduled job must not
-silently inherit broader authority than authorized. The current runtime uses
-script-owner authority. A future design may allow eligible revisions and exits
-to select caller-context or exit-owner authority; neither is implemented.
+silently inherit broader authority than authorized. The current runtime supports script-owner authority and
+exit-owner authority for eligible revisions. Caller-context authority is not
+implemented.
 Imports must not provide a shortcut around the
 trusted-writer requirement. See [script and exit authority](security.md#script-and-exit-authority).
 The intended

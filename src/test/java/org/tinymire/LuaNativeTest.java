@@ -200,6 +200,7 @@ public class LuaNativeTest {
     @Test
     public void propertyCallbacksCopyValuesAndSurfaceFailures() {
         UUID target = UUID.fromString("01234567-89ab-cdef-0123-456789abcdef");
+        AtomicInteger failures = new AtomicInteger();
         String script = """
                 local h=world:object('01234567-89ab-cdef-0123-456789abcdef')
                 local first=h:prop_read('/first')
@@ -226,14 +227,16 @@ public class LuaNativeTest {
                 case "/sql" -> throw new SQLException("synthetic database failure");
                 default -> throw new IllegalArgumentException("invalid path");
             };
-        }, lua.new Cancellation());
+        }, lua.new Cancellation(), List.of(), null, null, null, failures::incrementAndGet);
         assertEquals(result.message(), LuaNative.OK, result.status());
         assertEquals("first\tcaf\u00e9\n", result.output());
+        assertEquals(1, failures.get());
     }
 
     @Test
     public void environmentCallbackReturnsValueAndSourceAndSurfacesFailures() {
         UUID source = UUID.fromString("01234567-89ab-cdef-0123-456789abcdef");
+        AtomicInteger failures = new AtomicInteger();
         LuaNative.PropertyReader reader = new LuaNative.PropertyReader() {
             @Override
             public Optional<ExperimentalWorld.ScriptProperty> read(UUID target, String path) {
@@ -262,8 +265,24 @@ public class LuaNativeTest {
                 assert(not ok and err:find('Property access denied.',1,true))
                 ok, err=pcall(h.prop_env,h,'/error')
                 assert(not ok and err:find('Unable to read environment property.',1,true))
-                """, reader, lua.new Cancellation());
+                """, reader, lua.new Cancellation(), List.of(), null, null, null, failures::incrementAndGet);
         assertEquals(result.message(), LuaNative.OK, result.status());
+        assertEquals(1, failures.get());
+    }
+
+    @Test
+    public void caughtLibraryAndMatcherSqlFailuresAreReported() {
+        AtomicInteger failures = new AtomicInteger();
+        LuaNative.Result result = lua.execute("""
+                local ok = pcall(require, '01234567-89ab-cdef-0123-456789abcdef')
+                assert(not ok)
+                pcall(world.match, world, 'me')
+                """, (id, path) -> Optional.empty(), lua.new Cancellation(), List.of(),
+                id -> { throw new SQLException("synthetic library failure"); }, null,
+                (library, name, origin) -> { throw new SQLException("synthetic match failure"); },
+                failures::incrementAndGet);
+        assertEquals(result.message(), LuaNative.OK, result.status());
+        assertEquals(2, failures.get());
     }
 
     @Test

@@ -10,7 +10,7 @@ standalone probes, which must not be confused with server measurements.
 Enable the native library as described in [usage](usage.md#enable-experimental-lua).
 Rebuild the library after updating TinyMIRE so that it includes the current
 context and library adapters.
-An unquelled WIZARD can then test a published Lua revision through a
+An active persona can then invoke a published Lua revision through a
 single-script room exit:
 
 ```text
@@ -73,9 +73,9 @@ registrations or the invoking persona's environment. A selected invalid or
 missing reference fails without falling through. Bare names, dbrefs, version
 labels, filesystem paths, `package`, and Lua's normal searchers are unsupported.
 
-The library must have the same owner UUID as the top-level script, including
+The library must have the same owner UUID as the effective principal, including
 group owners, or have the public `script.approved_library` object policy.
-The same top-level owner is used for nested imports; an approved library
+The same principal is used for nested imports; an approved library
 cannot bring in its owner's other unapproved libraries. Code in a library
 runs with the top-level script's authority and shares its `world`, `context`,
 output and execution limits.
@@ -183,20 +183,20 @@ the invoker's.
 Handles are protected userdata; their `id` is a canonical UUID string.
 Possessing one does not grant access. `object:prop_read(path, default)` returns
 the native value or the supplied default when absent (otherwise `nil`). An
-empty string, zero or false is present. Reads and mutations check the script
-owner's current authority and grants to the script, not the invoker's authority.
+empty string, zero or false is present. Reads and mutations check the selected principal's current authority and
+grants to the script, not the invoker's general authority.
 Approved libraries use the top-level script's grants. Denials raise a catchable
 `Property access denied.` error. The old `:property()` method is removed.
 An invoker-scoped grant applies only to the invoking persona object and its
 specified property paths. Configured property type defaults also apply; they
-can match the top-level script or its owner as recipient.
+can match the top-level script or its effective principal as recipient.
 
 `object:prop_env(path)` searches the starting object, then ancestor rooms in
 location order, skipping intermediate non-room containers. It returns the first
 readable property's native value and its source object handle, or `nil, nil`
 when no readable value exists. Inaccessible candidates are skipped; invalid
 paths and database failures raise errors. Empty strings, zero and false count
-as values. The lookup uses the script owner's current permissions and grants
+as values. The lookup uses the effective principal's current permissions and grants
 to the script, not the invoker's authority. It checks up to 256 objects in the
 location chain; cycles and longer
 chains raise errors. A source handle does not grant further access.
@@ -382,7 +382,7 @@ including a final `**` for recursive `prop_find` searches. In
 no trailing directory marker, are ordered by case-folded tree components, and
 use the tree's retained spelling. Empty results are tagged array tables.
 Listings filter inaccessible paths; a directly requested inaccessible
-directory raises an error. Permission checks use the script owner and grants to
+directory raises an error. Permission checks use the effective principal and grants to
 the script, and each call observes current permissions.
 
 For these experimental searches, patterns are limited to 512 UTF-16 code
@@ -406,7 +406,7 @@ print(context.invocation.kind)             -- exit
 print(context.initiator.id)               -- persona UUID
 print(context.invocation.trigger.id)      -- exit UUID
 print(context.script.id, context.script.revisionId)
-print(context.authority.principal.id)     -- script owner's UUID
+print(context.authority.principal.id)     -- effective principal's UUID
 print(context.command.line, context.command.name)
 print(context.command.arguments)           -- text after the exit name
 print(context:status("command.arguments")) -- available
@@ -422,7 +422,7 @@ print(context:status("command.arguments")) -- available
 | `initiator` | The invoking persona. |
 | `location` | The invoking persona's location captured when the execution starts. |
 | `script` | The script object; `script.revisionId` is the pinned revision UUID and `script.owner` is its owner at invocation. |
-| `authority.principal`, `authority.mode` | The selected principal and `"scriptOwner"`. Property operations check current principal permissions and applicable script grants. |
+| `authority.principal`, `authority.mode` | The selected principal and `"scriptOwner"` or `"exitOwner"`. Property operations check current principal permissions and applicable script grants. |
 | `process.id` | The generated execution UUID, not a world object. |
 | `event` | Not applicable to the currently supported exit invocation. |
 | `command.line` | The full accepted Telnet input line, before command parsing, without its line terminator. It is unavailable if input was truncated or rejected. Telnet processing can transform input, for example by expanding tabs. |
@@ -981,7 +981,7 @@ They are not comprehensive differential, fuzz, or data-race testing.
 ### Lua API design
 
 The current API is shaped for method syntax. Reads and writes go through the
-world's current-state authorization with script-owner authority.
+world's current-state authorization with the selected authority.
 
 * A global `world` host object. `world:object(uuid)` validates a canonical
   UUID string and returns a **handle**: opaque userdata holding only the UUID,

@@ -31,6 +31,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.casbin.jcasbin.main.Enforcer;
 import org.casbin.jcasbin.model.Model;
@@ -96,6 +97,36 @@ public class ExperimentalWorldIntegrationTest {
         } catch (SQLException expected) {
             assertTrue(expected.getMessage().contains("STRING"));
         }
+    }
+
+    @Test
+    public void wizardAlertEligibilityIncludesQuelledWizards() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        assertTrue(world.isWizard(wizard));
+        assertFalse(world.isWizard(actor()));
+        execute(admin, "UPDATE objects SET flags=array_append(flags, 'QUELL'::object_flag_enum) WHERE id='" + wizard + "'");
+        assertTrue(world.isWizard(wizard));
+        execute(admin, "UPDATE objects SET flags=array_remove(flags, 'WIZARD'::object_flag_enum) WHERE id='" + wizard + "'");
+        assertFalse(world.isWizard(wizard));
+    }
+
+    @Test(timeout = 30000)
+    public void javascriptReportsSqlFailuresEvenWhenGuestCatchesThem() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        ExecutionContext context = publishJavaScript("AlertScript", wizard, wizard,
+                "try { world.readProperty('" + wizard + "', '/missing'); } catch (e) { print('caught'); }");
+        execute(admin, "ALTER TABLE object_properties RENAME TO unavailable_object_properties");
+        AtomicInteger failures = new AtomicInteger();
+        World.ScriptInteraction interaction = new World.ScriptInteraction() {
+            public void output(String text) { }
+            public World.ScriptInput readLine() { return null; }
+            public void cancel() { }
+            public void databaseFailure() { failures.incrementAndGet(); }
+        };
+        assertEquals("caught\n", new JavaScriptRuntime(world).execute(context, interaction).standard());
+        assertEquals(1, failures.get());
     }
 
     @Test
@@ -422,6 +453,172 @@ public class ExperimentalWorldIntegrationTest {
         assertEquals("Permission denied.", world.changeFlag(explorer, FlagCommand.parse("me=BUILDER")));
         world.capabilityCommand(wizard, "grant", "Explorer", "grant.manage global");
         assertEquals("Flag set.", world.changeFlag(explorer, FlagCommand.parse("me=BUILDER")));
+    }
+
+    @Test
+    public void capabilityAuditTracksSourcesActorsFlagsAndDeletedIssuers() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        execute(admin, """
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 80, 'PERSONA', 'Visitor', owner_id, location_id FROM objects WHERE name='Explorer';
+            INSERT INTO personas (object_id, home_id) SELECT id, location_id FROM objects WHERE dbref=80;
+            """);
+        UUID visitor = objectId("Visitor");
+        UUID room = objectId("Garden");
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "audit", wizard.toString(), ""),
+                "Permission denied");
+        world.capabilityCommand(wizard, "grant", "Explorer", "grant.manage global");
+        world.capabilityCommand(explorer, "grant", "Visitor", "build.create global");
+        world.capabilityCommand(explorer, "objectgrant", "#" + room, "link.destination *");
+        world.capabilityCommand(explorer, "typegrant", "PERSONA", "build.create global");
+        world.capabilityCommand(explorer, "typeobjectgrant", "ROOM", "room.parent *");
+        assertEquals("Flag set.", world.changeFlag(explorer, FlagCommand.parse("Visitor=BUILDER")));
+        assertEquals("Flag set.", world.changeFlag(explorer, FlagCommand.parse("Visitor=BUILDER")));
+        assertEquals("Flag set.", world.changeFlag(explorer, FlagCommand.parse("me=DARK")));
+        List<String> issued = world.capabilityCommand(wizard, "audit", explorer.toString(), "");
+        assertTrue(issued.stream().anyMatch(line -> line.startsWith("PRINCIPAL GRANT ") && line.contains("build.create")));
+        assertTrue(issued.stream().anyMatch(line -> line.startsWith("OBJECT GRANT ") && line.contains("link.destination")));
+        assertTrue(issued.stream().anyMatch(line -> line.startsWith("PRINCIPAL_DEFAULT GRANT ")));
+        assertTrue(issued.stream().anyMatch(line -> line.startsWith("OBJECT_DEFAULT GRANT ")));
+        assertEquals(1, issued.stream().filter(line -> line.startsWith("FLAG FLAG_SET ")
+                && line.contains("\"flag\": \"BUILDER\"")).count());
+        assertFalse(issued.stream().anyMatch(line -> line.contains("\"flag\": \"DARK\"")));
+        assertTrue(world.capabilityCommand(wizard, "auditobject", visitor.toString(), "").stream()
+                .anyMatch(line -> line.startsWith("PRINCIPAL GRANT ") && line.contains("build.create")));
+        assertTrue(world.capabilityCommand(wizard, "auditcap", "build.create", "").stream()
+                .anyMatch(line -> line.startsWith("FLAG FLAG_SET ")));
+        execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
+        execute(admin, "SELECT remove_persona('" + explorer + "', 'RECYCLE')");
+        world.capabilityCommand(wizard, "revoke", "Visitor", "build.create global");
+        assertEquals("Flag reset.", world.changeFlag(wizard, FlagCommand.parse("Visitor=!BUILDER")));
+        List<String> afterDeletion = world.capabilityCommand(wizard, "audit", explorer.toString(), "");
+        assertTrue(afterDeletion.stream().anyMatch(line -> line.startsWith("PRINCIPAL REVOKE ")
+                && line.contains("build.create") && line.contains("actor=" + wizard)));
+        assertTrue(afterDeletion.stream().anyMatch(line -> line.startsWith("FLAG FLAG_CLEAR ")
+                && line.contains("\"flag\": \"BUILDER\"") && line.contains("actor=" + wizard)));
+        assertTrue(world.capabilityCommand(wizard, "auditactor", wizard.toString(), "").stream()
+                .anyMatch(line -> line.startsWith("PRINCIPAL REVOKE ") && line.contains(visitor.toString())));
+        assertEquals("Flag set.", world.changeFlag(wizard, FlagCommand.parse("Visitor=WIZARD")));
+        assertEquals("Flag reset.", world.changeFlag(wizard, FlagCommand.parse("Visitor=!WIZARD")));
+        assertTrue(world.capabilityCommand(wizard, "auditobject", visitor.toString(), "").stream()
+                .anyMatch(line -> line.startsWith("FLAG FLAG_SET ") && line.contains("\"flag\": \"WIZARD\"")));
+        assertEquals("Flag set.", world.changeFlag(wizard, FlagCommand.parse("me=QUELL")));
+        assertEquals("Flag reset.", world.changeFlag(wizard, FlagCommand.parse("me=!QUELL")));
+        List<String> wizardFlags = world.capabilityCommand(wizard, "auditobject", wizard.toString(), "");
+        assertTrue(wizardFlags.stream().anyMatch(line -> line.startsWith("FLAG FLAG_SET ")
+                && line.contains("\"flag\": \"QUELL\"")));
+        assertTrue(wizardFlags.stream().anyMatch(line -> line.startsWith("FLAG FLAG_CLEAR ")
+                && line.contains("\"flag\": \"QUELL\"")));
+    }
+
+    @Test
+    public void capabilityAuditRecordsAutomaticRevocationAndRollsBackWithChanges() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Garden");
+        execute(admin, """
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 80, 'PERSONA', 'Visitor', owner_id, location_id FROM objects WHERE name='Explorer';
+            INSERT INTO personas (object_id, home_id) SELECT id, location_id FROM objects WHERE dbref=80;
+            """);
+        UUID visitor = objectId("Visitor");
+        world.capabilityCommand(wizard, "grant", "Visitor", "build.create global");
+        world.capabilityCommand(wizard, "objectgrant", "#" + room, "registration.environment *");
+        execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE id='" + room + "'");
+        assertTrue(world.capabilityCommand(wizard, "auditcap", "registration.environment", "").stream()
+                .anyMatch(line -> line.startsWith("OBJECT REVOKE ") && line.contains("actor=null")));
+        execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + visitor + "'");
+        execute(admin, "SELECT remove_persona('" + visitor + "', 'RECYCLE')");
+        assertTrue(world.capabilityCommand(wizard, "auditobject", visitor.toString(), "").stream()
+                .anyMatch(line -> line.startsWith("PRINCIPAL REVOKE ") && line.contains("actor=null")));
+        execute(admin, """
+                BEGIN;
+                INSERT INTO capability_grants (principal_id, capability, scope_kind, granted_by)
+                SELECT id, 'build.create', 'GLOBAL', id FROM objects WHERE name='Explorer';
+                ROLLBACK;
+                """);
+        assertFalse(world.capabilityCommand(wizard, "auditobject", explorer.toString(), "").stream()
+                .anyMatch(line -> line.startsWith("PRINCIPAL GRANT ") && line.contains("build.create")));
+    }
+
+    @Test
+    public void capabilityAuditPaginatesAndRecordsEveryMappedFlagEffect() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Garden");
+        execute(admin, """
+                DO $$
+                BEGIN
+                    FOR i IN 1..26 LOOP
+                        UPDATE objects SET flags=array_append(array_remove(flags, 'BUILDER'), 'BUILDER')
+                        WHERE id='%s';
+                        UPDATE objects SET flags=array_remove(flags, 'BUILDER') WHERE id='%s';
+                    END LOOP;
+                END $$;
+                """.formatted(explorer, explorer));
+        List<String> first = world.capabilityCommand(wizard, "auditcap", "build.create", "");
+        List<String> second = world.capabilityCommand(wizard, "auditcap", "build.create", "50");
+        assertEquals(51, first.size());
+        assertEquals("More audit entries: use offset 50.", first.getLast());
+        assertEquals(3, second.size());
+        assertEquals("End of capability history.", second.getLast());
+        assertFalse(first.subList(0, 50).contains(second.getFirst()));
+
+        assertEquals("Flag reset.", world.changeFlag(wizard, FlagCommand.parse("#" + room + "=!ABODE")));
+        assertEquals("Flag set.", world.changeFlag(wizard, FlagCommand.parse("#" + room + "=ABODE")));
+        for (String capability : List.of("link.destination", "room.parent")) {
+            assertTrue(world.capabilityCommand(wizard, "auditcap", capability, "").stream()
+                    .anyMatch(line -> line.startsWith("FLAG FLAG_SET ") && line.contains(room.toString())));
+        }
+    }
+
+    @Test
+    public void capabilityAuditRecordsBothSidesOfGrantUpdates() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        world.capabilityCommand(wizard, "grant", "Explorer", "build.create global");
+        execute(admin, "UPDATE capability_grants SET principal_id='" + wizard
+                + "' WHERE principal_id='" + explorer + "' AND capability='build.create'");
+        List<String> oldPrincipal = world.capabilityCommand(wizard, "auditobject", explorer.toString(), "");
+        List<String> newPrincipal = world.capabilityCommand(wizard, "auditobject", wizard.toString(), "");
+        assertTrue(oldPrincipal.stream().anyMatch(line -> line.startsWith("PRINCIPAL REVOKE ")
+                && line.contains("build.create")));
+        assertTrue(newPrincipal.stream().anyMatch(line -> line.startsWith("PRINCIPAL GRANT ")
+                && line.contains("build.create") && line.contains("actor=null")));
+    }
+
+    @Test
+    public void capabilityAuditMigrationCapturesExistingStateWithoutInventingHistory() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Garden");
+        removeCapabilityAudit();
+        world.capabilityCommand(wizard, "grant", "Explorer", "build.create global");
+        world.capabilityCommand(wizard, "objectgrant", "#" + room, "link.destination *");
+        world.capabilityCommand(wizard, "typegrant", "PERSONA", "build.create global");
+        world.capabilityCommand(wizard, "typeobjectgrant", "ROOM", "room.parent *");
+        world.changeFlag(wizard, FlagCommand.parse("Explorer=BUILDER"));
+        assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
+                .contains("capability-audit-migration.sql"));
+        execute(admin, resource("/db/capability-audit-migration.sql"));
+        world.verify();
+        List<String> history = world.capabilityCommand(wizard, "audit", wizard.toString(), "");
+        assertTrue(history.stream().anyMatch(line -> line.startsWith("PRINCIPAL BASELINE ")));
+        assertTrue(history.stream().anyMatch(line -> line.startsWith("OBJECT BASELINE ")));
+        assertTrue(history.stream().anyMatch(line -> line.startsWith("PRINCIPAL_DEFAULT BASELINE ")));
+        assertTrue(history.stream().anyMatch(line -> line.startsWith("OBJECT_DEFAULT BASELINE ")));
+        assertFalse(history.stream().anyMatch(line -> line.contains(" GRANT ")));
+        assertTrue(world.capabilityCommand(wizard, "auditobject", explorer.toString(), "").stream()
+                .anyMatch(line -> line.startsWith("FLAG BASELINE ") && line.contains("\"flag\": \"BUILDER\"")));
+        world.capabilityCommand(wizard, "revoke", "Explorer", "build.create global");
+        assertTrue(world.capabilityCommand(wizard, "audit", wizard.toString(), "").stream()
+                .anyMatch(line -> line.startsWith("PRINCIPAL REVOKE ") && line.contains("build.create")));
     }
 
     @Test
@@ -884,6 +1081,7 @@ public class ExperimentalWorldIntegrationTest {
     @Test
     public void propertyGrantMigrationRestoresRequiredTablesWithoutChangingWorld() throws Exception {
         loadFixture();
+        removeCapabilityAudit();
         execute(admin, """
                 DROP TRIGGER after_change_property_grant_owner ON objects;
                 DROP TABLE property_access_grants, property_grant_delegations, property_grant_history,
@@ -910,6 +1108,9 @@ public class ExperimentalWorldIntegrationTest {
         SQLException missingDefaults = assertThrows(SQLException.class, () -> world.verify());
         assertTrue(missingDefaults.getMessage().contains("object-type-defaults-migration.sql"));
         execute(admin, resource("/db/object-type-defaults-migration.sql"));
+        SQLException missingAudit = assertThrows(SQLException.class, () -> world.verify());
+        assertTrue(missingAudit.getMessage().contains("capability-audit-migration.sql"));
+        execute(admin, resource("/db/capability-audit-migration.sql"));
         world.verify();
         assertTrue(new ExperimentalAuthorization().allowsProperty(admin, actor(), objectId("Wizard"),
                 "/@old", "read_property"));
@@ -919,6 +1120,22 @@ public class ExperimentalWorldIntegrationTest {
                 .anyMatch(line -> line.contains("/@old")));
         assertTrue(world.findPersona("Explorer").isPresent());
         world.capabilityCommand(objectId("Wizard"), "propgrant", "#0", "read * exact /@migrated");
+    }
+
+    private void removeCapabilityAudit() throws SQLException {
+        execute(admin, """
+                DROP TRIGGER audit_capability_flags ON objects;
+                DROP TRIGGER audit_principal_capability_grant ON capability_grants;
+                DROP TRIGGER audit_object_capability_policy ON object_capability_policies;
+                DROP TRIGGER audit_principal_capability_type_default ON principal_capability_type_defaults;
+                DROP TRIGGER audit_object_capability_type_default ON object_capability_type_defaults;
+                DROP TABLE capability_grant_history;
+                DROP FUNCTION audit_capability_flags();
+                DROP FUNCTION audit_capability_grant();
+                ALTER TABLE object_capability_policies DROP COLUMN id;
+                ALTER TABLE principal_capability_type_defaults DROP COLUMN id;
+                ALTER TABLE object_capability_type_defaults DROP COLUMN id;
+                """);
     }
 
     @Test(timeout = 30000)
@@ -1309,11 +1526,13 @@ public class ExperimentalWorldIntegrationTest {
                 ServerConfig.AuthenticationConfig.defaults(), config);
         enabled.verify();
         assertEquals(World.MoveResult.UNAVAILABLE, world.move(wizard, "lua-run").result());
-        assertEquals(World.MoveResult.DENIED, enabled.move(explorer, "lua-run").result());
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "owner value\n", ""),
+                enabled.move(explorer, "lua-run"));
         assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "owner value\n", ""),
                 enabled.move(wizard, "lua-run"));
         world.changeFlag(wizard, FlagCommand.parse("me=QUELL"));
-        assertEquals(World.MoveResult.DENIED, enabled.move(wizard, "lua-run").result());
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "owner value\n", ""),
+                enabled.move(wizard, "lua-run"));
         world.changeFlag(wizard, FlagCommand.parse("me=!QUELL"));
 
         LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
@@ -2805,8 +3024,184 @@ public class ExperimentalWorldIntegrationTest {
         assertTrue("Statement timed out too late: " + elapsed, elapsed < 8000);
     }
 
+    @Test
+    public void exitOwnerAuthorityRequiresExplicitEligiblePublicationAndResetsOnTransfer() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        world.changeProperty(explorer, PropertyCommand.parse("me=/_secret:explorer", false));
+        world.changeProperty(wizard, PropertyCommand.parse("me=/_secret:wizard", false));
+        UUID script = publishJavaScript("Delegated", wizard, wizard, """
+                try { print(world.readProperty('%s', '/_secret').value); }
+                catch (e) { print(e.message); }
+                """.formatted(wizard)).frame().revision().script();
+        world.build(wizard, "@open", "delegated=#" + script);
+        UUID exit = objectId("delegated");
+        execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE id='" + exit + "'");
+        assertThrowsScriptError(() -> world.scriptCommand(explorer, "publish-delegated", "#" + script, ""),
+                "Permission denied");
+        assertThrowsScriptError(() -> world.scriptCommand(explorer, "authority", "#" + script, "exit-owner"),
+                "Permission denied");
+        assertEquals(List.of("Exit authority set to exit-owner."),
+                world.scriptCommand(explorer, "authority", "#" + exit, "exit-owner"));
+        assertEquals(World.MoveResult.UNAVAILABLE, world.move(explorer, "delegated").result());
+        assertThrowsScriptError(() -> world.scriptCommand(wizard, "publish-delegated", "#" + script, ""),
+                "Permission denied");
+        world.capabilityCommand(wizard, "grant", "Wizard", "script.publish_delegated object:#" + script);
+        world.scriptCommand(wizard, "publish-delegated", "#" + script, "trusted");
+        assertTrue(world.scriptCommand(wizard, "versions", "#" + script, "").stream()
+                .anyMatch(line -> line.contains("[delegated by " + wizard + "]")));
+        assertThrows(SQLException.class, () -> execute(admin,
+                "UPDATE script_revisions SET delegated_publisher=NULL WHERE script_id='" + script + "'"));
+        world.scriptCommand(wizard, "publish", "#" + script, "ordinary");
+        assertEquals(World.MoveResult.UNAVAILABLE, world.move(explorer, "delegated").result());
+        world.scriptCommand(wizard, "publish-delegated", "#" + script, "trusted-again");
+        world.capabilityCommand(wizard, "revoke", "Wizard", "script.publish_delegated object:#" + script);
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "Property access denied.\n", ""),
+                world.move(explorer, "delegated"));
+        ExecutionContext pinned = ExecutionContext.start(admin, wizard, script, exit, null, true);
+        assertEquals(explorer, pinned.frame().principal());
+        assertEquals(wizard, pinned.frame().revision().owner());
+        assertEquals(ExecutionContext.AuthorityMode.EXIT_OWNER, pinned.frame().authorityMode());
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(pinned, wizard, "/_secret"));
+        world.changeProperty(wizard, PropertyCommand.parse("me=/@record:invoker data", false));
+        String grant = world.capabilityCommand(wizard, "propgrant", "invoker",
+                "read #" + script + " exact /@record").getFirst().split(": ")[1];
+        assertEquals("invoker data", world.readScriptProperty(pinned, wizard, "/@record").orElseThrow().value());
+        world.capabilityCommand(wizard, "proprevoke", grant, "");
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(pinned, wizard, "/@record"));
+        execute(admin, "UPDATE objects SET owner_id='" + wizard + "' WHERE id='" + exit + "'");
+        assertEquals(List.of("Exit authority: script-owner."),
+                world.scriptCommand(wizard, "authority", "#" + exit, ""));
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "wizard\n", ""),
+                world.move(explorer, "delegated"));
+        assertEquals(explorer, pinned.frame().principal());
+        assertEquals("explorer", world.readScriptProperty(pinned, explorer, "/_secret").orElseThrow().value());
+        execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(pinned, explorer, "/_secret"));
+    }
+
+    @Test
+    public void exitOwnerMigrationKeepsExistingExitsAndRevisionsOnScriptOwnerAuthority() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID script = publishJavaScript("LegacyScript", wizard, wizard, "print('legacy');")
+                .frame().revision().script();
+        world.build(wizard, "@open", "legacy=#" + script);
+        UUID exit = objectId("legacy");
+        execute(admin, """
+                DROP TRIGGER after_change_exit_authority_owner ON objects;
+                DROP FUNCTION reset_exit_authority_on_owner_change();
+                DROP FUNCTION publish_script(UUID, TEXT, UUID);
+                ALTER TABLE exits DROP COLUMN authority_mode;
+                ALTER TABLE script_revisions DROP COLUMN delegated_publisher;
+                """);
+        assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
+                .contains("exit-owner-execution-migration.sql"));
+        execute(admin, resource("/db/exit-owner-execution-migration.sql"));
+        world.verify();
+        assertEquals(List.of("Exit authority: script-owner."),
+                world.scriptCommand(wizard, "authority", "#" + exit, ""));
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "legacy\n", ""), world.move(wizard, "legacy"));
+        world.scriptCommand(wizard, "authority", "#" + exit, "exit-owner");
+        assertEquals(World.MoveResult.UNAVAILABLE, world.move(wizard, "legacy").result());
+    }
+
+    @Test
+    public void scopedDelegatedPublishingWorksForAnAuthorizedNonWizard() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID script = publishJavaScript("WriterScript", explorer, wizard, "print('trusted');")
+                .frame().revision().script();
+        UUID other = publishJavaScript("OtherWriterScript", explorer, wizard, "")
+                .frame().revision().script();
+        assertThrowsScriptError(() -> world.scriptCommand(explorer, "publish-delegated", "#" + script, ""),
+                "Permission denied");
+        world.capabilityCommand(wizard, "grant", "Explorer", "script.publish_delegated object:#" + script);
+        assertThrowsScriptError(() -> world.scriptCommand(explorer, "publish-delegated", "#" + other, ""),
+                "Permission denied");
+        world.scriptCommand(explorer, "publish-delegated", "#" + script, "trusted");
+        assertTrue(world.scriptCommand(explorer, "versions", "#" + script, "").stream()
+                .anyMatch(line -> line.contains("[delegated by " + explorer + "]")));
+        world.capabilityCommand(wizard, "revoke", "Explorer", "script.publish_delegated object:#" + script);
+        assertThrowsScriptError(() -> world.scriptCommand(explorer, "publish-delegated", "#" + script, ""),
+                "Permission denied");
+        world.build(wizard, "@open", "writer-exit=#" + script);
+        world.scriptCommand(wizard, "authority", "writer-exit", "exit-owner");
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "trusted\n", ""), world.move(explorer, "writer-exit"));
+    }
+
+    @Test
+    public void exitOwnerLuaUsesSelectedPrincipalForLibrariesAndKeepsScriptOwnerInContext() throws Exception {
+        String nativeLibrary = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests",
+                nativeLibrary != null && !nativeLibrary.isBlank());
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID script = publishJavaScript("DelegatedLua", explorer, wizard, "").frame().revision().script();
+        UUID authorLibrary = publishJavaScript("AuthorLibrary", explorer, wizard, "").frame().revision().script();
+        UUID ownerLibrary = publishJavaScript("OwnerLibrary", wizard, wizard, "").frame().revision().script();
+        world.saveScript(explorer, authorLibrary, World.ScriptLanguage.LUA, "return 'author'");
+        world.scriptCommand(explorer, "publish", "#" + authorLibrary, "");
+        world.saveScript(wizard, ownerLibrary, World.ScriptLanguage.LUA, "return 'owner'");
+        world.scriptCommand(wizard, "publish", "#" + ownerLibrary, "");
+        world.registrationCommand(explorer, "#prop #" + script + " #" + authorLibrary + "=lib/author");
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, """
+                assert(context.script.owner.id == '%s')
+                assert(context.authority.principal.id == '%s')
+                assert(context.authority.mode == 'exitOwner')
+                assert(require('%s') == 'owner')
+                local ok=pcall(require, '$author')
+                print(ok and 'approved' or 'denied')
+                """.formatted(explorer, wizard, ownerLibrary));
+        world.capabilityCommand(wizard, "grant", "Wizard", "script.publish_delegated object:#" + script);
+        world.scriptCommand(wizard, "publish-delegated", "#" + script, "");
+        world.build(wizard, "@open", "lua-delegated=#" + script);
+        UUID exit = objectId("lua-delegated");
+        world.scriptCommand(wizard, "authority", "#" + exit, "exit-owner");
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(nativeLibrary));
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "denied\n", ""),
+                enabled.move(explorer, "lua-delegated"));
+        world.capabilityCommand(wizard, "objectgrant", "#" + authorLibrary, "script.approved_library *");
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "approved\n", ""),
+                enabled.move(explorer, "lua-delegated"));
+        world.capabilityCommand(wizard, "objectrevoke", "#" + authorLibrary, "script.approved_library *");
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "denied\n", ""),
+                enabled.move(explorer, "lua-delegated"));
+    }
+
+    @Test
+    public void groupOwnedExitUsesTheGroupRatherThanItsOwnerOrInvoker() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID script = publishJavaScript("GroupExitScript", wizard, wizard, "").frame().revision().script();
+        world.capabilityCommand(wizard, "grant", "Wizard", "script.publish_delegated object:#" + script);
+        world.scriptCommand(wizard, "publish-delegated", "#" + script, "");
+        world.build(wizard, "@open", "group-exit=#" + script);
+        UUID exit = objectId("group-exit");
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id)
+                  VALUES (80, 'GROUP', 'Exit team', '%s');
+                INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=80;
+                UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=80) WHERE id='%s';
+                """.formatted(explorer, exit));
+        UUID group = objectId("Exit team");
+        world.scriptCommand(explorer, "authority", "#" + exit, "exit-owner");
+        world.changeProperty(wizard, PropertyCommand.parse("#" + group + "=/_secret:group", false));
+        world.changeProperty(wizard, PropertyCommand.parse("me=/_secret:wizard", false));
+        ExecutionContext context = ExecutionContext.start(admin, wizard, script, exit, null, true);
+        assertEquals(group, context.frame().principal());
+        assertEquals("group", world.readScriptProperty(context, group, "/_secret").orElseThrow().value());
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, wizard, "/_secret"));
+    }
+
     @Test(timeout = 60000)
-    public void scriptExitsRequireWizardAndUseScriptOwnerAuthority() throws Exception {
+    public void scriptExitsAllowActivePersonasAndUseScriptOwnerAuthorityByDefault() throws Exception {
         loadFixture();
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         UUID explorer = actor();
@@ -2825,12 +3220,14 @@ public class ExperimentalWorldIntegrationTest {
         UUID script = context.frame().revision().script();
         world.build(wizard, "@open", "run=" + reference("ExitScript"));
 
-        assertEquals(World.MoveResult.DENIED, world.move(explorer, "run").result());
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "owner value\n", "diagnostic\n"),
+                world.move(explorer, "run"));
         assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "owner value\n", "diagnostic\n"),
                 world.move(wizard, "run"));
         assertEquals("Start/Limbo", world.look(wizard).name());
         world.changeFlag(wizard, FlagCommand.parse("me=QUELL"));
-        assertEquals(World.MoveResult.DENIED, world.move(wizard, "run").result());
+        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "owner value\n", "diagnostic\n"),
+                world.move(wizard, "run"));
         world.changeFlag(wizard, FlagCommand.parse("me=!QUELL"));
         world.build(wizard, "@unlink", "run");
         world.build(wizard, "@link", "run=" + reference("ExitScript") + ";HOME");
@@ -2886,13 +3283,24 @@ public class ExperimentalWorldIntegrationTest {
             send(first, "go run\n");
             assertEquals("first[31m\r\nsecond\r\nlogged\r\n[script stderr] badline\r\n",
                     readUntil(first, "[script stderr] badline\r\n"));
-            String denied = command(second, "go run");
-            assertTrue(denied.contains("denied"));
-            assertFalse(denied.contains("first"));
-            assertFalse(denied.contains("badline"));
+            String otherView = command(second, "look");
+            assertFalse(otherView.contains("first"));
+            assertFalse(otherView.contains("badline"));
+            String invoked = command(second, "go run");
+            assertTrue(invoked.contains("first[31m"));
+            assertTrue(invoked.contains("[script stderr] badline"));
+            assertFalse(command(first, "look").contains("badline"));
             UUID script = objectId("OutputExit");
+            world.capabilityCommand(wizard, "grant", "Wizard", "script.publish_delegated object:#" + script);
+            assertTrue(command(first, "@program #publish-delegated #" + script + "=trusted")
+                    .contains("Published revision"));
+            assertTrue(command(first, "@program #authority run=exit-owner")
+                    .contains("Exit authority set to exit-owner."));
+            assertTrue(command(second, "go run").contains("[script stderr] badline"));
             world.saveScript(wizard, script, World.ScriptLanguage.JS, "");
             world.scriptCommand(wizard, "publish", "#" + script, "");
+            assertTrue(command(first, "@program #authority run=script-owner")
+                    .contains("Exit authority set to script-owner."));
             assertTrue(command(first, "go run").contains("Script completed."));
             assertTrue(command(first, "look").contains("Room: Start/Limbo"));
         } finally {
