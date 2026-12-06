@@ -78,6 +78,60 @@ public class SchemaIntegrationTest {
     }
 
     @Test
+    public void migrationVersionChecksAreOrderedAndTransactional() throws Exception {
+        assertEquals(1, scalar("SELECT version FROM tinymire_schema_version"));
+        assertTransactionFails("INSERT INTO tinymire_schema_version (version) VALUES (1)");
+        assertTransactionFails("SELECT advance_schema_version(2)");
+        assertEquals(1, scalar("SELECT version FROM tinymire_schema_version"));
+        assertTransactionFails("SELECT advance_schema_version(1); CREATE TABLE migration_probe (id INTEGER); SELECT 1/0");
+        assertEquals(1, scalar("SELECT version FROM tinymire_schema_version"));
+        assertEquals(0, scalar("SELECT count(*) FROM pg_class WHERE oid=to_regclass('migration_probe')"));
+        execute("BEGIN; SELECT advance_schema_version(1); CREATE TABLE migration_probe (id INTEGER); COMMIT");
+        assertEquals(2, scalar("SELECT version FROM tinymire_schema_version"));
+        assertTransactionFails("SELECT advance_schema_version(1)");
+        assertEquals(2, scalar("SELECT version FROM tinymire_schema_version"));
+        execute("DELETE FROM tinymire_schema_version");
+        assertTransactionFails("SELECT advance_schema_version(2)");
+    }
+
+    @Test(timeout = 15000)
+    public void concurrentMigrationsCannotBothAdvanceTheSameVersion() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        CountDownLatch attemptingMigration = new CountDownLatch(1);
+        connection.setAutoCommit(false);
+        try {
+            execute("SELECT advance_schema_version(1)");
+            Future<Boolean> second = executor.submit(() -> {
+                try (Connection other = database.connect(); Statement statement = other.createStatement()) {
+                    statement.execute("SET search_path TO " + schema + ", public");
+                    attemptingMigration.countDown();
+                    try {
+                        statement.execute("SELECT advance_schema_version(1)");
+                        return false;
+                    } catch (SQLException expected) {
+                        return expected.getMessage().contains("expected 1, found 2");
+                    }
+                }
+            });
+            assertTrue(attemptingMigration.await(5, TimeUnit.SECONDS));
+            try {
+                second.get(300, TimeUnit.MILLISECONDS);
+                fail("Concurrent migration should wait for the first transaction");
+            } catch (TimeoutException expected) {
+                // The version row remains locked until the first migration commits.
+            }
+            connection.commit();
+            assertTrue(second.get(5, TimeUnit.SECONDS));
+            assertEquals(2, scalar("SELECT version FROM tinymire_schema_version"));
+        } finally {
+            connection.rollback();
+            connection.setAutoCommit(true);
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
     public void pronounDefaultsMigrationInstallsSeedAndReplacesOnlyGlobalProperty() throws Exception {
         execute(resource("/db/seed-new-world.sql"));
         List<String> expected = List.of(
@@ -100,7 +154,7 @@ public class SchemaIntegrationTest {
             """);
         execute("DELETE FROM object_properties WHERE object_id=(SELECT global_room_id FROM world_settings) "
                 + "AND lower(prop_path)='/_pronoun_defaults'");
-        String migration = resource("/db/pronoun-defaults-migration.sql");
+        String migration = resource("/db/install-pronoun-defaults.sql");
         execute(migration);
         assertEquals(expected, globalPronounDefaults());
         execute("""
@@ -200,7 +254,7 @@ public class SchemaIntegrationTest {
             UPDATE objects SET name='WIZARD' WHERE name='Explorer'
             """);
         try {
-            execute(resource("/db/object-names-migration.sql"));
+            execute(resource("/db/legacy/object-names-migration.sql"));
             fail("Migration must reject existing duplicate persona names");
         } catch (SQLException expected) {
             execute("ROLLBACK");
@@ -212,13 +266,13 @@ public class SchemaIntegrationTest {
         execute("UPDATE objects SET name='Explorer' WHERE dbref=7");
         execute("UPDATE objects SET name='room !bad' WHERE dbref=1");
         try {
-            execute(resource("/db/object-names-migration.sql"));
+            execute(resource("/db/legacy/object-names-migration.sql"));
             fail("Migration must reject invalid existing names");
         } catch (SQLException expected) {
             execute("ROLLBACK");
         }
         execute("UPDATE objects SET name='Start/Limbo' WHERE dbref=1");
-        execute(resource("/db/object-names-migration.sql"));
+        execute(resource("/db/legacy/object-names-migration.sql"));
         assertTransactionFails("UPDATE objects SET name='wizard' WHERE name='Explorer'");
         assertTransactionFails("UPDATE objects SET name='room !bad' WHERE dbref=1");
     }
@@ -336,7 +390,7 @@ public class SchemaIntegrationTest {
                 + "capability_allowed_scopes, capability_definitions");
         execute("DROP FUNCTION trg_check_object_capability_policy()");
         execute("DROP FUNCTION trg_check_capability_scope()");
-        execute(resource("/db/capability-grants-migration.sql"));
+        execute(resource("/db/legacy/capability-grants-migration.sql"));
         assertEquals(5, scalar("SELECT count(*) FROM objects"));
         assertEquals(3, scalar("SELECT count(*) FROM capability_definitions"));
         execute("""
@@ -348,9 +402,9 @@ public class SchemaIntegrationTest {
             INSERT INTO capability_grants (principal_id, capability, scope_kind)
             SELECT id, 'grant.manage', 'GLOBAL' FROM objects WHERE dbref=2
             """);
-        execute(resource("/db/build-capability-migration.sql"));
-        execute(resource("/db/object-capability-policies-migration.sql"));
-            execute(resource("/db/exit-dispatch-capabilities-migration.sql"));
+        execute(resource("/db/legacy/build-capability-migration.sql"));
+        execute(resource("/db/legacy/object-capability-policies-migration.sql"));
+            execute(resource("/db/legacy/exit-dispatch-capabilities-migration.sql"));
         assertEquals(16, scalar("SELECT count(*) FROM capability_flag_effects"));
         assertTransactionFails("""
             INSERT INTO object_capability_policies (object_id, capability)
@@ -381,8 +435,8 @@ public class SchemaIntegrationTest {
                            'room.randomize_exit_ambiguity')
               AND owner_manageable
             """));
-        execute(resource("/db/exit-arguments-migration.sql"));
-        execute(resource("/db/exit-arguments-migration.sql"));
+        execute(resource("/db/legacy/exit-arguments-migration.sql"));
+        execute(resource("/db/legacy/exit-arguments-migration.sql"));
         assertEquals(1, scalar("""
             SELECT count(*) FROM capability_flag_effects
             WHERE flag='HAVEN' AND object_type='EXIT'
@@ -486,7 +540,7 @@ public class SchemaIntegrationTest {
             DROP TABLE script_revisions;
             """);
         createScripts();
-        execute(resource("/db/script-revisions-migration.sql"));
+        execute(resource("/db/legacy/script-revisions-migration.sql"));
         assertEquals(2, scalar("SELECT count(*) FROM scripts WHERE published_revision_id IS NULL"));
         assertEquals(1, scalar("SELECT count(*) FROM scripts WHERE source_code='first draft'"));
         execute("SELECT publish_script((SELECT id FROM objects WHERE dbref=10), 'v1')");
@@ -497,7 +551,7 @@ public class SchemaIntegrationTest {
             UPDATE scripts SET published_revision_id=(SELECT revision_id FROM script_revisions)
             WHERE object_id=(SELECT id FROM objects WHERE dbref=11)
             """);
-        execute(resource("/db/script-revision-deletion-migration.sql"));
+        execute(resource("/db/legacy/script-revision-deletion-migration.sql"));
         execute("SELECT publish_script((SELECT id FROM objects WHERE dbref=10), 'v2')");
         execute("DELETE FROM script_revisions WHERE version_label='v1'");
         assertEquals(1, scalar("SELECT count(*) FROM script_revisions"));
@@ -578,7 +632,7 @@ public class SchemaIntegrationTest {
             SELECT id, '/bad//path', 'STRING', 'invalid' FROM objects WHERE dbref=1
             """);
         try {
-            execute(resource("/db/property-path-migration.sql"));
+            execute(resource("/db/legacy/property-path-migration.sql"));
             fail("Invalid paths must fail migration");
         } catch (SQLException expected) {
             execute("ROLLBACK");
@@ -592,14 +646,14 @@ public class SchemaIntegrationTest {
             SELECT id, '/color', 'STRING', 'two' FROM objects WHERE dbref=1;
             """);
         try {
-            execute(resource("/db/property-path-migration.sql"));
+            execute(resource("/db/legacy/property-path-migration.sql"));
             fail("Conflicting paths must fail migration");
         } catch (SQLException expected) {
             execute("ROLLBACK");
         }
         assertEquals(2, scalar("SELECT count(*) FROM object_properties WHERE object_id=(SELECT id FROM objects WHERE dbref=1)"));
         execute("DELETE FROM object_properties WHERE prop_path='/color'");
-        execute(resource("/db/property-path-migration.sql"));
+        execute(resource("/db/legacy/property-path-migration.sql"));
         assertTransactionFails("""
             INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
             SELECT id, '/color', 'STRING', 'duplicate' FROM objects WHERE dbref=1

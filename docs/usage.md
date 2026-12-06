@@ -118,16 +118,14 @@ configuration must exist. Without a second argument, the database path is
 
 This is a small, deliberately unsafe prototype, not a way to host a real
 world. **Use a separate disposable PostgreSQL database and synthetic data
-only. Never apply the following scripts to an imported or existing world.**
+only. Never apply the initialization scripts to an imported or existing world.**
 The seed and fixture accounts have locked placeholder passwords.
 
 Create an empty disposable PostgreSQL 18 database and a separate account with
 the required privileges. Configure a separate database properties file for
 it as described above; do not overwrite the configuration for a real world.
-The typed-property schema replaces the earlier JSON-only schema and there is
-no migration from the JSON-only schema. Such a database must be recreated or
-replaced with a new empty disposable database; do not apply `schema.sql`
-over it. Earlier typed-property databases can instead use the migration below.
+Do not apply `schema.sql` over an existing database. Older schemas that do
+not match the current schema must be recreated.
 With `psql` connected to that disposable database, run from the project root:
 
 ```sh
@@ -166,199 +164,20 @@ The old `experimentalWorld` server setting is no longer used and must be
 removed from existing configuration files; the database-backed world is now
 the only mode. `maxClients` can be greater than one.
 
-### Existing typed-property test databases
-
-Property paths now require a leading slash, no repeated or trailing slashes
-or colons, and case-insensitive uniqueness per object. For an existing
-disposable database created with the earlier **typed-property** schema,
-either recreate it with the current scripts above, or apply this migration
-once before using the property commands:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/property-path-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-The migration does not rewrite data: it fails and rolls back if any path is
-invalid or two paths on an object differ only by case. Resolve such conflicts
-deliberately before retrying. It does not migrate the older JSON-only schema.
-Never apply it to a real world or shared database.
-
-Earlier disposable databases without script revision storage also need the
-following one-time migration, independently of the property-path migration:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/script-revisions-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-It preserves existing script source and language as drafts and leaves every
-script unpublished. After applying it, or if your disposable database already
-has the earlier revision storage, apply this additional migration once:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/script-revision-deletion-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-The second migration permits deletion of non-current revisions while
-protecting the published revision. Neither migration runs automatically.
-Do not apply them to a real world or shared database.
-
-Existing disposable databases also need the Lua language value before enabling
-Lua. Run this separately from transactions that use the new enum value:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/lua-language-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-Earlier disposable databases also need the one-time capability migration:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/capability-grants-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-This adds the capability catalog and active-grant tables; it does not run
-automatically. Do not apply it to a real world or shared database.
-See [`@capability`](builtin-commands.md#capability) for administration.
-
-Existing disposable databases also need property grant storage:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/property-grants-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-Apply it after the capability and object-policy migrations. New schemas include
-it. The migration adds grant, delegation, audit, and ownership-transfer
-handling; it does not run automatically.
-
-Databases that already have property grant storage also need:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/invoker-property-grants-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-Apply this after the property grant migration. It preserves existing grants,
-delegations and history; new schemas already include invoker-scoped grants.
-
-Existing disposable databases also need type-default storage:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/object-type-defaults-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-Apply it after the invoker property-grant migration. It preserves existing
-grants and policies and creates no defaults.
-
-Existing disposable databases also need general capability auditing:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/capability-audit-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-Apply it after the object-type defaults migration. Existing grants, policies,
-defaults, and relevant flags are recorded as baseline snapshots, not as
-newly issued grants.
-
-Existing disposable databases also need exit-owner execution storage:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/exit-owner-execution-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-Apply it after the capability audit migration. Existing exits remain in
-script-owner mode and existing revisions are not eligible for exit-owner mode.
-
-Earlier typed-property test databases also need the login-lockout tables:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/login-lockouts-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-This migration does not set passwords and does not run automatically.
-
-Databases that already have capability grants also need the builder capability
-migration before starting this version:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/build-capability-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-New schemas include it. To allow Explorer to build in a disposable fixture,
-connect as Wizard and use `@capability #grant Explorer=build.create global`
-or `@set Explorer=BUILDER`; neither permits editing other people's objects.
-
-After the builder migration, earlier disposable databases also need the
-object policy and flag mapping migration:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/object-capability-policies-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-New schemas include it; the server checks for the required tables at startup.
-
-Existing databases also need the exit-dispatch capabilities migration:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/exit-dispatch-capabilities-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-Apply it after the object policy migration. It adds exit priority, built-in
-override, and room ambiguity capabilities; it does not change existing grants.
-New schemas already include these capability definitions.
-
-Existing databases also need the exit-arguments migration, applied after the
-object policy migration:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/exit-arguments-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-It adds the owner-manageable exit argument policy and HAVEN mapping; it does
-not run automatically. New schemas include both, and startup verifies them.
-
-Existing disposable databases need the Lua library capability migration before
-enabling Lua, applied after the object policy migration:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/lua-library-capabilities-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-New schemas include these capabilities. Rebuild the native Lua shim after
-updating the server so its module callback is available.
-
-Existing databases also need the registration policy migration, applied after
-the object policy migration:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/registration-environment-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-New schemas include the policy and ownership-transfer trigger. Rebuild the
-Lua shim after updating to use named library imports and object matching.
-
-Existing databases also need the object-name migration:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/object-names-migration.sql YOUR_DISPOSABLE_DATABASE
-```
-
-It fails atomically if existing names violate the legacy syntax or persona
-name rules, or if persona names collide case-insensitively. Inspect and
-resolve such names before applying it; it does not rename imported objects.
-New schemas already include these constraints. The server verifies their
-presence at startup.
+### Installing pronoun defaults
 
 To install the current pronoun defaults on an existing disposable world:
 
 ```sh
-psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/pronoun-defaults-migration.sql YOUR_DISPOSABLE_DATABASE
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/install-pronoun-defaults.sql YOUR_DISPOSABLE_DATABASE
 ```
 
-This optional migration replaces any existing `/_pronoun_defaults` property
-on the configured global environment, including customized values of any
-type (path matching is case-insensitive). Save customizations first if needed.
-It creates the property if absent and fails if the global environment is not
-configured. It does not alter properties on other objects or run automatically;
-reapplying it replaces subsequent edits again. Without the property, the
-server uses the same built-in defaults.
+This optional, repeatable data operation replaces any existing
+`/_pronoun_defaults` property on the configured global environment, including
+customized values of any type (path matching is case-insensitive). Save
+customizations first if needed. It fails if the global environment is not
+configured and does not alter properties on other objects. Without the
+property, the server uses the same built-in defaults.
 
 The read-only `examine` command shows object details, or lists properties
 using TinyMUCK-style patterns:
@@ -472,9 +291,8 @@ By default the server reads `server.properties` in its working directory;
 an alternate server configuration is the first launch argument, as described
 above. Relative library paths are resolved relative to that server
 configuration file, not the working directory. Restart the server after
-changing the setting. Existing disposable databases created before Lua was
-added also need the [Lua language migration](#setting-up-a-disposable-world).
-Keep the generated `LUA-LICENSE` beside the native library when distributing it.
+changing the setting. Keep the generated `LUA-LICENSE` beside the native
+library when distributing it.
 An invalid or missing configured library fails startup; omitting the setting
 leaves JavaScript available. The executable JAR enables native access through
 its manifest; classpath-based launches need

@@ -59,6 +59,28 @@ final class ExperimentalWorld implements World {
                         LIMIT 0
                         """)) {
             statement.executeQuery().close();
+            try (PreparedStatement versionTable = connection.prepareStatement("""
+                    SELECT to_regclass('tinymire_schema_version') =
+                           to_regclass(format('%I.tinymire_schema_version', n.nspname))
+                    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                    WHERE c.oid='objects'::regclass
+                    """);
+                    ResultSet rows = versionTable.executeQuery()) {
+                if (!rows.next() || !rows.getBoolean(1)) {
+                    throw new SQLException("Missing schema version; expected version 1");
+                }
+            }
+            try (PreparedStatement version = connection.prepareStatement(
+                    "SELECT version FROM tinymire_schema_version WHERE singleton");
+                    ResultSet rows = version.executeQuery()) {
+                if (!rows.next()) {
+                    throw new SQLException("Missing schema version row; expected version 1");
+                }
+                int actual = rows.getInt(1);
+                if (actual != 1) {
+                    throw new SQLException("Unsupported schema version " + actual + "; expected version 1");
+                }
+            }
             try (PreparedStatement auth = connection.prepareStatement("""
                     SELECT f.address, f.persona_id, f.failed_at, b.address, b.expires_at,
                            l.persona_id, l.expires_at
@@ -71,7 +93,7 @@ final class ExperimentalWorld implements World {
                     WHERE d.name='build.create' AND s.scope_kind='GLOBAL'
                     """); ResultSet rows = capability.executeQuery()) {
                 if (!rows.next()) {
-                    throw new SQLException("Missing build.create capability; apply build-capability-migration.sql");
+                    throw new SQLException("Missing build.create capability; schema does not match the current version");
                 }
             }
             try (PreparedStatement policies = connection.prepareStatement("""
@@ -82,7 +104,7 @@ final class ExperimentalWorld implements World {
                              AND attname='owner_manageable' AND NOT attisdropped)
                     """); ResultSet rows = policies.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing object capability policies; apply object-capability-policies-migration.sql");
+                    throw new SQLException("Missing object capability policies; schema does not match the current version");
                 }
             }
             try (PreparedStatement propertyGrants = connection.prepareStatement("""
@@ -106,7 +128,7 @@ final class ExperimentalWorld implements World {
                            AND tgname='prevent_property_grant_delegation_update' AND NOT tgisinternal)
                     """); ResultSet rows = propertyGrants.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing property grants; apply property-grants-migration.sql");
+                    throw new SQLException("Missing property grants; schema does not match the current version");
                 }
             }
             try (PreparedStatement invokerGrants = connection.prepareStatement("""
@@ -115,7 +137,7 @@ final class ExperimentalWorld implements World {
                           AND attname='invoker_script_id' AND NOT attisdropped)
                     """); ResultSet rows = invokerGrants.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing invoker property grants; apply invoker-property-grants-migration.sql");
+                    throw new SQLException("Missing invoker property grants; schema does not match the current version");
                 }
             }
             try (PreparedStatement defaults = connection.prepareStatement("""
@@ -136,7 +158,7 @@ final class ExperimentalWorld implements World {
                            AND tgname='prevent_property_type_default_update' AND NOT tgisinternal)
                     """); ResultSet rows = defaults.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing object type defaults; apply object-type-defaults-migration.sql");
+                    throw new SQLException("Missing object type defaults; schema does not match the current version");
                 }
             }
             try (PreparedStatement audit = connection.prepareStatement("""
@@ -153,7 +175,7 @@ final class ExperimentalWorld implements World {
                          AND tgname='audit_object_capability_type_default' AND NOT tgisinternal)
                     """); ResultSet rows = audit.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing capability audit; apply capability-audit-migration.sql");
+                    throw new SQLException("Missing capability audit; schema does not match the current version");
                 }
             }
             try (PreparedStatement authority = connection.prepareStatement("""
@@ -169,7 +191,7 @@ final class ExperimentalWorld implements World {
                               AND tgname='after_change_exit_authority_owner' AND NOT tgisinternal)
                     """); ResultSet rows = authority.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing exit authority; apply exit-owner-execution-migration.sql");
+                    throw new SQLException("Missing exit authority; schema does not match the current version");
                 }
             }
             try (PreparedStatement dispatchCapabilities = connection.prepareStatement("""
@@ -182,7 +204,7 @@ final class ExperimentalWorld implements World {
                         OR (d.name='room.randomize_exit_ambiguity' AND d.principal_type='ROOM'))
                     """); ResultSet rows = dispatchCapabilities.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing exit dispatch capabilities; apply exit-dispatch-capabilities-migration.sql");
+                    throw new SQLException("Missing exit dispatch capabilities; schema does not match the current version");
                 }
             }
             try (PreparedStatement argumentsCapability = connection.prepareStatement("""
@@ -195,7 +217,7 @@ final class ExperimentalWorld implements World {
                         AND f.flag='HAVEN' AND f.object_type='EXIT' AND f.effect='PUBLIC_OBJECT')
                     """); ResultSet rows = argumentsCapability.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing exit argument capability; apply exit-arguments-migration.sql");
+                    throw new SQLException("Missing exit argument capability; schema does not match the current version");
                 }
             }
             try (PreparedStatement registrations = connection.prepareStatement("""
@@ -210,7 +232,7 @@ final class ExperimentalWorld implements World {
                           AND NOT tgisinternal)
                     """); ResultSet rows = registrations.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing registration environment policy; apply registration-environment-migration.sql");
+                    throw new SQLException("Missing registration environment policy; schema does not match the current version");
                 }
             }
             try (PreparedStatement names = connection.prepareStatement("""
@@ -224,7 +246,7 @@ final class ExperimentalWorld implements World {
                           AND i.indisunique AND i.indisvalid)
                     """); ResultSet rows = names.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing object name constraints; apply object-names-migration.sql");
+                    throw new SQLException("Missing object name constraints; schema does not match the current version");
                 }
             }
             if (lua != null) {
@@ -233,7 +255,7 @@ final class ExperimentalWorld implements World {
                           WHERE enumtypid='script_language_enum'::regtype AND enumlabel='LUA')
                         """); ResultSet rows = language.executeQuery()) {
                     if (!rows.next() || !rows.getBoolean(1)) {
-                        throw new SQLException("Missing Lua language; apply lua-language-migration.sql");
+                        throw new SQLException("Missing Lua language; schema does not match the current version");
                     }
                 }
                 try (PreparedStatement capabilities = connection.prepareStatement("""
@@ -246,7 +268,7 @@ final class ExperimentalWorld implements World {
                                 AND s.scope_kind='OBJECT'))
                         """); ResultSet rows = capabilities.executeQuery()) {
                     if (!rows.next() || !rows.getBoolean(1)) {
-                        throw new SQLException("Missing Lua library capabilities; apply lua-library-capabilities-migration.sql");
+                        throw new SQLException("Missing Lua library capabilities; schema does not match the current version");
                     }
                 }
             }

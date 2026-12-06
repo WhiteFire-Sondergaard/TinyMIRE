@@ -342,8 +342,8 @@ from nearest to farthest. An ancestor is eligible when it has the same owner
 or has the public
 `registration.environment` object policy. A grant manager can approve or
 revoke this policy using `@capability #objectgrant` or `#objectrevoke`;
-approval is removed when the object's owner changes. New-world setup and the
-migration approve the configured global environment initially; after an owner
+approval is removed when the object's owner changes. New-world setup
+approves the configured global environment initially; after an owner
 change it must be approved again. A selected invalid or
 dangling reference is an error, not a reason to try a more distant registry.
 

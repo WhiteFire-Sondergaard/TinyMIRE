@@ -49,7 +49,31 @@ legacy display dbrefs, map relationships to UUIDs, create user accounts for
 personas, and populate world settings. It does not exist yet. Base and detail
 rows need to be created within the same transaction because of the deferred
 checks described below. Legacy credential and account-claiming procedures,
-import verification, migration/versioning, and rollback remain open.
+import verification and rollback remain open.
+
+### Schema versioning
+
+The current schema is version 1. `tinymire_schema_version` stores a single
+version row, and startup rejects a missing or unsupported version. Retired
+migrations are test fixtures only; recreate older disposable databases.
+
+Future schema migrations must each advance exactly one version and execute
+entirely in one transaction. For example, a migration from 1 to 2 starts:
+
+```sql
+BEGIN;
+SELECT advance_schema_version(1);
+-- Apply the version 2 schema changes here.
+COMMIT;
+```
+
+The function atomically checks and advances the version, locking the row
+until transaction completion. A wrong or missing version raises an error;
+failed changes roll back the version update too. Run scripts with
+`psql -X -v ON_ERROR_STOP=1` and do not split the transaction. Migrations
+must not use operations that cannot be completed in that transaction. Update
+`schema.sql`, its initial version, and the server's expected version whenever
+adding a migration. No migration runner is implemented.
 
 ## Base objects and relationships
 
@@ -160,7 +184,7 @@ with default changes using the same advisory authorization lock.
 defaults, and relevant flag changes, with stable source IDs, actor and issuer
 UUIDs when known, and snapshots. Issuer deletion clears active metadata but
 not history. Triggers record automatic removals and metadata changes; their
-actor may be unknown. A one-time migration records existing rows and flags as
+actor may be unknown. A retired migration recorded existing rows and flags as
 baselines, without inventing their earlier history. Direct SQL writers must
 set the transaction-local `tinymire.capability_actor` if actor attribution is
 known, and coordinate using the authorization lock. History has no automatic
@@ -255,9 +279,7 @@ have dedicated indexes.
 Paths have one leading slash, no repeated or trailing slashes, no colon, and
 at least one component. A unique index enforces case-insensitive full-path
 identity per object. Command input normalizes slashes and matches names
-case-insensitively while retaining stored spelling. See [usage](usage.md) for
-the one-time migration from the earlier typed-property schema; it rejects
-invalid or colliding paths rather than changing data.
+case-insensitively while retaining stored spelling.
 
 A `REFERENCE` stores a target UUID, not a reusable dbref. A trigger checks
 that a newly assigned target exists and locks it until the transaction ends.
@@ -274,8 +296,7 @@ Registrations use `REFERENCE` properties under `/_reg`; an invalid or dangling
 entry blocks fallback to another registry. The public
 `registration.environment` policy marks an approved environment registry.
 An object-owner update removes that policy in the same transaction. New-world
-seeding and the registration migration initially approve the configured global
-environment; see [usage](usage.md) for the migration.
+seeding initially approves the configured global environment.
 
 References embedded in JSON are not checked or tracked, and numeric dbrefs
 inside JSON must not be treated as stable internal identities. Legacy
@@ -285,7 +306,7 @@ language interoperability remain undecided.
 New-world seeding places the editable pronoun defaults array at
 `/_pronoun_defaults` on the global environment. Existing worlds without this
 property use built-in defaults; see [Lua](lua.md#pronouns). An optional
-[migration](usage.md#setting-up-a-disposable-world) installs the current
+[data operation](usage.md#installing-pronoun-defaults) installs the current
 defaults on an existing world's global environment, replacing that property.
 
 ## Dbref allocation and movement order
@@ -384,5 +405,5 @@ them; no such protection is currently wired into the starter.
   protected-object rules; direct SQL is not a safe replacement for a complete
   world service.
 - The new-world seed and existing lifecycle rules are experimental and may
-  change. Migration/versioning, backup, recovery, concurrent policy checks,
+  change. Backup, recovery, concurrent policy checks,
   and real-world import verification need a separate design.

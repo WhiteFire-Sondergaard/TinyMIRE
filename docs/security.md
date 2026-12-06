@@ -174,8 +174,8 @@ For ordinary `$name` matching, the search is:
 
 The configured global environment is not a separate unconditional fallback
 for ordinary matching: it is considered only if reached in that chain and
-eligible under the same rules. New-world seeding and the migration initially
-approve it. Only a grant manager or unquelled WIZARD can manage a public
+eligible under the same rules. New-world seeding initially approves it. Only
+a grant manager or unquelled WIZARD can manage a public
 `registration.environment` policy on a room or thing; owning the object is
 not sufficient. An ownership change revokes that object's approval in the
 same transaction, including for the global environment. It must be explicitly

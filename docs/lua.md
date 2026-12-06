@@ -366,7 +366,7 @@ replaces them entirely. A non-array, non-string entry, duplicate alias,
 missing fallback, empty alias/form, or wrong number of forms raises an error.
 Aliases and forms cannot contain the delimiters; surrounding whitespace is
 trimmed. Changes take effect on the next call. Existing worlds can install
-these defaults using the [migration](usage.md#setting-up-a-disposable-world).
+these defaults using the [data operation](usage.md#installing-pronoun-defaults).
 
 The defaults JSON text and each input, result, relevant STRING property, and
 object name are limited to 64 KiB of UTF-8; the array is limited to 512
@@ -969,8 +969,7 @@ They are not comprehensive differential, fuzz, or data-race testing.
 
 ### Server touchpoints
 
-* `World.ScriptLanguage` and `script_language_enum` include `LUA`; existing
-  disposable databases need the separate migration in [usage](usage.md).
+* `World.ScriptLanguage` and `script_language_enum` include `LUA`.
   `ExperimentalWorld.move` dispatches on the pinned revision's language,
   retaining the existing transaction-lock and authorization order.
 * `ScriptExecutionCoordinator` owns admission, the wall deadline and the

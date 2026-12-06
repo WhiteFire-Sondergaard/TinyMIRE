@@ -100,6 +100,19 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test
+    public void startupRejectsMissingAndUnsupportedSchemaVersions() throws Exception {
+        execute(admin, "UPDATE tinymire_schema_version SET version=2");
+        assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
+                .contains("Unsupported schema version 2"));
+        execute(admin, "DELETE FROM tinymire_schema_version");
+        assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
+                .contains("Missing schema version row"));
+        execute(admin, "DROP TABLE tinymire_schema_version");
+        assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
+                .contains("Missing schema version; expected version 1"));
+    }
+
+    @Test
     public void wizardAlertEligibilityIncludesQuelledWizards() throws Exception {
         loadFixture();
         UUID wizard = objectId("Wizard");
@@ -223,8 +236,8 @@ public class ExperimentalWorldIntegrationTest {
                 DELETE FROM capability_definitions WHERE name='registration.environment';
                 """);
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("registration-environment-migration.sql"));
-        execute(admin, resource("/db/registration-environment-migration.sql"));
+                .contains("Missing registration environment policy"));
+        execute(admin, resource("/db/legacy/registration-environment-migration.sql"));
         world.verify();
     }
 
@@ -285,7 +298,7 @@ public class ExperimentalWorldIntegrationTest {
             world.verify();
             fail("Missing persona name uniqueness must prevent startup");
         } catch (SQLException expected) {
-            assertTrue(expected.getMessage().contains("object-names-migration.sql"));
+            assertTrue(expected.getMessage().contains("Missing object name constraints"));
         }
     }
 
@@ -296,9 +309,9 @@ public class ExperimentalWorldIntegrationTest {
             world.verify();
             fail("Missing exit argument flag mapping must prevent startup");
         } catch (SQLException expected) {
-            assertTrue(expected.getMessage().contains("exit-arguments-migration.sql"));
+            assertTrue(expected.getMessage().contains("Missing exit argument capability"));
         }
-        execute(admin, resource("/db/exit-arguments-migration.sql"));
+        execute(admin, resource("/db/legacy/exit-arguments-migration.sql"));
         world.verify();
     }
 
@@ -605,8 +618,8 @@ public class ExperimentalWorldIntegrationTest {
         world.capabilityCommand(wizard, "typeobjectgrant", "ROOM", "room.parent *");
         world.changeFlag(wizard, FlagCommand.parse("Explorer=BUILDER"));
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("capability-audit-migration.sql"));
-        execute(admin, resource("/db/capability-audit-migration.sql"));
+                .contains("Missing capability audit"));
+        execute(admin, resource("/db/legacy/capability-audit-migration.sql"));
         world.verify();
         List<String> history = world.capabilityCommand(wizard, "audit", wizard.toString(), "");
         assertTrue(history.stream().anyMatch(line -> line.startsWith("PRINCIPAL BASELINE ")));
@@ -1092,8 +1105,8 @@ public class ExperimentalWorldIntegrationTest {
                 DROP FUNCTION check_capability_type_default();
                 """);
         SQLException missing = assertThrows(SQLException.class, () -> world.verify());
-        assertTrue(missing.getMessage().contains("property-grants-migration.sql"));
-        execute(admin, resource("/db/property-grants-migration.sql"));
+        assertTrue(missing.getMessage().contains("Missing property grants"));
+        execute(admin, resource("/db/legacy/property-grants-migration.sql"));
         execute(admin, """
                 INSERT INTO property_access_grants (target_id, recipient_id, operation, prop_path, subtree,
                     restricted, granted_by)
@@ -1103,14 +1116,14 @@ public class ExperimentalWorldIntegrationTest {
                 SELECT id, 'GLOBAL', 'ANY', 'READ', '/_old', true, false, id FROM objects WHERE name='Wizard';
                 """);
         SQLException old = assertThrows(SQLException.class, () -> world.verify());
-        assertTrue(old.getMessage().contains("invoker-property-grants-migration.sql"));
-        execute(admin, resource("/db/invoker-property-grants-migration.sql"));
+        assertTrue(old.getMessage().contains("Missing invoker property grants"));
+        execute(admin, resource("/db/legacy/invoker-property-grants-migration.sql"));
         SQLException missingDefaults = assertThrows(SQLException.class, () -> world.verify());
-        assertTrue(missingDefaults.getMessage().contains("object-type-defaults-migration.sql"));
-        execute(admin, resource("/db/object-type-defaults-migration.sql"));
+        assertTrue(missingDefaults.getMessage().contains("Missing object type defaults"));
+        execute(admin, resource("/db/legacy/object-type-defaults-migration.sql"));
         SQLException missingAudit = assertThrows(SQLException.class, () -> world.verify());
-        assertTrue(missingAudit.getMessage().contains("capability-audit-migration.sql"));
-        execute(admin, resource("/db/capability-audit-migration.sql"));
+        assertTrue(missingAudit.getMessage().contains("Missing capability audit"));
+        execute(admin, resource("/db/legacy/capability-audit-migration.sql"));
         world.verify();
         assertTrue(new ExperimentalAuthorization().allowsProperty(admin, actor(), objectId("Wizard"),
                 "/@old", "read_property"));
@@ -1248,9 +1261,9 @@ public class ExperimentalWorldIntegrationTest {
             world.verify();
             fail("Startup must report the missing builder capability");
         } catch (SQLException expected) {
-            assertTrue(expected.getMessage().contains("build-capability-migration.sql"));
+            assertTrue(expected.getMessage().contains("Missing build.create capability"));
         }
-        execute(admin, resource("/db/build-capability-migration.sql"));
+        execute(admin, resource("/db/legacy/build-capability-migration.sql"));
         execute(admin, """
             INSERT INTO capability_flag_effects VALUES ('BUILDER', 'PERSONA', 'build.create', 'PRINCIPAL')
             """);
@@ -1264,7 +1277,7 @@ public class ExperimentalWorldIntegrationTest {
             world.verify();
             fail("Startup must report the missing object policy migration");
         } catch (SQLException expected) {
-            assertTrue(expected.getMessage().contains("object-capability-policies-migration.sql"));
+            assertTrue(expected.getMessage().contains("Missing object capability policies"));
         }
     }
 
@@ -2508,9 +2521,9 @@ public class ExperimentalWorldIntegrationTest {
                 ServerConfig.AuthenticationConfig.defaults(),
                 new ServerConfig.ScriptConfig(1, 10, Path.of(nativeLibrary)));
         assertTrue(assertThrows(SQLException.class, enabled::verify).getMessage()
-                .contains("lua-library-capabilities-migration.sql"));
-        execute(admin, resource("/db/lua-library-capabilities-migration.sql"));
-        execute(admin, resource("/db/lua-library-capabilities-migration.sql"));
+                .contains("Missing Lua library capabilities"));
+        execute(admin, resource("/db/legacy/lua-library-capabilities-migration.sql"));
+        execute(admin, resource("/db/legacy/lua-library-capabilities-migration.sql"));
         enabled.verify();
     }
 
@@ -2639,9 +2652,9 @@ public class ExperimentalWorldIntegrationTest {
         ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(1, 10, Path.of(library)));
         SQLException failure = assertThrows(SQLException.class, enabled::verify);
-        assertTrue(failure.getMessage().contains("lua-language-migration.sql"));
-        execute(admin, resource("/db/lua-language-migration.sql"));
-        execute(admin, resource("/db/lua-language-migration.sql"));
+        assertTrue(failure.getMessage().contains("Missing Lua language"));
+        execute(admin, resource("/db/legacy/lua-language-migration.sql"));
+        execute(admin, resource("/db/legacy/lua-language-migration.sql"));
         enabled.verify();
         try (Statement statement = admin.createStatement();
                 ResultSet rows = statement.executeQuery("SELECT 'LUA'::script_language_enum::text")) {
@@ -3105,8 +3118,8 @@ public class ExperimentalWorldIntegrationTest {
                 ALTER TABLE script_revisions DROP COLUMN delegated_publisher;
                 """);
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("exit-owner-execution-migration.sql"));
-        execute(admin, resource("/db/exit-owner-execution-migration.sql"));
+                .contains("Missing exit authority"));
+        execute(admin, resource("/db/legacy/exit-owner-execution-migration.sql"));
         world.verify();
         assertEquals(List.of("Exit authority: script-owner."),
                 world.scriptCommand(wizard, "authority", "#" + exit, ""));
@@ -3534,7 +3547,7 @@ public class ExperimentalWorldIntegrationTest {
         } catch (SQLException expected) {
             assertTrue(expected.getMessage().contains("login_"));
         }
-        execute(admin, resource("/db/login-lockouts-migration.sql"));
+        execute(admin, resource("/db/legacy/login-lockouts-migration.sql"));
         world.verify();
     }
 

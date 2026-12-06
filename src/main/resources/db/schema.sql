@@ -30,6 +30,26 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS citext;
 
+CREATE TABLE tinymire_schema_version (
+    singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    version INTEGER NOT NULL CHECK (version >= 1)
+);
+INSERT INTO tinymire_schema_version (version) VALUES (1);
+
+CREATE FUNCTION advance_schema_version(expected_version INTEGER) RETURNS VOID AS $$
+DECLARE
+    actual_version INTEGER;
+BEGIN
+    UPDATE tinymire_schema_version SET version = version + 1
+    WHERE singleton AND version = expected_version;
+    IF NOT FOUND THEN
+        SELECT version INTO actual_version FROM tinymire_schema_version WHERE singleton;
+        RAISE EXCEPTION 'Schema version mismatch: expected %, found %',
+            expected_version, COALESCE(actual_version::TEXT, 'missing');
+    END IF;
+END;
+$$ LANGUAGE plpgsql;
+
 -- ============================================================================
 -- 1. Core Enumerations
 -- ============================================================================
