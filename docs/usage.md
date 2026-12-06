@@ -219,6 +219,16 @@ This adds the capability catalog and active-grant tables; it does not run
 automatically. Do not apply it to a real world or shared database.
 See [`@capability`](builtin-commands.md#capability) for administration.
 
+Existing disposable databases also need property grant storage:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/property-grants-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+Apply it after the capability and object-policy migrations. New schemas include
+it. The migration adds grant, delegation, audit, and ownership-transfer
+handling; it does not run automatically.
+
 Earlier typed-property test databases also need the login-lockout tables:
 
 ```sh

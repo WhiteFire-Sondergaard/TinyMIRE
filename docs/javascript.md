@@ -47,7 +47,8 @@ text. In particular, do not convert large integers to JavaScript `Number`
 when exactness matters.
 
 The script runs as its **owner**, not as the invoking administrator or exit
-owner. Each read checks the owner's current activity and property permission;
+owner. Each read checks the owner's current activity and property permissions,
+including grants to the script;
 private and hidden property access may therefore be denied even to a script
 invoked by a WIZARD. Denial and invalid arguments throw catchable exceptions;
 database failures are logged and exposed as `Unable to read property.`

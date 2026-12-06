@@ -184,7 +184,8 @@ Handles are protected userdata; their `id` is a canonical UUID string.
 Possessing one does not grant access. `object:prop_read(path, default)` returns
 the native value or the supplied default when absent (otherwise `nil`). An
 empty string, zero or false is present. Reads and mutations check the script
-owner's current authority, not the invoker's. Denials raise a catchable
+owner's current authority and grants to the script, not the invoker's authority.
+Approved libraries use the top-level script's grants. Denials raise a catchable
 `Property access denied.` error. The old `:property()` method is removed.
 
 `object:prop_env(path)` searches the starting object, then ancestor rooms in
@@ -192,8 +193,9 @@ location order, skipping intermediate non-room containers. It returns the first
 readable property's native value and its source object handle, or `nil, nil`
 when no readable value exists. Inaccessible candidates are skipped; invalid
 paths and database failures raise errors. Empty strings, zero and false count
-as values. The lookup uses the script owner's current permissions, not the
-invoker's. It checks up to 256 objects in the location chain; cycles and longer
+as values. The lookup uses the script owner's current permissions and grants
+to the script, not the invoker's authority. It checks up to 256 objects in the
+location chain; cycles and longer
 chains raise errors. A source handle does not grant further access.
 
 Property strings, 64-bit integers, finite floats and booleans become Lua
@@ -357,7 +359,7 @@ an error for other failures. `object:prop_exists(path)` tests for a value, not
 an implicit directory, and `object:prop_type(path)` returns its type or `nil`
 when absent. Both raise an error on denial. These metadata operations do not
 fetch the property value and do not grant permission to a subsequent read.
-They use the same path normalization and owner authority as `:prop_read()`.
+They use the same path normalization and authorization as `:prop_read()`.
 Rebuild the Lua native shim when updating to this API: its property callback
 ABI changed, and an older shim is rejected at load time.
 
@@ -377,8 +379,8 @@ including a final `**` for recursive `prop_find` searches. In
 no trailing directory marker, are ordered by case-folded tree components, and
 use the tree's retained spelling. Empty results are tagged array tables.
 Listings filter inaccessible paths; a directly requested inaccessible
-directory raises an error. Permission checks use the script owner, and each
-call observes current permissions.
+directory raises an error. Permission checks use the script owner and grants to
+the script, and each call observes current permissions.
 
 For these experimental searches, patterns are limited to 512 UTF-16 code
 units total and 128 per component, with at most 128 path components. The

@@ -17,6 +17,10 @@ final class CapabilityGrants {
 
     static List<String> command(Connection connection, UUID actor, String option, String principal,
             String argument, WorldAuthorization authorization) throws SQLException {
+        if (List.of("propgrant", "proprevoke", "proplist", "propdelegate", "propundelegate",
+                "propdelegations", "propaudit").contains(option)) {
+            return PropertyGrants.command(connection, actor, option, principal, argument, authorization);
+        }
         if (option.equals("catalog")) {
             if (!principal.isEmpty() || !argument.isEmpty()) {
                 throw new IllegalArgumentException("Use @capability #catalog.");

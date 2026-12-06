@@ -539,6 +539,13 @@ as described in the [JavaScript](javascript.md#current-experimental-api) and
 @capability #objectgrant <object>=<capability> <principal|*>
 @capability #objectrevoke <object>=<capability> <principal|*>
 @capability #objectlist <object>[=<offset>]
+@capability #propgrant <object>=<read|write> <recipient|*> <exact|tree> <path>
+@capability #proprevoke <grant-uuid>
+@capability #proplist <object>[=<offset>]
+@capability #propdelegate <persona>=<read|write> <target-scope> <recipient-scope> <exact|tree> <normal|restricted> <path>
+@capability #propundelegate <delegation-uuid>
+@capability #propdelegations <persona>[=<offset>]
+@capability #propaudit <issuer-uuid|persona>[=<offset>]
 ```
 
 Object matching is the same as `examine`. Scopes are `global`,
@@ -583,6 +590,45 @@ lists explicit object policies, not flag effects or direct principal grants;
 its visibility and 50-item pagination follow the existing grant-list rules.
 `#check` evaluates all
 applicable sources. Removing one source does not remove another.
+
+Property grants apply to one target, a named non-USER recipient or `*`, one
+operation, and either a value (`exact`) or its value and descendants (`tree`).
+A tree path of `/` covers all paths. Matching is case-insensitive and uses
+path-component boundaries. Property grants are additive; revocation does not
+remove independent authority. Issuing a grant or delegation returns its UUID
+for later revocation. Selectors in the argument fields are single tokens;
+use dbrefs or UUID references for names containing spaces.
+
+An object controller can issue grants on that object that exclude `@` paths
+and, for writes, `~` paths, even when they occur below a granted subtree.
+A grant manager can issue grants including those paths. A manager can also
+delegate property-grant issuance and revocation to a persona. Target scopes
+are `object:<object>`, `type:<object-type>`, or `global`; recipient scopes are
+`object:<object>`, `type:<object-type>`, `*` (public grants), or `any` (named
+and public grants). Eligible types exclude USER. `normal` delegates only
+non-restricted paths; `restricted` includes wizard-restricted paths. A delegate
+may revoke grants in scope, including grants issued by others, but cannot
+delegate further without independent grant-management authority.
+
+For example:
+
+```text
+@capability #propdelegate Explorer=read type:ROOM type:SCRIPT tree normal /_weather
+@capability #propgrant #42=read #99 tree /_weather
+@capability #proplist #42
+@capability #proprevoke 01234567-89ab-cdef-0123-456789abcdef
+@capability #propaudit Explorer
+```
+
+Grant managers and controllers can list a target's grants; scoped delegates
+see only grants they may revoke. Listing examines at most 4,096 grants and
+returns at most 50 at a time. Managers can list delegations for a persona and
+search audit history by issuing persona or stable UUID, including deleted
+issuers. Personas can list their own delegations. Revoking a delegation leaves
+existing grants intact. Target or named-recipient ownership transfer revokes
+affected grants and object-specific delegations; transferring a delegate revokes
+their delegations. Audit snapshots do not always identify the actor of automatic
+revocations.
 
 `script.approved_library` accepts only public (`*`) object policies, not
 principal grants. A persona with `script.approve_library` for a script may

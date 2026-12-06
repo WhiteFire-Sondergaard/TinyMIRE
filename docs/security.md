@@ -286,7 +286,7 @@ boundary.
 
 ### Property access
 
-Each path component's first character determines its protection; the most
+The baseline rules use each path component's first character; the most
 restrictive component governs the path:
 
 | Prefix | Read | Write |
@@ -298,7 +298,8 @@ restrictive component governs the path:
 
 For example, `/public/_private` is private, and `/_private/~visible` is
 private to read and wizard-only to write. The `.`, `_`, and `%` designations
-are legacy conventions; narrow delegated access is deferred. Subtree deletion
+are legacy conventions. Explicit property grants can add narrowly scoped
+exceptions. Subtree deletion
 or clearing is denied atomically if any affected property is not writable.
 Listings filter inaccessible paths and counts. Room `look` intentionally
 displays `/_/desc` as a description without exposing it through direct
@@ -318,19 +319,22 @@ unreadable sources and fail atomically if a selected path cannot be written.
 Denials are exposed as script-visible errors. A separate jCasbin policy limits script exit
 invocation to active, unquelled WIZARD personas.
 
-**Future direction:** Allow explicit property grants for individual paths or
-subtrees, with separate read and write authority. These grants should be
-usable for appropriate principals beyond scripts, including other objects and
-personas, and may also be public. An explicit grant could permit a script to write an otherwise
-wizard-restricted property without allowing personas to modify it. Alternatively,
-a separate property policy could restrict persona writes; an `_` prefix alone
-does not do that on a persona controlled by that persona. Grant management,
-protected-prefix precedence, eligible recipients, and exact path matching
-remain to be specified.
-Controllers may grant access they already possess on their objects;
-wizard-restricted access requires administrator authority or a scoped
-delegation. A subtree grant must not implicitly include protected descendants
-that the issuer is not authorized to grant.
+**Implemented:** Property grants add read or write access for a named object
+and an exact path or subtree, for a named recipient or everyone. Matching is
+case-insensitive and uses complete path components. A grant to a script applies
+in addition to its owner's permissions, including in approved Lua libraries;
+it covers future published revisions until revoked. Every property operation
+checks current permissions. A grant to a group applies to that group as
+principal, not automatically to its members.
+
+Controllers may issue grants on their own objects, but those grants exclude
+`@` descendants and, for writes, `~` descendants. Grant managers and suitably
+scoped delegates can issue grants including these protected paths. This can
+allow a script to write an otherwise wizard-restricted property without giving
+personas write access. An `_` prefix alone does not prevent a persona from
+writing its own property. An explicit grant does not authorize onward granting.
+Lua registered-name matching still requires baseline access to `/_reg`;
+a narrow grant to that directory does not authorize unfiltered registrations.
 
 The Lua pronoun service is a narrow exception to direct property reads. For
 any available non-USER object it can use that object's `gender`, `sex`, and
@@ -363,27 +367,27 @@ and those operations are themselves authorized. One expected use is allowing
 trusted writers to publish revisions eligible for caller-context or
 exit-owner execution.
 
-**Future direction:** Delegation to issue grants should itself be a separate,
-scopeable permission. For example, an administrator could permit a script
-administrator to issue property grants under `/_script_data` without allowing
-grants for other paths. Scope should also constrain the operations, targets and
-eligible recipients that can be granted; re-delegation requires its own
-authority. Delegation does not itself grant access to the data or unrelated
-administrative powers such as account management. Revoking the authority to
-issue grants stops further issuance but does not revoke grants already issued.
-Delegation should support a named target object, objects of a specified type,
-or all objects, while the first issued property grants name a specific target.
-Administrators should be able to find and individually review or revoke active
-grants issued by a particular persona. Grant history and attribution should
-remain available for audit even after revocation or removal of the grantor;
-retention, access and implementation remain to be designed.
+**Implemented for property grants:** Grant managers can delegate issuance and
+revocation within an exact path or subtree, operation, target object/type/global
+scope, and recipient object/type/public/any scope. The delegation explicitly
+includes or excludes wizard-restricted paths. Delegates may revoke any grant
+within that scope, including another issuer's grant; they cannot re-delegate
+without independent grant-management authority. Delegation confers neither
+property access nor unrelated administrative powers. Revoking it leaves
+issued grants active.
+
+Managers can search property-grant and delegation history by issuer UUID,
+including revoked grants and deleted issuers. History records grant and
+revocation snapshots; a revocation caused by an ownership transfer or deletion
+may lack a recorded actor. Retention and broader audit policy remain open.
 
 Object-type defaults, such as defaults for personas or rooms, are also a
 desired direction. Their interaction with individual object policies, existing
 objects, protected properties and delegation remains open.
-The first property-grant implementation should target named objects; invoker
-and object-type scopes are later work. Property grants affected by transfer of
-either the target or recipient should be revoked automatically.
+Property grants target named objects; invoker and object-type grant scopes are
+later work. Ownership transfer of a target or named recipient revokes affected
+grants and object-specific delegations; transferring the delegate revokes their
+delegations. Deletion also removes affected grants.
 
 The experimental capability check uses current grants, object policies, mapped
 flag effects, and object ownership. A policy attached to an object can permit
@@ -395,8 +399,9 @@ deny an action that another grant or compatibility rule permits. Applying
 checks to future running processes, and the interactions among grants,
 denials and general policy precedence, still need explicit
 rules. Capability storage and administration exist, and Lua library approval
-is enforced as described below, but audit and delegated script-publishing
-eligibility and enforcement do not.
+is enforced as described below. Property grants have a separate audit history;
+general capability audit and delegated script-publishing eligibility and
+enforcement do not exist yet.
 
 Store principal and object-scope references using stable object UUIDs, not
 reusable dbrefs. Recycling a referenced object must never transfer a grant to
@@ -429,9 +434,10 @@ jCasbin's current INFO logging includes authorization request identifiers and
 the capability and relationship facts supplied to its rules. Treat server logs
 as sensitive; this diagnostic logging is not a complete grant audit.
 
-Grant and revocation history belongs in the broader logging design. Its
-storage, retention, visibility, and privacy rules are deferred; metadata on
-an active grant is not by itself a complete audit history.
+General capability grant and revocation history belongs in the broader
+logging design. Its storage, retention, visibility, and privacy rules are
+deferred; metadata on an active capability grant is not a complete audit
+history. Property grants have the separate history described above.
 
 ## Server-managed execution context
 
@@ -482,8 +488,8 @@ while implementing a site-specific cooldown. The server must still enforce
 fundamental name validity and uniqueness. To make the cooldown reliable,
 other rename paths must not bypass it, and checking the cooldown, renaming and
 recording the time require an atomic operation or equivalent coordination.
-Script trust and the precise authority model need further design. A grant to a
-script is intended to trust that script object and its future published
+Script trust and the precise authority model need further design. A property
+grant to a script trusts that script object and its future published
 revisions until the grant is revoked, rather than requiring approval of each
 revision. Approved Lua libraries share the top-level script's grants. This
 also makes control of script editing, publication and library approval

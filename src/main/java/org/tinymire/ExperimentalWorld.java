@@ -85,6 +85,30 @@ final class ExperimentalWorld implements World {
                     throw new SQLException("Missing object capability policies; apply object-capability-policies-migration.sql");
                 }
             }
+            try (PreparedStatement propertyGrants = connection.prepareStatement("""
+                    SELECT to_regclass('property_access_grants') IS NOT NULL
+                       AND to_regclass('property_grant_delegations') IS NOT NULL
+                       AND to_regclass('property_grant_history') IS NOT NULL
+                       AND EXISTS (SELECT 1 FROM pg_trigger
+                         WHERE tgrelid='objects'::regclass
+                           AND tgname='after_change_property_grant_owner' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger
+                         WHERE tgrelid=to_regclass('property_access_grants')
+                           AND tgname='audit_property_access_grant' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger
+                         WHERE tgrelid=to_regclass('property_grant_delegations')
+                           AND tgname='audit_property_grant_delegation' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger
+                         WHERE tgrelid=to_regclass('property_access_grants')
+                           AND tgname='prevent_property_access_grant_update' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger
+                         WHERE tgrelid=to_regclass('property_grant_delegations')
+                           AND tgname='prevent_property_grant_delegation_update' AND NOT tgisinternal)
+                    """); ResultSet rows = propertyGrants.executeQuery()) {
+                if (!rows.next() || !rows.getBoolean(1)) {
+                    throw new SQLException("Missing property grants; apply property-grants-migration.sql");
+                }
+            }
             try (PreparedStatement dispatchCapabilities = connection.prepareStatement("""
                     SELECT count(*) = 3
                     FROM capability_definitions d
@@ -302,6 +326,22 @@ final class ExperimentalWorld implements World {
     record ScriptProperty(PropertyCommand.Type type, String value) { }
     record EnvironmentProperty(UUID source, ScriptProperty property) { }
 
+    private WorldAuthorization scriptPropertyAuthorization(ExecutionContext context) {
+        return new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID actor, UUID target, String action) {
+                return authorization.allows(actor, target, action);
+            }
+
+            @Override
+            public boolean allowsProperty(Connection connection, UUID actor, UUID target, String path, String action)
+                    throws SQLException {
+                return authorization.allowsScriptProperty(connection, actor, context.frame().revision().script(),
+                        target, path, action);
+            }
+        };
+    }
+
     enum AtomicPropertyOperation { INCREMENT, ARRAY_APPEND }
 
     static final class PropertySizeException extends IllegalArgumentException { }
@@ -347,7 +387,8 @@ final class ExperimentalWorld implements World {
                         }
                     }
                 }
-                if (!authorization.allowsProperty(connection, principal, target, normalized, "read_property")) {
+                if (!scriptPropertyAuthorization(context).allowsProperty(
+                        connection, principal, target, normalized, "read_property")) {
                     throw new ScriptPermissionException("Property access denied.");
                 }
                 Optional<ScriptProperty> property = fetchScriptProperty(connection, target, normalized, metadataOnly);
@@ -420,7 +461,8 @@ final class ExperimentalWorld implements World {
                             parent = rows.getObject(2, UUID.class);
                         }
                         if ((start || type.equals("ROOM"))
-                                && authorization.allowsProperty(connection, principal, current, normalized, "read_property")) {
+                                && scriptPropertyAuthorization(context).allowsProperty(
+                                        connection, principal, current, normalized, "read_property")) {
                             Optional<ScriptProperty> property = fetchScriptProperty(connection, current, normalized, false);
                             if (property.isPresent()) {
                                 connection.commit();
@@ -459,7 +501,8 @@ final class ExperimentalWorld implements World {
                         if (!rows.next()) throw new ScriptPermissionException("Property access denied.");
                     }
                 }
-                boolean allowed = authorization.allowsProperty(connection, principal, target, normalized, "set_property");
+                boolean allowed = scriptPropertyAuthorization(context).allowsProperty(
+                        connection, principal, target, normalized, "set_property");
                 connection.commit();
                 return allowed;
             } catch (SQLException | RuntimeException e) {
@@ -490,7 +533,8 @@ final class ExperimentalWorld implements World {
                         if (!rows.next()) throw new ScriptPermissionException("Property access denied.");
                     }
                 }
-                String result = ExperimentalProperties.applyToTarget(connection, principal, target, command, authorization);
+                String result = ExperimentalProperties.applyToTarget(connection, principal, target, command,
+                        scriptPropertyAuthorization(context));
                 if (result.equals("Permission denied.") || result.equals("I don't see that here.")) {
                     throw new ScriptPermissionException("Property access denied.");
                 }
@@ -522,8 +566,9 @@ final class ExperimentalWorld implements World {
                         if (!rows.next()) throw new ScriptPermissionException("Property access denied.");
                     }
                 }
-                if (!authorization.allowsProperty(connection, principal, target, normalized, "read_property")
-                        || !authorization.allowsProperty(connection, principal, target, normalized, "set_property")) {
+                WorldAuthorization scriptAuthorization = scriptPropertyAuthorization(context);
+                if (!scriptAuthorization.allowsProperty(connection, principal, target, normalized, "read_property")
+                        || !scriptAuthorization.allowsProperty(connection, principal, target, normalized, "set_property")) {
                     throw new ScriptPermissionException("Property access denied.");
                 }
                 PropertyCommand.Type currentType = null;
@@ -595,7 +640,8 @@ final class ExperimentalWorld implements World {
                 }
                 PropertyCommand command = new PropertyCommand("", normalized, PropertyCommand.Operation.SET,
                         value.type(), value.value());
-                String outcome = ExperimentalProperties.applyToTarget(connection, principal, target, command, authorization);
+                String outcome = ExperimentalProperties.applyToTarget(connection, principal, target, command,
+                        scriptAuthorization);
                 if (!outcome.equals("Property set.")) throw new ScriptPermissionException("Property access denied.");
                 connection.commit();
                 return result;
@@ -633,7 +679,7 @@ final class ExperimentalWorld implements World {
                     }
                 }
                 int count = ExperimentalPropertyTransfers.transfer(connection, principal, source, destination,
-                        sourcePath, destinationPath, pattern, move, authorization);
+                        sourcePath, destinationPath, pattern, move, scriptPropertyAuthorization(context));
                 connection.commit();
                 return count;
             } catch (SQLException | RuntimeException e) {
@@ -683,7 +729,7 @@ final class ExperimentalWorld implements World {
                     }
                 }
                 ExperimentalPropertyDirectories.Result result = ExperimentalPropertyDirectories.query(
-                        connection, principal, target, operation, path, pattern, authorization);
+                        connection, principal, target, operation, path, pattern, scriptPropertyAuthorization(context));
                 connection.commit();
                 return result;
             } catch (SQLException | RuntimeException e) {
@@ -752,7 +798,7 @@ final class ExperimentalWorld implements World {
                 ExecutionContext.requirePrincipal(connection, context.frame().principal());
                 UUID subject = origin == null ? context.process().invoker() : origin;
                 if ((origin != null || (!library && name.startsWith("$")))
-                        && !authorization.allowsProperty(connection, context.frame().principal(),
+                        && !authorization.allowsBaseProperty(connection, context.frame().principal(),
                                 subject, "/_reg", "read_property")) {
                     throw new ScriptPermissionException("Match origin access denied.");
                 }

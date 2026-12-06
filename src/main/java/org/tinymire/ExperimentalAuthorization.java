@@ -60,6 +60,10 @@ final class ExperimentalAuthorization implements WorldAuthorization {
         for (String action : List.of("property.read.hidden", "property.write.hidden", "flag.privileged")) {
             enforcer.addPolicy(action, "*", "wizard");
         }
+        for (String action : List.of("property.read.public", "property.read.owner", "property.read.hidden",
+                "property.write.owner", "property.write.hidden")) {
+            enforcer.addPolicy(action, "*", "grant");
+        }
         enforcer.addPolicy("property.read.public", "*", "active");
         enforcer.addPolicy("flag.quell", "*", "wizard");
         enforcer.addPolicy("flag.quell", "*", "self_wizard");
@@ -123,6 +127,36 @@ final class ExperimentalAuthorization implements WorldAuthorization {
     @Override
     public boolean allowsProperty(Connection connection, UUID actor, UUID target, String path, String action)
             throws SQLException {
+        return allowsProperty(connection, actor, null, target, path, action);
+    }
+
+    @Override
+    public boolean allowsBaseProperty(Connection connection, UUID actor, UUID target, String path, String action)
+            throws SQLException {
+        return allows(connection, actor, target, propertyAction(path, action));
+    }
+
+    @Override
+    public boolean allowsScriptProperty(Connection connection, UUID actor, UUID script, UUID target, String path,
+            String action) throws SQLException {
+        return allowsProperty(connection, actor, script, target, path, action);
+    }
+
+    private boolean allowsProperty(Connection connection, UUID actor, UUID script, UUID target, String path,
+            String action) throws SQLException {
+        Facts facts = facts(connection, actor, target, "");
+        String policy = propertyAction(path, action);
+        if (enforce(actor, target, policy, "", facts)) return true;
+        if (!facts.active() || !facts.targetValid()
+                || !PropertyGrants.allows(connection, actor, script, target, path, action.equals("read_property"))) {
+            return false;
+        }
+        Facts granted = new Facts(facts.active(), facts.targetValid(), facts.wizard(), facts.manager(),
+                facts.owner(), facts.member(), true, facts.ownerManageable(), facts.selfWizard());
+        return enforce(actor, target, policy, "", granted);
+    }
+
+    private static String propertyAction(String path, String action) {
         boolean hidden = false;
         boolean privatePath = false;
         boolean seeOnly = false;
@@ -135,7 +169,7 @@ final class ExperimentalAuthorization implements WorldAuthorization {
         }
         boolean read = action.equals("read_property");
         String category = hidden || (!read && seeOnly) ? "hidden" : privatePath || !read ? "owner" : "public";
-        return allows(connection, actor, target, "property." + (read ? "read." : "write.") + category);
+        return "property." + (read ? "read." : "write.") + category;
     }
 
     @Override

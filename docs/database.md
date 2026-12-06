@@ -131,10 +131,21 @@ mutations coordinate with grant commands. Direct SQL and future writers of
 ownership, membership, activity, or flags must coordinate too. The catalog entry
 for delegated script publishing is reserved; revision eligibility and
 enforcement do not exist yet. The global `build.create` capability authorizes
-creation without granting control over other objects. Zone scopes and audit
-history are deferred.
+creation without granting control over other objects. Zone scopes and general
+capability audit history are deferred.
 See [security](security.md) and the
 [`@capability` command](builtin-commands.md#capability).
+
+`property_access_grants` and `property_grant_delegations` store explicit
+property access and grant-management scopes. The `property_grant_history` table
+records insertions and deletions with UUID snapshots and issuer attribution,
+including after grantor deletion. A transfer trigger removes grants and
+object-specific delegations referencing the transferred target or recipient,
+and delegations held by the transferred delegate;
+foreign keys remove those referencing deleted objects. Grant and property
+operations coordinate on the existing authorization lock. Direct SQL does not
+perform authorization and must use the same coordination. See
+[property access](security.md#property-access).
 
 **Future review:** These global advisory locks also serialize otherwise
 unrelated operations, including script property reads. Investigate narrower

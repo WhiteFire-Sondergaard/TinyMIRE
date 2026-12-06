@@ -425,6 +425,284 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test
+    public void propertyDelegationsAreNarrowAndRevocationPreservesIssuedGrants() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        execute(admin, """
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 80, 'PERSONA', 'Visitor', owner_id, location_id FROM objects WHERE name='Explorer';
+            INSERT INTO personas (object_id, home_id) SELECT id, location_id FROM objects WHERE dbref=80;
+            """);
+        UUID visitor = objectId("Visitor");
+        String wizardRef = "#" + wizard;
+        world.changeProperty(wizard, PropertyCommand.parse("me=/_script_data/value:yes", false));
+        world.changeProperty(wizard, PropertyCommand.parse("me=/_script_data/@hidden:secret", false));
+        String delegation = world.capabilityCommand(wizard, "propdelegate", "Explorer",
+                "read global any tree normal /_script_data").getFirst().split(": ")[1];
+        String grant = world.capabilityCommand(explorer, "propgrant", wizardRef,
+                "read Visitor tree /_script_data").getFirst().split(": ")[1];
+        assertThrows(SQLException.class, () -> execute(admin,
+                "UPDATE property_access_grants SET restricted=true WHERE id='" + grant + "'"));
+        ExperimentalAuthorization auth = new ExperimentalAuthorization();
+        assertTrue(auth.allowsProperty(admin, visitor, wizard, "/_SCRIPT_DATA/value", "read_property"));
+        assertFalse(auth.allowsProperty(admin, visitor, wizard, "/_script_data/@hidden", "read_property"));
+        assertFalse(auth.allowsProperty(admin, visitor, wizard, "/_script_database/value", "read_property"));
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "propgrant", wizardRef,
+                "read Visitor exact /_script_data/@hidden"), "Permission denied");
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "propgrant", wizardRef,
+                "write Visitor exact /_script_data/value"), "Permission denied");
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "propgrant", wizardRef,
+                "read Visitor exact /_other"), "Permission denied");
+        assertTrue(world.capabilityCommand(explorer, "proplist", wizardRef, "").getFirst().contains(grant));
+        world.capabilityCommand(wizard, "propundelegate", delegation, "");
+        assertTrue(auth.allowsProperty(admin, visitor, wizard, "/_script_data/value", "read_property"));
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "proprevoke", grant, ""),
+                "Permission denied");
+        assertTrue(world.capabilityCommand(wizard, "propaudit", explorer.toString(), "").stream()
+                .anyMatch(line -> line.contains(grant) && line.contains("GRANT")));
+        world.capabilityCommand(wizard, "proprevoke", grant, "");
+        assertFalse(auth.allowsProperty(admin, visitor, wizard, "/_script_data/value", "read_property"));
+        assertTrue(world.capabilityCommand(wizard, "propaudit", explorer.toString(), "").stream()
+                .anyMatch(line -> line.contains(grant) && line.contains("REVOKE")));
+    }
+
+    @Test(timeout = 30000)
+    public void scriptPropertyGrantsAreIndependentOfOwnerAndRevokedOnTransfer() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        ExecutionContext context = publishJavaScript("GrantedScript", explorer, wizard,
+                "print(world.readProperty('" + wizard + "', '/@record').value)");
+        UUID script = context.frame().revision().script();
+        String wizardRef = "#" + wizard;
+        world.changeProperty(wizard, PropertyCommand.parse("me=/@record:original", false));
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, wizard, "/@record"));
+        String read = world.capabilityCommand(wizard, "propgrant", wizardRef,
+                "read #" + script + " exact /@record").getFirst().split(": ")[1];
+        assertEquals("original", world.readScriptProperty(context, wizard, "/@record").orElseThrow().value());
+        assertEquals("original\n", new JavaScriptRuntime(world).execute(context).standard());
+        assertFalse(new ExperimentalAuthorization().allowsProperty(admin, explorer, wizard, "/@record", "read_property"));
+        assertThrows(ScriptPermissionException.class, () -> world.mutateScriptProperty(context, wizard, "/@record",
+                PropertyCommand.Operation.SET, PropertyCommand.Type.STRING, "changed"));
+        world.capabilityCommand(wizard, "propgrant", wizardRef,
+                "write #" + script + " exact /@record");
+        world.mutateScriptProperty(context, wizard, "/@record",
+                PropertyCommand.Operation.SET, PropertyCommand.Type.STRING, "changed");
+        assertEquals("changed", world.readScriptProperty(context, wizard, "/@record").orElseThrow().value());
+        world.capabilityCommand(wizard, "propgrant", wizardRef, "read #" + script + " tree /@workspace");
+        world.capabilityCommand(wizard, "propgrant", wizardRef, "write #" + script + " tree /@workspace");
+        assertEquals("1", world.updateScriptProperty(context, wizard, "/@workspace/count",
+                ExperimentalWorld.AtomicPropertyOperation.INCREMENT, PropertyCommand.Type.INTEGER, "1").value());
+        assertEquals(1, world.transferScriptProperties(context, wizard, wizard, "/@workspace/count",
+                "/@workspace/copy", false, false));
+        assertTrue(world.queryScriptPropertyDirectory(context, wizard, ExperimentalPropertyDirectories.Operation.FIND,
+                "/@workspace/**", "").paths().contains("/@workspace/copy"));
+        world.capabilityCommand(wizard, "proprevoke", read, "");
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, wizard, "/@record"));
+        execute(admin, "UPDATE objects SET owner_id='" + wizard + "' WHERE id='" + script + "'");
+        assertThrows(ScriptPermissionException.class, () -> world.mutateScriptProperty(context, wizard, "/@record",
+                PropertyCommand.Operation.SET, PropertyCommand.Type.STRING, "after transfer"));
+        assertTrue(world.capabilityCommand(wizard, "propaudit", wizard.toString(), "").stream()
+                .anyMatch(line -> line.contains("\"recipient_id\": \"" + script + "\"") && line.contains("REVOKE")));
+    }
+
+    @Test
+    public void restrictedDelegationLimitsTargetAndRecipientAndCanRevokeOthersGrants() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID script = publishJavaScript("DelegateTarget", explorer, wizard, "").frame().revision().script();
+        String scope = "write type:PERSONA type:SCRIPT tree restricted /_script_data";
+        String delegation = world.capabilityCommand(wizard, "propdelegate", "Explorer", scope)
+                .getFirst().split(": ")[1];
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "propdelegate", "me", scope),
+                "Permission denied");
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "propgrant", "#0",
+                "write #" + script + " exact /_script_data/@state"), "Permission denied");
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "propgrant", "#" + wizard,
+                "write Explorer exact /_script_data/@state"), "Permission denied");
+        String grant = world.capabilityCommand(wizard, "propgrant", "#" + wizard,
+                "write #" + script + " exact /_script_data/@state").getFirst().split(": ")[1];
+        world.capabilityCommand(explorer, "proprevoke", grant, "");
+        String issued = world.capabilityCommand(explorer, "propgrant", "#" + wizard,
+                "write #" + script + " exact /_script_data/@state").getFirst().split(": ")[1];
+        world.capabilityCommand(wizard, "propundelegate", delegation, "");
+        ExecutionContext context = world.startScript(wizard, script, null);
+        world.mutateScriptProperty(context, wizard, "/_script_data/@state",
+                PropertyCommand.Operation.SET, PropertyCommand.Type.STRING, "allowed");
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "proprevoke", issued, ""),
+                "Permission denied");
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "propaudit", explorer.toString(), ""),
+                "Permission denied");
+    }
+
+    @Test
+    public void propertyGrantAuditSurvivesRemovalOfGrantingPersona() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        execute(admin, """
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 80, 'PERSONA', 'Visitor', owner_id, location_id FROM objects WHERE name='Explorer';
+            INSERT INTO personas (object_id, home_id) SELECT id, location_id FROM objects WHERE dbref=80;
+            """);
+        UUID visitor = objectId("Visitor");
+        world.capabilityCommand(wizard, "propdelegate", "Explorer", "read global any tree restricted /_audit");
+        String grant = world.capabilityCommand(explorer, "propgrant", "#" + wizard,
+                "read * exact /_audit/state").getFirst().split(": ")[1];
+        execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
+        execute(admin, "SELECT remove_persona('" + explorer + "', 'RECYCLE')");
+        assertTrue(world.capabilityCommand(wizard, "propaudit", explorer.toString(), "").stream()
+                .anyMatch(line -> line.contains(grant) && line.contains("GRANT")));
+        assertTrue(new ExperimentalAuthorization().allowsProperty(admin, visitor, wizard, "/_audit/state", "read_property"));
+        assertTrue(world.capabilityCommand(wizard, "proplist", "#" + wizard, "").stream()
+                .anyMatch(line -> line.contains(grant) && line.contains(explorer.toString())));
+    }
+
+    @Test
+    public void transferringDelegateRevokesDelegationButNotIssuedGrants() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        world.capabilityCommand(wizard, "propdelegate", "Explorer", "read global any tree restricted /_audit");
+        String grant = world.capabilityCommand(explorer, "propgrant", "#" + wizard,
+                "read * exact /_audit/state").getFirst().split(": ")[1];
+        execute(admin, "UPDATE objects SET owner_id=(SELECT owner_id FROM objects WHERE id='" + wizard
+                + "') WHERE id='" + explorer + "'");
+        assertEquals(List.of("No property delegations."),
+                world.capabilityCommand(wizard, "propdelegations", "Explorer", ""));
+        assertTrue(world.capabilityCommand(wizard, "proplist", "#" + wizard, "").stream()
+                .anyMatch(line -> line.contains(grant)));
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "propgrant", "#" + wizard,
+                "read * exact /_audit/other"), "Permission denied");
+    }
+
+    @Test(timeout = 15000)
+    public void propertyGrantRevocationCoordinatesWithAnInFlightRead() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        world.changeProperty(wizard, PropertyCommand.parse("me=/@coordination:value", false));
+        ExecutionContext context = publishJavaScript("GrantCoordination", explorer, wizard, "");
+        String grant = world.capabilityCommand(wizard, "propgrant", "#" + wizard,
+                "read * exact /@coordination").getFirst().split(": ")[1];
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExperimentalWorld blocked = new ExperimentalWorld(database, blockingPropertyAuthorization(entered, release));
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            try {
+                Future<Optional<ExperimentalWorld.ScriptProperty>> read = workers.submit(
+                        () -> blocked.readScriptProperty(context, wizard, "/@coordination"));
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                Future<List<String>> revoke = workers.submit(
+                        () -> world.capabilityCommand(wizard, "proprevoke", grant, ""));
+                assertThrows(TimeoutException.class, () -> revoke.get(200, TimeUnit.MILLISECONDS));
+                release.countDown();
+                assertEquals("value", read.get(5, TimeUnit.SECONDS).orElseThrow().value());
+                assertEquals(List.of("Property grant revoked."), revoke.get(5, TimeUnit.SECONDS));
+                assertThrows(ScriptPermissionException.class,
+                        () -> world.readScriptProperty(context, wizard, "/@coordination"));
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    public void objectControllersCanGrantOnlyTheirOwnNonrestrictedSubtree() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        execute(admin, """
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 80, 'PERSONA', 'Visitor', owner_id, location_id FROM objects WHERE name='Explorer';
+            INSERT INTO personas (object_id, home_id) SELECT id, location_id FROM objects WHERE dbref=80;
+            """);
+        UUID visitor = objectId("Visitor");
+        String grant = world.capabilityCommand(explorer, "propgrant", "me",
+                "write * tree /_data").getFirst().split(": ")[1];
+        ExperimentalAuthorization auth = new ExperimentalAuthorization();
+        assertTrue(auth.allowsProperty(admin, visitor, explorer, "/_data/item", "set_property"));
+        assertFalse(auth.allowsProperty(admin, visitor, explorer, "/_data/@private", "set_property"));
+        assertFalse(auth.allowsProperty(admin, visitor, explorer, "/_data/~protected", "set_property"));
+        assertEquals("Property set.", world.changeProperty(visitor,
+                PropertyCommand.parse("#" + explorer + "=/_data/item:value", false)));
+        assertEquals("Property set.", world.changeProperty(wizard,
+                PropertyCommand.parse("#" + explorer + "=/_data/@private:secret", false)));
+        assertEquals("Permission denied.", world.changeProperty(visitor,
+                PropertyCommand.parse("#" + explorer + "=/_data:", false)));
+        assertTrue(auth.allowsProperty(admin, visitor, explorer, "/_data/item", "set_property"));
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "propgrant", "me",
+                "write Visitor exact /_data/~protected"), "Permission denied");
+        assertThrowsScriptError(() -> world.capabilityCommand(visitor, "propgrant", "#" + explorer,
+                "write Visitor exact /_data/item"), "Permission denied");
+        world.capabilityCommand(explorer, "proprevoke", grant, "");
+        assertFalse(auth.allowsProperty(admin, visitor, explorer, "/_data/item", "set_property"));
+        world.capabilityCommand(wizard, "propgrant", "#" + explorer, "read * exact /@public-by-policy");
+        assertTrue(auth.allowsProperty(admin, visitor, explorer, "/@public-by-policy", "read_property"));
+        execute(admin, "UPDATE objects SET owner_id=(SELECT owner_id FROM objects WHERE name='Wizard') "
+                + "WHERE id='" + explorer + "'");
+        assertFalse(auth.allowsProperty(admin, visitor, explorer, "/@public-by-policy", "read_property"));
+    }
+
+    @Test
+    public void propertyGrantMigrationRestoresRequiredTablesWithoutChangingWorld() throws Exception {
+        loadFixture();
+        execute(admin, """
+                DROP TRIGGER after_change_property_grant_owner ON objects;
+                DROP TABLE property_access_grants, property_grant_delegations, property_grant_history CASCADE;
+                DROP FUNCTION audit_property_grant();
+                DROP FUNCTION prevent_property_grant_update();
+                DROP FUNCTION revoke_property_grants_on_owner_change();
+                """);
+        SQLException missing = assertThrows(SQLException.class, () -> world.verify());
+        assertTrue(missing.getMessage().contains("property-grants-migration.sql"));
+        execute(admin, resource("/db/property-grants-migration.sql"));
+        world.verify();
+        assertTrue(world.findPersona("Explorer").isPresent());
+        world.capabilityCommand(objectId("Wizard"), "propgrant", "#0", "read * exact /@migrated");
+    }
+
+    @Test(timeout = 30000)
+    public void luaEnvironmentAndApprovedLibraryUseTopLevelScriptGrants() throws Exception {
+        String nativeLibrary = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests",
+                nativeLibrary != null && !nativeLibrary.isBlank());
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        UUID script = publishJavaScript("GrantedLua", explorer, wizard, "").frame().revision().script();
+        UUID library = publishJavaScript("GrantedLibrary", explorer, wizard, "").frame().revision().script();
+        world.changeProperty(wizard, PropertyCommand.parse("#" + room + "=/@shared:weather", false));
+        world.saveScript(explorer, library, World.ScriptLanguage.LUA, """
+                local value, source=world:object('%s'):prop_env('/@shared')
+                assert(source.id=='%s')
+                return value
+                """.formatted(explorer, room));
+        world.scriptCommand(explorer, "publish", "#" + library, "");
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA,
+                "assert(require('" + library + "')=='weather')");
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        ExecutionContext context = world.startScript(wizard, script, null);
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(nativeLibrary));
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(nativeLibrary));
+        assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context));
+        String grant = world.capabilityCommand(wizard, "propgrant", "#" + room,
+                "read #" + script + " exact /@shared").getFirst().split(": ")[1];
+        runtime.execute(context);
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA,
+                "assert(require('" + library + "')=='weather') -- new revision");
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        runtime.execute(world.startScript(wizard, script, null));
+        world.capabilityCommand(wizard, "proprevoke", grant, "");
+        assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context));
+    }
+
+    @Test
     public void groupMembersDoNotAutomaticallyControlGroupOwnedObjects() throws Exception {
         loadFixture();
         execute(admin, """
