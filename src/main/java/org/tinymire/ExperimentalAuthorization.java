@@ -127,7 +127,7 @@ final class ExperimentalAuthorization implements WorldAuthorization {
     @Override
     public boolean allowsProperty(Connection connection, UUID actor, UUID target, String path, String action)
             throws SQLException {
-        return allowsProperty(connection, actor, null, target, path, action);
+        return allowsProperty(connection, actor, null, null, target, path, action);
     }
 
     @Override
@@ -137,18 +137,19 @@ final class ExperimentalAuthorization implements WorldAuthorization {
     }
 
     @Override
-    public boolean allowsScriptProperty(Connection connection, UUID actor, UUID script, UUID target, String path,
-            String action) throws SQLException {
-        return allowsProperty(connection, actor, script, target, path, action);
+    public boolean allowsScriptProperty(Connection connection, UUID actor, UUID script, UUID invoker, UUID target,
+            String path, String action) throws SQLException {
+        return allowsProperty(connection, actor, script, invoker, target, path, action);
     }
 
-    private boolean allowsProperty(Connection connection, UUID actor, UUID script, UUID target, String path,
-            String action) throws SQLException {
+    private boolean allowsProperty(Connection connection, UUID actor, UUID script, UUID invoker, UUID target,
+            String path, String action) throws SQLException {
         Facts facts = facts(connection, actor, target, "");
         String policy = propertyAction(path, action);
         if (enforce(actor, target, policy, "", facts)) return true;
         if (!facts.active() || !facts.targetValid()
-                || !PropertyGrants.allows(connection, actor, script, target, path, action.equals("read_property"))) {
+                || !PropertyGrants.allows(connection, actor, script, invoker, target, path,
+                        action.equals("read_property"))) {
             return false;
         }
         Facts granted = new Facts(facts.active(), facts.targetValid(), facts.wizard(), facts.manager(),

@@ -539,9 +539,9 @@ as described in the [JavaScript](javascript.md#current-experimental-api) and
 @capability #objectgrant <object>=<capability> <principal|*>
 @capability #objectrevoke <object>=<capability> <principal|*>
 @capability #objectlist <object>[=<offset>]
-@capability #propgrant <object>=<read|write> <recipient|*> <exact|tree> <path>
+@capability #propgrant <object|invoker>=<read|write> <recipient|*> <exact|tree> <path>
 @capability #proprevoke <grant-uuid>
-@capability #proplist <object>[=<offset>]
+@capability #proplist <object|invoker>[=<offset>]
 @capability #propdelegate <persona>=<read|write> <target-scope> <recipient-scope> <exact|tree> <normal|restricted> <path>
 @capability #propundelegate <delegation-uuid>
 @capability #propdelegations <persona>[=<offset>]
@@ -599,16 +599,25 @@ remove independent authority. Issuing a grant or delegation returns its UUID
 for later revocation. Selectors in the argument fields are single tokens;
 use dbrefs or UUID references for names containing spaces.
 
+The `invoker` target is a separate scope: its recipient must be a named
+script, and its grant applies only while that script accesses the invoking
+persona itself. It does not apply to other personas or objects the invoker
+owns. Ordinary property commands cannot use it. Script owner permissions and
+other grants remain independent.
+
 An object controller can issue grants on that object that exclude `@` paths
 and, for writes, `~` paths, even when they occur below a granted subtree.
 A grant manager can issue grants including those paths. A manager can also
 delegate property-grant issuance and revocation to a persona. Target scopes
-are `object:<object>`, `type:<object-type>`, or `global`; recipient scopes are
+are `object:<object>`, `type:<object-type>`, `global`, or `invoker`; recipient scopes are
 `object:<object>`, `type:<object-type>`, `*` (public grants), or `any` (named
 and public grants). Eligible types exclude USER. `normal` delegates only
 non-restricted paths; `restricted` includes wizard-restricted paths. A delegate
 may revoke grants in scope, including grants issued by others, but cannot
 delegate further without independent grant-management authority.
+Only grant managers and delegates explicitly given `invoker` scope can issue
+or revoke invoker grants; existing `global` and `type:PERSONA` delegations do
+not include them. Recipient and path limits still apply.
 
 For example:
 
@@ -616,6 +625,9 @@ For example:
 @capability #propdelegate Explorer=read type:ROOM type:SCRIPT tree normal /_weather
 @capability #propgrant #42=read #99 tree /_weather
 @capability #proplist #42
+@capability #propdelegate Explorer=write invoker object:#99 tree restricted /_script_data
+@capability #propgrant invoker=write #99 tree /_script_data
+@capability #proplist invoker
 @capability #proprevoke 01234567-89ab-cdef-0123-456789abcdef
 @capability #propaudit Explorer
 ```
@@ -627,7 +639,8 @@ search audit history by issuing persona or stable UUID, including deleted
 issuers. Personas can list their own delegations. Revoking a delegation leaves
 existing grants intact. Target or named-recipient ownership transfer revokes
 affected grants and object-specific delegations; transferring a delegate revokes
-their delegations. Audit snapshots do not always identify the actor of automatic
+their delegations. Transferring an invoker-granted script revokes its grants.
+Audit snapshots do not always identify the actor of automatic
 revocations.
 
 `script.approved_library` accepts only public (`*`) object policies, not

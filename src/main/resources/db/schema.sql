@@ -507,25 +507,29 @@ CREATE TRIGGER before_change_object_capability_policy
     BEFORE INSERT OR UPDATE ON object_capability_policies
     FOR EACH ROW EXECUTE FUNCTION trg_check_object_capability_policy();
 
--- Property grants are additive; NULL recipient means all eligible principals.
+-- Property grants are additive; a named-target grant with NULL recipient is public.
 CREATE TABLE property_access_grants (
     id UUID PRIMARY KEY DEFAULT uuidv7(),
-    target_id UUID NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
+    target_id UUID REFERENCES objects(id) ON DELETE CASCADE,
     recipient_id UUID REFERENCES objects(id) ON DELETE CASCADE,
+    invoker_script_id UUID,
     operation TEXT NOT NULL CHECK (operation IN ('READ', 'WRITE')),
     prop_path TEXT NOT NULL CHECK ((prop_path='/' AND subtree)
         OR (prop_path ~ '^/[^/]+(/[^/]+)*$' AND position(':' IN prop_path) = 0)),
     subtree BOOLEAN NOT NULL,
     restricted BOOLEAN NOT NULL,
     granted_by UUID NOT NULL,
-    granted_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+    granted_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT property_access_grants_target_check CHECK ((target_id IS NOT NULL AND invoker_script_id IS NULL)
+        OR (target_id IS NULL AND recipient_id IS NULL AND invoker_script_id IS NOT NULL))
 );
 CREATE INDEX property_access_grants_lookup ON property_access_grants(target_id, operation, recipient_id);
+CREATE INDEX property_access_grants_invoker ON property_access_grants(invoker_script_id, operation);
 
 CREATE TABLE property_grant_delegations (
     id UUID PRIMARY KEY DEFAULT uuidv7(),
     delegate_id UUID NOT NULL REFERENCES personas(object_id) ON DELETE CASCADE,
-    target_kind TEXT NOT NULL CHECK (target_kind IN ('OBJECT', 'TYPE', 'GLOBAL')),
+    target_kind TEXT NOT NULL CHECK (target_kind IN ('OBJECT', 'TYPE', 'GLOBAL', 'INVOKER')),
     target_id UUID REFERENCES objects(id) ON DELETE CASCADE,
     target_type object_type_enum,
     recipient_kind TEXT NOT NULL CHECK (recipient_kind IN ('OBJECT', 'TYPE', 'PUBLIC', 'ANY')),
@@ -540,7 +544,7 @@ CREATE TABLE property_grant_delegations (
     granted_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     CHECK ((target_kind='OBJECT' AND target_id IS NOT NULL AND target_type IS NULL)
         OR (target_kind='TYPE' AND target_id IS NULL AND target_type IS NOT NULL)
-        OR (target_kind='GLOBAL' AND target_id IS NULL AND target_type IS NULL)),
+        OR (target_kind IN ('GLOBAL', 'INVOKER') AND target_id IS NULL AND target_type IS NULL)),
     CHECK ((recipient_kind='OBJECT' AND recipient_id IS NOT NULL AND recipient_type IS NULL)
         OR (recipient_kind='TYPE' AND recipient_id IS NULL AND recipient_type IS NOT NULL)
         OR (recipient_kind IN ('PUBLIC', 'ANY') AND recipient_id IS NULL AND recipient_type IS NULL))
@@ -593,7 +597,8 @@ CREATE TRIGGER prevent_property_grant_delegation_update
 CREATE FUNCTION revoke_property_grants_on_owner_change() RETURNS TRIGGER AS $$
 BEGIN
     IF OLD.owner_id IS DISTINCT FROM NEW.owner_id THEN
-        DELETE FROM property_access_grants WHERE target_id=NEW.id OR recipient_id=NEW.id;
+        DELETE FROM property_access_grants
+        WHERE target_id=NEW.id OR recipient_id=NEW.id OR invoker_script_id=NEW.id;
         DELETE FROM property_grant_delegations
         WHERE delegate_id=NEW.id OR target_id=NEW.id OR recipient_id=NEW.id;
     END IF;
@@ -675,6 +680,9 @@ CREATE TABLE IF NOT EXISTS scripts (
     source_code TEXT NOT NULL DEFAULT '',
     is_enabled BOOLEAN NOT NULL DEFAULT TRUE
 );
+
+ALTER TABLE property_access_grants ADD CONSTRAINT property_access_grants_invoker_script_id_fkey
+    FOREIGN KEY (invoker_script_id) REFERENCES scripts(object_id) ON DELETE CASCADE;
 
 COMMENT ON TABLE scripts IS
     'Script drafts and their current published revision; language and source_code describe the draft.';

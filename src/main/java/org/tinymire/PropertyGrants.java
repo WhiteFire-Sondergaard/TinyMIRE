@@ -16,24 +16,30 @@ final class PropertyGrants {
 
     private PropertyGrants() { }
 
-    static boolean allows(Connection connection, UUID actor, UUID script, UUID target, String path, boolean read)
-            throws SQLException {
+    static boolean allows(Connection connection, UUID actor, UUID script, UUID invoker, UUID target, String path,
+            boolean read) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT EXISTS (
                     SELECT 1 FROM property_access_grants g
-                    WHERE g.target_id=? AND g.operation=?
-                      AND (g.recipient_id IS NULL OR g.recipient_id=? OR g.recipient_id=?)
+                    WHERE g.operation=? AND
+                      ((g.target_id=? AND (g.recipient_id IS NULL OR g.recipient_id=? OR g.recipient_id=?))
+                       OR (g.invoker_script_id=? AND ?::uuid=?::uuid
+                           AND EXISTS (SELECT 1 FROM personas p WHERE p.object_id=?)))
                       AND (lower(g.prop_path)=lower(?)
                         OR (g.subtree AND (g.prop_path='/' OR starts_with(lower(?), lower(g.prop_path) || '/'))))
                       AND (g.restricted OR NOT ?))
                 """)) {
-            query.setObject(1, target);
-            query.setString(2, read ? "READ" : "WRITE");
+            query.setString(1, read ? "READ" : "WRITE");
+            query.setObject(2, target);
             query.setObject(3, actor);
             query.setObject(4, script);
-            query.setString(5, path);
-            query.setString(6, path);
-            query.setBoolean(7, restricted(path, read));
+            query.setObject(5, script);
+            query.setObject(6, invoker);
+            query.setObject(7, target);
+            query.setObject(8, target);
+            query.setString(9, path);
+            query.setString(10, path);
+            query.setBoolean(11, restricted(path, read));
             try (ResultSet rows = query.executeQuery()) {
                 rows.next();
                 return rows.getBoolean(1);
@@ -62,46 +68,59 @@ final class PropertyGrants {
 
     private static List<String> grant(Connection connection, UUID actor, String targetText, String argument,
             WorldAuthorization authorization) throws SQLException {
-        UUID target = resolve(connection, actor, targetText);
-        requireEligibleObject(connection, target);
+        boolean invoker = targetText.equalsIgnoreCase("invoker");
+        UUID target = invoker ? null : resolve(connection, actor, targetText);
+        if (!invoker) requireEligibleObject(connection, target);
         String[] parts = parts(argument, 4);
         String operation = operation(parts[0]);
         UUID recipient = parts[1].equals("*") ? null : resolve(connection, actor, parts[1]);
         if (recipient != null) requireEligibleObject(connection, recipient);
+        if (invoker) {
+            if (recipient == null) throw new IllegalArgumentException("Invoker grants require a named script.");
+            try (PreparedStatement query = connection.prepareStatement("SELECT 1 FROM scripts WHERE object_id=?")) {
+                query.setObject(1, recipient);
+                try (ResultSet rows = query.executeQuery()) {
+                    if (!rows.next()) throw new IllegalArgumentException("Invoker grants require a named script.");
+                }
+            }
+        }
         boolean subtree = subtree(parts[2]);
         String path = path(parts[3], subtree);
         boolean privileged = canManage(connection, actor, authorization)
                 || delegated(connection, actor, target, recipient, operation, path, subtree, true);
         boolean allowed = privileged || (!restricted(path, operation.equals("READ"))
-                && (controller(connection, actor, target, authorization)
+                && ((!invoker && controller(connection, actor, target, authorization))
                     || delegated(connection, actor, target, recipient, operation, path, subtree, false)));
         if (!allowed) throw new IllegalArgumentException("Permission denied.");
         try (PreparedStatement query = connection.prepareStatement("""
-                SELECT 1 FROM property_access_grants WHERE target_id=? AND recipient_id IS NOT DISTINCT FROM ?
+                SELECT 1 FROM property_access_grants WHERE target_id IS NOT DISTINCT FROM ?
+                  AND recipient_id IS NOT DISTINCT FROM ? AND invoker_script_id IS NOT DISTINCT FROM ?
                   AND operation=? AND lower(prop_path)=lower(?) AND subtree=? AND restricted=?
                 """)) {
             query.setObject(1, target);
-            query.setObject(2, recipient);
-            query.setString(3, operation);
-            query.setString(4, path);
-            query.setBoolean(5, subtree);
-            query.setBoolean(6, privileged);
+            query.setObject(2, invoker ? null : recipient);
+            query.setObject(3, invoker ? recipient : null);
+            query.setString(4, operation);
+            query.setString(5, path);
+            query.setBoolean(6, subtree);
+            query.setBoolean(7, privileged);
             try (ResultSet rows = query.executeQuery()) {
                 if (rows.next()) throw new IllegalArgumentException("That property grant already exists.");
             }
         }
         try (PreparedStatement insert = connection.prepareStatement("""
                 INSERT INTO property_access_grants
-                  (target_id, recipient_id, operation, prop_path, subtree, restricted, granted_by)
-                VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
+                  (target_id, recipient_id, invoker_script_id, operation, prop_path, subtree, restricted, granted_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
                 """)) {
             insert.setObject(1, target);
-            insert.setObject(2, recipient);
-            insert.setString(3, operation);
-            insert.setString(4, path);
-            insert.setBoolean(5, subtree);
-            insert.setBoolean(6, privileged);
-            insert.setObject(7, actor);
+            insert.setObject(2, invoker ? null : recipient);
+            insert.setObject(3, invoker ? recipient : null);
+            insert.setString(4, operation);
+            insert.setString(5, path);
+            insert.setBoolean(6, subtree);
+            insert.setBoolean(7, privileged);
+            insert.setObject(8, actor);
             try (ResultSet rows = insert.executeQuery()) {
                 rows.next();
                 return List.of("Property grant created: " + rows.getObject(1, UUID.class));
@@ -116,7 +135,8 @@ final class PropertyGrants {
         boolean protectedGrant = grant.restricted()
                 && (grant.subtree() || restricted(grant.path(), grant.operation().equals("READ")));
         if (!canManage(connection, actor, authorization)
-                && !(controller(connection, actor, grant.target(), authorization) && !protectedGrant)
+                && !(grant.target() != null && controller(connection, actor, grant.target(), authorization)
+                        && !protectedGrant)
                 && !delegated(connection, actor, grant.target(), grant.recipient(), grant.operation(), grant.path(),
                         grant.subtree(), protectedGrant)) {
             throw new IllegalArgumentException("Permission denied.");
@@ -215,11 +235,13 @@ final class PropertyGrants {
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT EXISTS (
                   SELECT 1 FROM property_grant_delegations d
-                  JOIN objects t ON t.id=?
+                  LEFT JOIN objects t ON t.id=?
                   LEFT JOIN objects r ON r.id=?
                   WHERE d.delegate_id=? AND d.operation=?
-                    AND (d.target_kind='GLOBAL' OR (d.target_kind='OBJECT' AND d.target_id=t.id)
-                         OR (d.target_kind='TYPE' AND d.target_type=t.object_type))
+                    AND ((?::uuid IS NULL AND d.target_kind='INVOKER')
+                         OR (t.id IS NOT NULL AND (d.target_kind='GLOBAL'
+                             OR (d.target_kind='OBJECT' AND d.target_id=t.id)
+                             OR (d.target_kind='TYPE' AND d.target_type=t.object_type))))
                     AND (d.recipient_kind='ANY' OR (d.recipient_kind='PUBLIC' AND ?::uuid IS NULL)
                          OR (d.recipient_kind='OBJECT' AND d.recipient_id=r.id)
                          OR (d.recipient_kind='TYPE' AND d.recipient_type=r.object_type))
@@ -232,11 +254,12 @@ final class PropertyGrants {
             query.setObject(2, recipient);
             query.setObject(3, actor);
             query.setString(4, operation);
-            query.setObject(5, recipient);
-            query.setString(6, path);
+            query.setObject(5, target);
+            query.setObject(6, recipient);
             query.setString(7, path);
-            query.setBoolean(8, subtree);
-            query.setBoolean(9, restricted);
+            query.setString(8, path);
+            query.setBoolean(9, subtree);
+            query.setBoolean(10, restricted);
             try (ResultSet rows = query.executeQuery()) {
                 rows.next();
                 return rows.getBoolean(1);
@@ -246,15 +269,17 @@ final class PropertyGrants {
 
     private static List<String> list(Connection connection, UUID actor, String text, String argument,
             WorldAuthorization authorization) throws SQLException {
-        UUID target = resolve(connection, actor, text);
+        UUID target = text.equalsIgnoreCase("invoker") ? null : resolve(connection, actor, text);
         int offset = offset(argument);
-        boolean all = canManage(connection, actor, authorization) || controller(connection, actor, target, authorization);
+        boolean all = canManage(connection, actor, authorization)
+                || (target != null && controller(connection, actor, target, authorization));
         List<String> result = new ArrayList<>();
         int visible = 0;
         int examined = 0;
         try (PreparedStatement query = connection.prepareStatement("""
-                SELECT id, target_id, recipient_id, operation, prop_path, subtree, restricted, granted_by
-                FROM property_access_grants WHERE target_id=? ORDER BY granted_at, id
+                SELECT id, target_id, COALESCE(recipient_id, invoker_script_id), operation, prop_path,
+                       subtree, restricted, granted_by
+                FROM property_access_grants WHERE target_id IS NOT DISTINCT FROM ? ORDER BY granted_at, id
                 """)) {
             query.setObject(1, target);
             try (ResultSet rows = query.executeQuery()) {
@@ -343,7 +368,7 @@ final class PropertyGrants {
 
     private static Access access(Connection connection, UUID id) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
-                SELECT id, target_id, recipient_id, operation, prop_path, subtree, restricted
+                SELECT id, target_id, COALESCE(recipient_id, invoker_script_id), operation, prop_path, subtree, restricted
                 FROM property_access_grants WHERE id=?
                 """)) {
             query.setObject(1, id);
@@ -360,7 +385,8 @@ final class PropertyGrants {
     }
 
     private static String format(Access grant) {
-        return grant.id() + " " + grant.operation().toLowerCase(Locale.ROOT) + " recipient="
+        return grant.id() + (grant.target() == null ? " target=invoker " : " ")
+                + grant.operation().toLowerCase(Locale.ROOT) + " recipient="
                 + (grant.recipient() == null ? "*" : grant.recipient())
                 + (grant.subtree() ? " tree " : " exact ") + grant.path()
                 + (grant.restricted() ? " restricted" : " normal");
@@ -372,6 +398,7 @@ final class PropertyGrants {
             case "TYPE" -> "type:" + rows.getString(column + 2).toLowerCase(Locale.ROOT);
             case "PUBLIC" -> "*";
             case "GLOBAL" -> "global";
+            case "INVOKER" -> "invoker";
             case "ANY" -> "any";
             default -> throw new SQLException("Invalid property delegation scope.");
         };
@@ -379,6 +406,7 @@ final class PropertyGrants {
 
     private static Scope scope(Connection connection, UUID actor, String text, boolean recipient) throws SQLException {
         if (!recipient && text.equalsIgnoreCase("global")) return new Scope("GLOBAL", null, null);
+        if (!recipient && text.equalsIgnoreCase("invoker")) return new Scope("INVOKER", null, null);
         if (recipient && text.equalsIgnoreCase("any")) return new Scope("ANY", null, null);
         if (recipient && text.equals("*")) return new Scope("PUBLIC", null, null);
         if (text.regionMatches(true, 0, "object:", 0, 7)) {

@@ -229,6 +229,15 @@ Apply it after the capability and object-policy migrations. New schemas include
 it. The migration adds grant, delegation, audit, and ownership-transfer
 handling; it does not run automatically.
 
+Databases that already have property grant storage also need:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/invoker-property-grants-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+Apply this after the property grant migration. It preserves existing grants,
+delegations and history; new schemas already include invoker-scoped grants.
+
 Earlier typed-property test databases also need the login-lockout tables:
 
 ```sh

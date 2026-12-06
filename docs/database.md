@@ -146,6 +146,9 @@ foreign keys remove those referencing deleted objects. Grant and property
 operations coordinate on the existing authorization lock. Direct SQL does not
 perform authorization and must use the same coordination. See
 [property access](security.md#property-access).
+Invoker-scoped property grants reference a script and dynamically target only
+the invoking persona. A script ownership transfer or deletion removes its
+invoker-scoped grants; existing named-object grants remain separate.
 
 **Future review:** These global advisory locks also serialize otherwise
 unrelated operations, including script property reads. Investigate narrower

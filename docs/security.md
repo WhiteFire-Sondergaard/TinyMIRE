@@ -327,6 +327,13 @@ it covers future published revisions until revoked. Every property operation
 checks current permissions. A grant to a group applies to that group as
 principal, not automatically to its members.
 
+An invoker-scoped grant names a script rather than a fixed target: it applies
+only when that script accesses the server-identified invoking persona object,
+not any other persona or an object the invoker owns. It is checked on every
+operation and does not confer the invoker's general authority. Approved Lua
+libraries use the top-level script's grant. Only managers and delegates with
+explicit invoker scope can issue or revoke these grants.
+
 Controllers may issue grants on their own objects, but those grants exclude
 `@` descendants and, for writes, `~` descendants. Grant managers and suitably
 scoped delegates can issue grants including these protected paths. This can
@@ -368,13 +375,14 @@ trusted writers to publish revisions eligible for caller-context or
 exit-owner execution.
 
 **Implemented for property grants:** Grant managers can delegate issuance and
-revocation within an exact path or subtree, operation, target object/type/global
+revocation within an exact path or subtree, operation, target object/type/global/invoker
 scope, and recipient object/type/public/any scope. The delegation explicitly
 includes or excludes wizard-restricted paths. Delegates may revoke any grant
 within that scope, including another issuer's grant; they cannot re-delegate
 without independent grant-management authority. Delegation confers neither
 property access nor unrelated administrative powers. Revoking it leaves
-issued grants active.
+issued grants active. Object, type, and global delegations do not include
+invoker-scoped grants.
 
 Managers can search property-grant and delegation history by issuer UUID,
 including revoked grants and deleted issuers. History records grant and
@@ -384,10 +392,11 @@ may lack a recorded actor. Retention and broader audit policy remain open.
 Object-type defaults, such as defaults for personas or rooms, are also a
 desired direction. Their interaction with individual object policies, existing
 objects, protected properties and delegation remains open.
-Property grants target named objects; invoker and object-type grant scopes are
-later work. Ownership transfer of a target or named recipient revokes affected
+Property grants target named objects or the invoking persona; object-type grant
+scopes are later work. Ownership transfer of a target or named recipient revokes affected
 grants and object-specific delegations; transferring the delegate revokes their
-delegations. Deletion also removes affected grants.
+delegations. Transferring an invoker-granted script revokes its grants.
+Deletion also removes affected grants.
 
 The experimental capability check uses current grants, object policies, mapped
 flag effects, and object ownership. A policy attached to an object can permit

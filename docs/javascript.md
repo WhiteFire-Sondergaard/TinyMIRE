@@ -52,6 +52,8 @@ including grants to the script;
 private and hidden property access may therefore be denied even to a script
 invoked by a WIZARD. Denial and invalid arguments throw catchable exceptions;
 database failures are logged and exposed as `Unable to read property.`
+Invoker-scoped grants apply only to the invoking persona object and their
+specified property paths.
 without database details. There are no property writes, object lookup,
 messaging, interactive input, module imports, or nested script calls yet.
 

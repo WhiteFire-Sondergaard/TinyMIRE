@@ -109,6 +109,15 @@ final class ExperimentalWorld implements World {
                     throw new SQLException("Missing property grants; apply property-grants-migration.sql");
                 }
             }
+            try (PreparedStatement invokerGrants = connection.prepareStatement("""
+                    SELECT EXISTS (SELECT 1 FROM pg_attribute
+                        WHERE attrelid=to_regclass('property_access_grants')
+                          AND attname='invoker_script_id' AND NOT attisdropped)
+                    """); ResultSet rows = invokerGrants.executeQuery()) {
+                if (!rows.next() || !rows.getBoolean(1)) {
+                    throw new SQLException("Missing invoker property grants; apply invoker-property-grants-migration.sql");
+                }
+            }
             try (PreparedStatement dispatchCapabilities = connection.prepareStatement("""
                     SELECT count(*) = 3
                     FROM capability_definitions d
@@ -337,7 +346,7 @@ final class ExperimentalWorld implements World {
             public boolean allowsProperty(Connection connection, UUID actor, UUID target, String path, String action)
                     throws SQLException {
                 return authorization.allowsScriptProperty(connection, actor, context.frame().revision().script(),
-                        target, path, action);
+                        context.process().invoker(), target, path, action);
             }
         };
     }

@@ -187,6 +187,8 @@ empty string, zero or false is present. Reads and mutations check the script
 owner's current authority and grants to the script, not the invoker's authority.
 Approved libraries use the top-level script's grants. Denials raise a catchable
 `Property access denied.` error. The old `:property()` method is removed.
+An invoker-scoped grant applies only to the invoking persona object and its
+specified property paths.
 
 `object:prop_env(path)` searches the starting object, then ancestor rooms in
 location order, skipping intermediate non-room containers. It returns the first
@@ -419,7 +421,7 @@ print(context:status("command.arguments")) -- available
 | `initiator` | The invoking persona. |
 | `location` | The invoking persona's location captured when the execution starts. |
 | `script` | The script object; `script.revisionId` is the pinned revision UUID and `script.owner` is its owner at invocation. |
-| `authority.principal`, `authority.mode` | The selected principal and `"scriptOwner"`. Property reads still check that principal's current permissions. |
+| `authority.principal`, `authority.mode` | The selected principal and `"scriptOwner"`. Property operations check current principal permissions and applicable script grants. |
 | `process.id` | The generated execution UUID, not a world object. |
 | `event` | Not applicable to the currently supported exit invocation. |
 | `command.line` | The full accepted Telnet input line, before command parsing, without its line terminator. It is unavailable if input was truncated or rejected. Telnet processing can transform input, for example by expanding tabs. |

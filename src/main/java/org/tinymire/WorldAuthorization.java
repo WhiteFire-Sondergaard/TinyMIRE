@@ -20,7 +20,7 @@ interface WorldAuthorization {
         return allowsProperty(actor, target, path, action);
     }
 
-    default boolean allowsScriptProperty(Connection connection, UUID actor, UUID script, UUID target,
+    default boolean allowsScriptProperty(Connection connection, UUID actor, UUID script, UUID invoker, UUID target,
             String path, String action) throws SQLException {
         return allowsProperty(connection, actor, target, path, action);
     }
