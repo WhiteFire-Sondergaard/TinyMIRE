@@ -546,6 +546,15 @@ as described in the [JavaScript](javascript.md#current-experimental-api) and
 @capability #propundelegate <delegation-uuid>
 @capability #propdelegations <persona>[=<offset>]
 @capability #propaudit <issuer-uuid|persona>[=<offset>]
+@capability #typegrant <principal-type>=<capability> <scope>
+@capability #typerevoke <principal-type>=<capability> <scope>
+@capability #typelist <principal-type>[=<offset>]
+@capability #typeobjectgrant <target-type>=<capability> <principal|*>
+@capability #typeobjectrevoke <target-type>=<capability> <principal|*>
+@capability #typeobjectlist <target-type>[=<offset>]
+@capability #typepropgrant <target-type>=<read|write> <recipient-scope> <exact|tree> <normal|restricted> <path>
+@capability #typeproprevoke <grant-uuid>
+@capability #typeproplist <target-type>[=<offset>]
 ```
 
 Object matching is the same as `examine`. Scopes are `global`,
@@ -642,6 +651,35 @@ affected grants and object-specific delegations; transferring a delegate revokes
 their delegations. Transferring an invoker-granted script revokes its grants.
 Audit snapshots do not always identify the actor of automatic
 revocations.
+
+Grant managers can configure live, additive type defaults for PERSONA, GROUP,
+ROOM, THING, EXIT, and SCRIPT. Principal defaults grant each principal of a
+type a catalogued capability and its allowed global, object, or group scope.
+Target defaults give a named principal or everyone an object policy on every
+target of the specified type. The usual capability type and scope checks
+apply. A principal default for SCRIPT applies when the script object itself
+is checked as principal; it does not change script-owner execution authority.
+`script.approved_library` and `registration.environment` remain
+individual-object trust decisions and cannot be type defaults.
+
+Property type defaults grant read or write access on targets of the specified
+type. The recipient is `object:<object>`, `type:<object-type>`, or `*`; script
+property operations check the selected owner principal and top-level script.
+Exact/tree matching and normal/restricted protected-path rules are the same as
+property grants. Managers choose whether a default includes restricted paths.
+Changes affect existing and future objects on the next operation; individual
+objects cannot opt out, and other grants remain effective after removal.
+Named property recipients lose their type defaults on ownership transfer or
+deletion. Property-default creation and revocation appear in `#propaudit`;
+general capability default history is not yet implemented.
+
+```text
+@capability #typegrant PERSONA=build.create global
+@capability #typeobjectgrant ROOM=room.parent *
+@capability #typepropgrant ROOM=read type:SCRIPT tree normal /_weather
+@capability #typeproplist ROOM
+@capability #typeproprevoke 01234567-89ab-cdef-0123-456789abcdef
+```
 
 `script.approved_library` accepts only public (`*`) object policies, not
 principal grants. A persona with `script.approve_library` for a script may

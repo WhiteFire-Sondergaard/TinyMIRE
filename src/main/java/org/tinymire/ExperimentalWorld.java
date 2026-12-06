@@ -118,6 +118,27 @@ final class ExperimentalWorld implements World {
                     throw new SQLException("Missing invoker property grants; apply invoker-property-grants-migration.sql");
                 }
             }
+            try (PreparedStatement defaults = connection.prepareStatement("""
+                    SELECT to_regclass('principal_capability_type_defaults') IS NOT NULL
+                       AND to_regclass('object_capability_type_defaults') IS NOT NULL
+                       AND to_regclass('property_type_defaults') IS NOT NULL
+                       AND EXISTS (SELECT 1 FROM pg_trigger
+                         WHERE tgrelid=to_regclass('principal_capability_type_defaults')
+                           AND tgname='before_change_principal_capability_type_default' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger
+                         WHERE tgrelid=to_regclass('object_capability_type_defaults')
+                           AND tgname='before_change_object_capability_type_default' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger
+                         WHERE tgrelid=to_regclass('property_type_defaults')
+                           AND tgname='audit_property_type_default' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger
+                         WHERE tgrelid=to_regclass('property_type_defaults')
+                           AND tgname='prevent_property_type_default_update' AND NOT tgisinternal)
+                    """); ResultSet rows = defaults.executeQuery()) {
+                if (!rows.next() || !rows.getBoolean(1)) {
+                    throw new SQLException("Missing object type defaults; apply object-type-defaults-migration.sql");
+                }
+            }
             try (PreparedStatement dispatchCapabilities = connection.prepareStatement("""
                     SELECT count(*) = 3
                     FROM capability_definitions d

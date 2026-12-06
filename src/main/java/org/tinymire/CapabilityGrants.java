@@ -10,8 +10,8 @@ import java.util.Locale;
 import java.util.UUID;
 
 final class CapabilityGrants {
-    private record Scope(String kind, UUID object, UUID group) { }
-    private record Definition(String name, String targetType, String principalType) { }
+    record Scope(String kind, UUID object, UUID group) { }
+    record Definition(String name, String targetType, String principalType) { }
 
     private CapabilityGrants() { }
 
@@ -20,6 +20,10 @@ final class CapabilityGrants {
         if (List.of("propgrant", "proprevoke", "proplist", "propdelegate", "propundelegate",
                 "propdelegations", "propaudit").contains(option)) {
             return PropertyGrants.command(connection, actor, option, principal, argument, authorization);
+        }
+        if (List.of("typegrant", "typerevoke", "typelist", "typeobjectgrant", "typeobjectrevoke",
+                "typeobjectlist", "typepropgrant", "typeproprevoke", "typeproplist").contains(option)) {
+            return TypeDefaults.command(connection, actor, option, principal, argument, authorization);
         }
         if (option.equals("catalog")) {
             if (!principal.isEmpty() || !argument.isEmpty()) {
@@ -193,7 +197,7 @@ final class CapabilityGrants {
         return result;
     }
 
-    private static Definition definition(Connection connection, String name) throws SQLException {
+    static Definition definition(Connection connection, String name) throws SQLException {
         String normalized = name.toLowerCase(Locale.ROOT);
         try (PreparedStatement query = connection.prepareStatement(
                 "SELECT name, target_type::text, principal_type::text FROM capability_definitions WHERE name=?")) {
@@ -207,7 +211,7 @@ final class CapabilityGrants {
         }
     }
 
-    private static Scope scope(Connection connection, UUID actor, Definition definition, String text)
+    static Scope scope(Connection connection, UUID actor, Definition definition, String text)
             throws SQLException {
         String kind;
         UUID object = null;
@@ -260,7 +264,7 @@ final class CapabilityGrants {
         }
     }
 
-    private static void requirePrincipalType(Connection connection, Definition definition, UUID principal)
+    static void requirePrincipalType(Connection connection, Definition definition, UUID principal)
             throws SQLException {
         if (definition.principalType() == null) {
             return;
@@ -275,7 +279,7 @@ final class CapabilityGrants {
         }
     }
 
-    private static UUID resolve(Connection connection, UUID actor, String target) throws SQLException {
+    static UUID resolve(Connection connection, UUID actor, String target) throws SQLException {
         if (target.isBlank()) {
             throw new IllegalArgumentException("Specify an object.");
         }
@@ -286,7 +290,7 @@ final class CapabilityGrants {
         return result.id();
     }
 
-    private static String[] splitArgument(String input) {
+    static String[] splitArgument(String input) {
         int separator = input.indexOf(' ');
         if (separator <= 0 || input.substring(separator + 1).isBlank()) {
             throw new IllegalArgumentException("Specify a capability and scope or target.");
@@ -366,7 +370,7 @@ final class CapabilityGrants {
         return result;
     }
 
-    private static int offset(String text) {
+    static int offset(String text) {
         int offset = 0;
         if (!text.isEmpty()) {
             try {

@@ -303,8 +303,35 @@ public class SchemaIntegrationTest {
     }
 
     @Test
+    public void typeDefaultsEnforceCapabilityAndRecipientBoundaries() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        assertTransactionFails("""
+            INSERT INTO principal_capability_type_defaults (principal_type, capability, scope_kind)
+            VALUES ('PERSONA', 'exit.override_builtin', 'GLOBAL')
+            """);
+        assertTransactionFails("""
+            INSERT INTO object_capability_type_defaults (target_type, capability)
+            VALUES ('THING', 'room.parent')
+            """);
+        assertTransactionFails("""
+            INSERT INTO object_capability_type_defaults (target_type, capability)
+            VALUES ('SCRIPT', 'script.approved_library')
+            """);
+        assertTransactionFails("""
+            INSERT INTO object_capability_type_defaults (target_type, capability)
+            VALUES ('ROOM', 'registration.environment')
+            """);
+        assertTransactionFails("""
+            INSERT INTO property_type_defaults (target_type, recipient_kind, operation, prop_path, subtree,
+                restricted, granted_by)
+            SELECT 'ROOM', 'TYPE', 'READ', '/_data', true, false, id FROM objects WHERE dbref=2
+            """);
+    }
+
+    @Test
     public void capabilityMigrationAppliesToEarlierSchemaWithoutChangingWorld() throws Exception {
         execute(resource("/db/seed-new-world.sql"));
+        execute("DROP TABLE principal_capability_type_defaults, object_capability_type_defaults");
         execute("DROP TABLE object_capability_policies, capability_flag_effects, capability_grants, "
                 + "capability_allowed_scopes, capability_definitions");
         execute("DROP FUNCTION trg_check_object_capability_policy()");

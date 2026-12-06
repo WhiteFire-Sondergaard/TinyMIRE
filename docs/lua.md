@@ -188,7 +188,8 @@ owner's current authority and grants to the script, not the invoker's authority.
 Approved libraries use the top-level script's grants. Denials raise a catchable
 `Property access denied.` error. The old `:property()` method is removed.
 An invoker-scoped grant applies only to the invoking persona object and its
-specified property paths.
+specified property paths. Configured property type defaults also apply; they
+can match the top-level script or its owner as recipient.
 
 `object:prop_env(path)` searches the starting object, then ancestor rooms in
 location order, skipping intermediate non-room containers. It returns the first

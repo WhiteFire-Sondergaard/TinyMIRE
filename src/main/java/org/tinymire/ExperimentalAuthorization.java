@@ -223,8 +223,11 @@ final class ExperimentalAuthorization implements WorldAuthorization {
                     EXISTS (SELECT 1 FROM objects o JOIN personas p ON p.object_id=o.id
                         WHERE o.id=r.principal AND 'WIZARD'::object_flag_enum=ANY(o.flags)
                           AND NOT 'QUELL'::object_flag_enum=ANY(o.flags)),
-                    EXISTS (SELECT 1 FROM capability_grants g WHERE g.principal_id=r.principal
-                        AND g.capability='grant.manage' AND g.scope_kind='GLOBAL'),
+                    (EXISTS (SELECT 1 FROM capability_grants g WHERE g.principal_id=r.principal
+                        AND g.capability='grant.manage' AND g.scope_kind='GLOBAL')
+                     OR EXISTS (SELECT 1 FROM principal_capability_type_defaults d
+                        JOIN objects o ON o.id=r.principal AND o.object_type=d.principal_type
+                        WHERE d.capability='grant.manage' AND d.scope_kind='GLOBAL')),
                     EXISTS (SELECT 1 FROM objects o
                         LEFT JOIN objects owner ON owner.id=o.owner_id AND owner.object_type='GROUP'
                         WHERE o.id=r.target AND (o.id=r.principal OR o.owner_id=r.principal
@@ -246,6 +249,21 @@ final class ExperimentalAuthorization implements WorldAuthorization {
                         JOIN capability_definitions d ON d.name=p.capability
                         JOIN objects principal ON principal.id=r.principal
                         WHERE p.object_id=r.target AND p.capability=r.capability
+                          AND (p.principal_id IS NULL OR p.principal_id=r.principal)
+                          AND (d.principal_type IS NULL OR d.principal_type=principal.object_type))
+                     OR EXISTS (SELECT 1 FROM principal_capability_type_defaults d
+                        JOIN objects principal ON principal.id=r.principal
+                          AND principal.object_type=d.principal_type
+                        WHERE d.capability=r.capability AND (
+                            d.scope_kind='GLOBAL'
+                            OR (d.scope_kind='OBJECT' AND d.scope_object_id=r.target)
+                            OR (d.scope_kind='GROUP_OWNED' AND EXISTS (
+                                SELECT 1 FROM objects o WHERE o.id=r.target AND o.owner_id=d.scope_group_id))))
+                     OR EXISTS (SELECT 1 FROM object_capability_type_defaults p
+                        JOIN objects target ON target.id=r.target AND target.object_type=p.target_type
+                        JOIN objects principal ON principal.id=r.principal
+                        JOIN capability_definitions d ON d.name=p.capability
+                        WHERE p.capability=r.capability
                           AND (p.principal_id IS NULL OR p.principal_id=r.principal)
                           AND (d.principal_type IS NULL OR d.principal_type=principal.object_type))),
                     EXISTS (SELECT 1 FROM capability_definitions d

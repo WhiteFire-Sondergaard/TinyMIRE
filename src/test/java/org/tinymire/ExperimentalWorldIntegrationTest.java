@@ -425,6 +425,137 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test
+    public void principalAndObjectTypeDefaultsAreLiveAndAdditive() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Garden");
+        ExperimentalAuthorization auth = new ExperimentalAuthorization();
+        assertFalse(auth.hasCapability(admin, explorer, "build.create", null));
+        assertFalse(auth.hasCapability(admin, explorer, "room.parent", room));
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "typegrant", "PERSONA",
+                "build.create global"), "Permission denied");
+        world.capabilityCommand(wizard, "typegrant", "PERSONA", "build.create global");
+        assertTrue(auth.hasCapability(admin, explorer, "build.create", null));
+        execute(admin, """
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 80, 'PERSONA', 'Visitor', owner_id, location_id FROM objects WHERE name='Explorer';
+            INSERT INTO personas (object_id, home_id) SELECT id, location_id FROM objects WHERE dbref=80;
+            """);
+        UUID visitor = objectId("Visitor");
+        assertTrue(auth.hasCapability(admin, visitor, "build.create", null));
+        world.capabilityCommand(wizard, "grant", "Explorer", "build.create global");
+        world.capabilityCommand(wizard, "typerevoke", "PERSONA", "build.create global");
+        assertTrue(auth.hasCapability(admin, explorer, "build.create", null));
+        assertFalse(auth.hasCapability(admin, visitor, "build.create", null));
+        world.capabilityCommand(wizard, "typegrant", "PERSONA", "grant.manage global");
+        assertTrue(auth.hasCapability(admin, explorer, "grant.manage", null));
+        world.capabilityCommand(explorer, "grant", "Visitor", "build.create global");
+        world.capabilityCommand(explorer, "revoke", "Visitor", "build.create global");
+        world.capabilityCommand(explorer, "typeobjectgrant", "ROOM", "room.parent *");
+        assertTrue(auth.hasCapability(admin, visitor, "room.parent", room));
+        assertTrue(world.capabilityCommand(wizard, "typeobjectlist", "ROOM", "").stream()
+                .anyMatch(line -> line.contains("room.parent *")));
+        world.capabilityCommand(wizard, "typeobjectrevoke", "ROOM", "room.parent *");
+        assertFalse(auth.hasCapability(admin, visitor, "room.parent", room));
+        UUID script = publishJavaScript("DefaultScopeScript", explorer, wizard, "").frame().revision().script();
+        UUID other = publishJavaScript("DefaultScopeOther", explorer, wizard, "").frame().revision().script();
+        world.capabilityCommand(wizard, "typegrant", "PERSONA", "script.approve_library object:#" + script);
+        assertTrue(auth.hasCapability(admin, visitor, "script.approve_library", script));
+        assertFalse(auth.hasCapability(admin, visitor, "script.approve_library", other));
+        world.capabilityCommand(wizard, "typerevoke", "PERSONA", "script.approve_library object:#" + script);
+        assertFalse(auth.hasCapability(admin, visitor, "script.approve_library", script));
+        world.capabilityCommand(wizard, "typerevoke", "PERSONA", "grant.manage global");
+        assertFalse(auth.hasCapability(admin, explorer, "grant.manage", null));
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "typeobjectgrant", "SCRIPT",
+                "script.approved_library *"), "individual object trust");
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "typeobjectgrant", "ROOM",
+                "registration.environment *"), "individual object trust");
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "typeobjectgrant", "THING",
+                "room.parent *"), "wrong type");
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "typeobjectgrant", "EXIT",
+                "exit.accept_arguments Explorer"), "public principal");
+        assertThrowsScriptError(() -> world.capabilityCommand(wizard, "typegrant", "PERSONA",
+                "exit.override_builtin global"), "wrong type");
+    }
+
+    @Test(timeout = 30000)
+    public void propertyTypeDefaultsApplyToNamedAndTypedRecipientsAndRemainAuditable() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        execute(admin, """
+            INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+              SELECT 80, 'PERSONA', 'Visitor', owner_id, location_id FROM objects WHERE name='Explorer';
+            INSERT INTO personas (object_id, home_id) SELECT id, location_id FROM objects WHERE dbref=80;
+            """);
+        UUID visitor = objectId("Visitor");
+        UUID script = publishJavaScript("DefaultScript", explorer, wizard, "").frame().revision().script();
+        UUID other = publishJavaScript("OtherDefaultScript", explorer, wizard, "").frame().revision().script();
+        world.changeProperty(wizard, PropertyCommand.parse("me=/@record:original", false));
+        ExecutionContext context = world.startScript(wizard, script, null);
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, wizard, "/@record"));
+        String grant = world.capabilityCommand(wizard, "typepropgrant", "PERSONA",
+                "read type:SCRIPT exact restricted /@record").getFirst().split(": ")[1];
+        assertEquals("original", world.readScriptProperty(context, wizard, "/@record").orElseThrow().value());
+        world.changeProperty(wizard, PropertyCommand.parse("#" + visitor + "=/@record:visitor", false));
+        assertEquals("visitor", world.readScriptProperty(context, visitor, "/@record").orElseThrow().value());
+        assertEquals("original", world.readScriptProperty(world.startScript(wizard, other, null),
+                wizard, "/@record").orElseThrow().value());
+        assertFalse(new ExperimentalAuthorization().allowsProperty(admin, explorer, wizard, "/@record", "read_property"));
+        assertThrows(ScriptPermissionException.class,
+                () -> world.readScriptProperty(context, objectId("Garden"), "/@record"));
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, wizard, "/@record/child"));
+        assertThrows(ScriptPermissionException.class, () -> world.mutateScriptProperty(context, wizard, "/@record",
+                PropertyCommand.Operation.SET, PropertyCommand.Type.STRING, "changed"));
+        assertTrue(world.capabilityCommand(wizard, "typeproplist", "PERSONA", "").stream()
+                .anyMatch(line -> line.contains(grant) && line.contains("type:script")));
+        String individual = world.capabilityCommand(wizard, "propgrant", "#" + wizard,
+                "read #" + script + " exact /@record").getFirst().split(": ")[1];
+        world.capabilityCommand(wizard, "typeproprevoke", grant, "");
+        assertEquals("original", world.readScriptProperty(context, wizard, "/@record").orElseThrow().value());
+        world.capabilityCommand(wizard, "proprevoke", individual, "");
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, wizard, "/@record"));
+        assertTrue(world.capabilityCommand(wizard, "propaudit", wizard.toString(), "").stream()
+                .anyMatch(line -> line.contains("TYPE_DEFAULT REVOKE " + grant)));
+        String named = world.capabilityCommand(wizard, "typepropgrant", "PERSONA",
+                "write object:#" + script + " tree normal /_data").getFirst().split(": ")[1];
+        world.mutateScriptProperty(context, wizard, "/_data/value",
+                PropertyCommand.Operation.SET, PropertyCommand.Type.STRING, "allowed");
+        assertThrows(ScriptPermissionException.class, () -> world.mutateScriptProperty(context, wizard,
+                "/_data/@private", PropertyCommand.Operation.SET, PropertyCommand.Type.STRING, "denied"));
+        assertThrows(ScriptPermissionException.class, () -> world.mutateScriptProperty(world.startScript(wizard, other, null),
+                wizard, "/_data/value", PropertyCommand.Operation.SET, PropertyCommand.Type.STRING, "denied"));
+        execute(admin, "UPDATE objects SET owner_id='" + wizard + "' WHERE id='" + script + "'");
+        assertThrows(ScriptPermissionException.class, () -> world.mutateScriptProperty(context, wizard, "/_data/value",
+                PropertyCommand.Operation.SET, PropertyCommand.Type.STRING, "denied"));
+        assertTrue(world.capabilityCommand(wizard, "propaudit", wizard.toString(), "").stream()
+                .anyMatch(line -> line.contains("TYPE_DEFAULT REVOKE " + named)));
+    }
+
+    @Test
+    public void principalTypeDefaultsRespectCurrentGroupOwnership() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        execute(admin, """
+            INSERT INTO objects (dbref, object_type, name, owner_id)
+              SELECT 50, 'GROUP', 'Team', id FROM objects WHERE name='Explorer';
+            INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=50;
+            INSERT INTO objects (dbref, object_type, name, owner_id)
+              SELECT 51, 'SCRIPT', 'TeamScript', id FROM objects WHERE dbref=50;
+            INSERT INTO scripts (object_id) SELECT id FROM objects WHERE dbref=51;
+            """);
+        UUID script = objectId("TeamScript");
+        ExperimentalAuthorization auth = new ExperimentalAuthorization();
+        world.capabilityCommand(wizard, "typegrant", "PERSONA", "script.publish_delegated group:#50");
+        assertTrue(auth.hasCapability(admin, explorer, "script.publish_delegated", script));
+        execute(admin, "UPDATE objects SET owner_id='" + wizard + "' WHERE id='" + script + "'");
+        assertFalse(auth.hasCapability(admin, explorer, "script.publish_delegated", script));
+        world.capabilityCommand(wizard, "typerevoke", "PERSONA", "script.publish_delegated group:#50");
+    }
+
+    @Test
     public void propertyDelegationsAreNarrowAndRevocationPreservesIssuedGrants() throws Exception {
         loadFixture();
         UUID wizard = objectId("Wizard");
@@ -755,10 +886,12 @@ public class ExperimentalWorldIntegrationTest {
         loadFixture();
         execute(admin, """
                 DROP TRIGGER after_change_property_grant_owner ON objects;
-                DROP TABLE property_access_grants, property_grant_delegations, property_grant_history CASCADE;
+                DROP TABLE property_access_grants, property_grant_delegations, property_grant_history,
+                    property_type_defaults, principal_capability_type_defaults, object_capability_type_defaults CASCADE;
                 DROP FUNCTION audit_property_grant();
                 DROP FUNCTION prevent_property_grant_update();
                 DROP FUNCTION revoke_property_grants_on_owner_change();
+                DROP FUNCTION check_capability_type_default();
                 """);
         SQLException missing = assertThrows(SQLException.class, () -> world.verify());
         assertTrue(missing.getMessage().contains("property-grants-migration.sql"));
@@ -774,6 +907,9 @@ public class ExperimentalWorldIntegrationTest {
         SQLException old = assertThrows(SQLException.class, () -> world.verify());
         assertTrue(old.getMessage().contains("invoker-property-grants-migration.sql"));
         execute(admin, resource("/db/invoker-property-grants-migration.sql"));
+        SQLException missingDefaults = assertThrows(SQLException.class, () -> world.verify());
+        assertTrue(missingDefaults.getMessage().contains("object-type-defaults-migration.sql"));
+        execute(admin, resource("/db/object-type-defaults-migration.sql"));
         world.verify();
         assertTrue(new ExperimentalAuthorization().allowsProperty(admin, actor(), objectId("Wizard"),
                 "/@old", "read_property"));
@@ -837,6 +973,11 @@ public class ExperimentalWorldIntegrationTest {
                 "read #" + script + " exact /@shared").getFirst().split(": ")[1];
         runtime.execute(invokerContext);
         world.capabilityCommand(wizard, "proprevoke", invokerGrant, "");
+        assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(invokerContext));
+        String typeGrant = world.capabilityCommand(wizard, "typepropgrant", "PERSONA",
+                "read type:SCRIPT exact restricted /@shared").getFirst().split(": ")[1];
+        runtime.execute(invokerContext);
+        world.capabilityCommand(wizard, "typeproprevoke", typeGrant, "");
         assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(invokerContext));
     }
 

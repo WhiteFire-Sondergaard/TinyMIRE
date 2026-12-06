@@ -238,6 +238,15 @@ psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/invoker-property-grants-migr
 Apply this after the property grant migration. It preserves existing grants,
 delegations and history; new schemas already include invoker-scoped grants.
 
+Existing disposable databases also need type-default storage:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/object-type-defaults-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+Apply it after the invoker property-grant migration. It preserves existing
+grants and policies and creates no defaults.
+
 Earlier typed-property test databases also need the login-lockout tables:
 
 ```sh

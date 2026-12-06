@@ -150,6 +150,13 @@ Invoker-scoped property grants reference a script and dynamically target only
 the invoking persona. A script ownership transfer or deletion removes its
 invoker-scoped grants; existing named-object grants remain separate.
 
+`principal_capability_type_defaults`, `object_capability_type_defaults`, and
+`property_type_defaults` store live additive defaults. Capability defaults
+respect the catalog and exclude individual library/registration trust.
+Property defaults participate in grant history and remove named-recipient
+entries on ownership transfer. Capability and property operations coordinate
+with default changes using the same advisory authorization lock.
+
 **Future review:** These global advisory locks also serialize otherwise
 unrelated operations, including script property reads. Investigate narrower
 locking or other approaches while preserving database consistency and clearly

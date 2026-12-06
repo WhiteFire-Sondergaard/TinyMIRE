@@ -389,11 +389,20 @@ including revoked grants and deleted issuers. History records grant and
 revocation snapshots; a revocation caused by an ownership transfer or deletion
 may lack a recorded actor. Retention and broader audit policy remain open.
 
-Object-type defaults, such as defaults for personas or rooms, are also a
-desired direction. Their interaction with individual object policies, existing
-objects, protected properties and delegation remains open.
-Property grants target named objects or the invoking persona; object-type grant
-scopes are later work. Ownership transfer of a target or named recipient revokes affected
+**Implemented:** Grant managers can configure additive, live defaults by
+principal type for capabilities, by target type for object policies, and by
+target type for property access. They apply to existing and future objects and
+are checked per operation. Individual objects cannot override a default.
+Property defaults can name a recipient object or type, or be public, with
+independent read/write, path, subtree, and protected-path scopes. Script
+property operations match both the script and its effective owner principal.
+Named property recipients lose their defaults on ownership transfer or
+deletion; property default changes are included in the existing issuer audit.
+Delegating management of type defaults is not implemented.
+Library approval and registration environment trust remain individual-object
+decisions and are excluded from type defaults.
+Property grants target named objects or the invoking persona; type defaults
+are a separate source of authority. Ownership transfer of a target or named recipient revokes affected
 grants and object-specific delegations; transferring the delegate revokes their
 delegations. Transferring an invoker-granted script revokes its grants.
 Deletion also removes affected grants.
@@ -443,7 +452,7 @@ jCasbin's current INFO logging includes authorization request identifiers and
 the capability and relationship facts supplied to its rules. Treat server logs
 as sensitive; this diagnostic logging is not a complete grant audit.
 
-General capability grant and revocation history belongs in the broader
+General capability grant, default, and revocation history belongs in the broader
 logging design. Its storage, retention, visibility, and privacy rules are
 deferred; metadata on an active capability grant is not a complete audit
 history. Property grants have the separate history described above.

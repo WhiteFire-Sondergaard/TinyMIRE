@@ -10,7 +10,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 final class PropertyGrants {
-    private record Scope(String kind, UUID object, String type) { }
+    record Scope(String kind, UUID object, String type) { }
     private record Access(UUID id, UUID target, UUID recipient, String operation, String path,
             boolean subtree, boolean restricted) { }
 
@@ -42,7 +42,8 @@ final class PropertyGrants {
             query.setBoolean(11, restricted(path, read));
             try (ResultSet rows = query.executeQuery()) {
                 rows.next();
-                return rows.getBoolean(1);
+                return rows.getBoolean(1) || TypeDefaults.allowsProperty(
+                        connection, actor, script, target, path, read);
             }
         }
     }
@@ -404,7 +405,7 @@ final class PropertyGrants {
         };
     }
 
-    private static Scope scope(Connection connection, UUID actor, String text, boolean recipient) throws SQLException {
+    static Scope scope(Connection connection, UUID actor, String text, boolean recipient) throws SQLException {
         if (!recipient && text.equalsIgnoreCase("global")) return new Scope("GLOBAL", null, null);
         if (!recipient && text.equalsIgnoreCase("invoker")) return new Scope("INVOKER", null, null);
         if (recipient && text.equalsIgnoreCase("any")) return new Scope("ANY", null, null);
@@ -439,7 +440,7 @@ final class PropertyGrants {
         return authorization.allows(connection, actor, target, "property.write.owner");
     }
 
-    private static boolean restricted(String path, boolean read) {
+    static boolean restricted(String path, boolean read) {
         for (String part : path.split("/")) {
             if (!part.isEmpty() && (part.charAt(0) == '@' || (!read && part.charAt(0) == '~'))) return true;
         }
@@ -463,7 +464,7 @@ final class PropertyGrants {
         }
     }
 
-    private static String operation(String text) {
+    static String operation(String text) {
         String normalized = text.toUpperCase(Locale.ROOT);
         if (!normalized.equals("READ") && !normalized.equals("WRITE")) {
             throw new IllegalArgumentException("Use read or write.");
@@ -471,7 +472,7 @@ final class PropertyGrants {
         return normalized;
     }
 
-    private static boolean subtree(String text) {
+    static boolean subtree(String text) {
         return switch (text.toLowerCase(Locale.ROOT)) {
             case "tree" -> true;
             case "exact" -> false;
@@ -479,7 +480,7 @@ final class PropertyGrants {
         };
     }
 
-    private static String path(String text, boolean subtree) {
+    static String path(String text, boolean subtree) {
         if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 64 * 1024 || text.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("Invalid property path.");
         }
@@ -487,7 +488,7 @@ final class PropertyGrants {
         return PropertyCommand.path(text);
     }
 
-    private static String[] parts(String text, int count) {
+    static String[] parts(String text, int count) {
         String[] result = text.trim().split("\\s+", count);
         if (result.length != count || result[count - 1].isBlank()) {
             throw new IllegalArgumentException("Missing property grant arguments.");
@@ -495,7 +496,7 @@ final class PropertyGrants {
         return result;
     }
 
-    private static UUID uuid(String text) {
+    static UUID uuid(String text) {
         try {
             return UUID.fromString(text);
         } catch (IllegalArgumentException e) {
