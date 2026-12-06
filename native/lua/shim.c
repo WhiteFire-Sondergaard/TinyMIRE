@@ -47,6 +47,8 @@ struct tinymire_lua {
   void *property_userdata;
   tinymire_lua_property_writer property_writer;
   void *property_writer_userdata;
+  tinymire_lua_property_atomic property_atomic;
+  void *property_atomic_userdata;
   tinymire_lua_property_directory property_directory;
   void *property_directory_userdata;
   tinymire_lua_matcher matcher;
@@ -387,6 +389,43 @@ static int property_write(lua_State *L) { return property_mutation(L, TINYMIRE_P
 static int property_delete(lua_State *L) { return property_mutation(L, TINYMIRE_PROPERTY_DELETE); }
 static int property_delete_tree(lua_State *L) { return property_mutation(L, TINYMIRE_PROPERTY_DELETE_TREE); }
 
+static int property_atomic(lua_State *L, int operation) {
+  ObjectHandle *handle = luaL_checkudata(L, 1, HANDLE_METATABLE);
+  luaL_checktype(L, 2, LUA_TSTRING);
+  size_t path_length;
+  const char *path = lua_tolstring(L, 2, &path_length);
+  luaL_argcheck(L, path_length <= PATH_LIMIT, 2, "property path is too long");
+  if (operation == TINYMIRE_ATOMIC_INCREMENT && lua_isnoneornil(L, 3)) {
+    lua_settop(L, 2);
+    lua_pushinteger(L, 1);
+  }
+  luaL_checktype(L, 3, operation == TINYMIRE_ATOMIC_INCREMENT ? LUA_TNUMBER : LUA_TTABLE);
+  const char *type;
+  size_t value_length;
+  const char *value = tinymire_property_encode(L, 3, &type, &value_length);
+  if (operation == TINYMIRE_ATOMIC_ARRAY_APPEND && strcmp(type, "ARRAY") != 0)
+    return luaL_error(L, "Expected an array.");
+  tinymire_lua *state = get_state(L);
+  if (value_length > state->memory_limit) return luaL_error(L, "Property value is too large.");
+  if (state->property_atomic == NULL) return luaL_error(L, "Atomic property updates are unavailable.");
+  struct tinymire_lua_property result = {0};
+  consume_budget(L, 1);
+  int status = state->property_atomic(state->property_atomic_userdata, operation,
+      handle->uuid, UUID_LENGTH, path, path_length, type, strlen(type), value, value_length, &result);
+  consume_budget(L, 1);
+  if (status == TINYMIRE_PROPERTY_DENIED) return luaL_error(L, "Property access denied.");
+  if (status == TINYMIRE_PROPERTY_INVALID) return luaL_error(L, "Invalid property value or path.");
+  if (status == TINYMIRE_PROPERTY_LIMIT) return luaL_error(L, "Property value is too large.");
+  if (status != TINYMIRE_PROPERTY_FOUND || result.type == NULL || result.value == NULL ||
+      result.type_length > TYPE_LIMIT || result.value_length > 128)
+    return luaL_error(L, "Unable to update property.");
+  tinymire_property_push(L, result.type, result.type_length, result.value, result.value_length);
+  return 1;
+}
+
+static int property_increment(lua_State *L) { return property_atomic(L, TINYMIRE_ATOMIC_INCREMENT); }
+static int property_array_append(lua_State *L) { return property_atomic(L, TINYMIRE_ATOMIC_ARRAY_APPEND); }
+
 static int property_directory(lua_State *L, int operation) {
   ObjectHandle *handle = luaL_checkudata(L, 1, HANDLE_METATABLE);
   luaL_checktype(L, 2, LUA_TSTRING);
@@ -469,6 +508,10 @@ static int handle_index(lua_State *L) {
     lua_pushcfunction(L, property_delete);
   else if (length == 16 && memcmp(key, "prop_delete_tree", 16) == 0)
     lua_pushcfunction(L, property_delete_tree);
+  else if (length == 14 && memcmp(key, "prop_increment", 14) == 0)
+    lua_pushcfunction(L, property_increment);
+  else if (length == 17 && memcmp(key, "prop_array_append", 17) == 0)
+    lua_pushcfunction(L, property_array_append);
   else if (length == 11 && memcmp(key, "prop_is_dir", 11) == 0)
     lua_pushcfunction(L, property_is_dir);
   else if (length == 9 && memcmp(key, "prop_find", 9) == 0)
@@ -866,6 +909,14 @@ int tinymire_lua_set_property_writer(tinymire_lua *state,
   if (state == NULL || state->ran || writer == NULL) return TINYMIRE_LUA_INVALID;
   state->property_writer = writer;
   state->property_writer_userdata = userdata;
+  return TINYMIRE_LUA_OK;
+}
+
+int tinymire_lua_set_property_atomic(tinymire_lua *state,
+    tinymire_lua_property_atomic atomic, void *userdata) {
+  if (state == NULL || state->ran || atomic == NULL) return TINYMIRE_LUA_INVALID;
+  state->property_atomic = atomic;
+  state->property_atomic_userdata = userdata;
   return TINYMIRE_LUA_OK;
 }
 

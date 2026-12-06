@@ -68,6 +68,13 @@ final class LuaRuntime {
             }
 
             @Override
+            public ExperimentalWorld.ScriptProperty update(UUID target, String path,
+                    ExperimentalWorld.AtomicPropertyOperation operation, PropertyCommand.Type type, String value)
+                    throws SQLException {
+                return world.updateScriptProperty(execution, target, path, operation, type, value);
+            }
+
+            @Override
             public ExperimentalPropertyDirectories.Result directory(UUID target,
                     ExperimentalPropertyDirectories.Operation operation, String path, String pattern) throws SQLException {
                 return world.queryScriptPropertyDirectory(execution, target, operation, path, pattern);

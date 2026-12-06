@@ -133,6 +133,20 @@ function Object:prop_delete(path) end
 ---@param path string Property path, at most 64 KiB of UTF-8.
 function Object:prop_delete_tree(path) end
 
+---Atomically add delta (default 1), creating a missing property with that value.
+---Requires read and write permission; rejects incompatible types and overflow.
+---@param path string Property path, at most 64 KiB of UTF-8.
+---@param delta? number
+---@return number value New value.
+function Object:prop_increment(path, delta) end
+
+---Atomically append the elements of an array, creating a missing array.
+---Requires read and write permission; returns the new array length.
+---@param path string Property path, at most 64 KiB of UTF-8.
+---@param values table Dense array; use world:array() for an empty array.
+---@return integer length
+function Object:prop_array_append(path, values) end
+
 ---A world-object reference captured in the invocation snapshot.
 ---@class TinyMIRE.ObjectReference
 ---@field id string Canonical UUID; compare IDs rather than handle identity.

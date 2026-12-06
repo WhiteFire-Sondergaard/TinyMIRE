@@ -132,8 +132,9 @@ counts or membership through errors, iteration or metadata.
 The intended Lua object API uses `prop_*` names for property operations.
 The implemented methods include `prop_read`, `prop_can_read`, `prop_exists`,
 `prop_type`, `prop_can_write`, `prop_write`, `prop_delete`, and
-`prop_delete_tree`, `prop_is_dir`, `prop_find`, and `prop_list_dir`; see
-[Lua](lua.md) for their current contract. Atomic increment and copy/move remain planned.
+`prop_delete_tree`, `prop_is_dir`, `prop_find`, `prop_list_dir`,
+`prop_increment`, and `prop_array_append`; see [Lua](lua.md) for their current
+contract. Atomic copy/move remains planned.
 Copy/move should operate on a
 single value by default, with wildcard selection for multiple values. The
 mapping of selected source paths to destination paths and conflict behavior

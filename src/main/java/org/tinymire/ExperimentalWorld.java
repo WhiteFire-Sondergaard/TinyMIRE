@@ -299,6 +299,10 @@ final class ExperimentalWorld implements World {
 
     record ScriptProperty(PropertyCommand.Type type, String value) { }
 
+    enum AtomicPropertyOperation { INCREMENT, ARRAY_APPEND }
+
+    static final class PropertySizeException extends IllegalArgumentException { }
+
     private void configureScriptConnection(Connection connection) throws SQLException {
         int wallMillis = scripting.wallSeconds() * 1000;
         connection.setNetworkTimeout(Runnable::run, Math.min(10000, wallMillis));
@@ -431,6 +435,110 @@ final class ExperimentalWorld implements World {
                     throw new ScriptPermissionException("Property access denied.");
                 }
                 connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
+    ScriptProperty updateScriptProperty(ExecutionContext context, UUID target, String path,
+            AtomicPropertyOperation operation, PropertyCommand.Type inputType, String input) throws SQLException {
+        String normalized = PropertyCommand.path(path);
+        try (Connection connection = database.connect()) {
+            configureScriptConnection(connection);
+            try {
+                lockAuthorization(connection);
+                UUID principal = context.frame().principal();
+                ExecutionContext.requirePrincipal(connection, principal);
+                try (PreparedStatement lock = connection.prepareStatement(
+                        "SELECT id FROM objects WHERE id=? AND object_type <> 'USER' FOR UPDATE")) {
+                    lock.setObject(1, target);
+                    try (ResultSet rows = lock.executeQuery()) {
+                        if (!rows.next()) throw new ScriptPermissionException("Property access denied.");
+                    }
+                }
+                if (!authorization.allowsProperty(connection, principal, target, normalized, "read_property")
+                        || !authorization.allowsProperty(connection, principal, target, normalized, "set_property")) {
+                    throw new ScriptPermissionException("Property access denied.");
+                }
+                PropertyCommand.Type currentType = null;
+                long integer = 0;
+                double floating = 0;
+                try (PreparedStatement query = connection.prepareStatement("""
+                        SELECT prop_type::text, prop_integer, prop_float FROM object_properties
+                        WHERE object_id=? AND lower(prop_path)=lower(?)
+                        """)) {
+                    query.setObject(1, target);
+                    query.setString(2, normalized);
+                    try (ResultSet rows = query.executeQuery()) {
+                        if (rows.next()) {
+                            currentType = PropertyCommand.Type.valueOf(rows.getString(1));
+                            integer = rows.getLong(2);
+                            floating = rows.getDouble(3);
+                        }
+                    }
+                }
+                ScriptProperty value;
+                ScriptProperty result;
+                if (operation == AtomicPropertyOperation.INCREMENT) {
+                    if (inputType != PropertyCommand.Type.INTEGER && inputType != PropertyCommand.Type.FLOAT) {
+                        throw new IllegalArgumentException("Expected a numeric delta.");
+                    }
+                    boolean missing = currentType == null;
+                    if (currentType == null) currentType = inputType;
+                    if (currentType == PropertyCommand.Type.INTEGER && inputType == PropertyCommand.Type.INTEGER) {
+                        try {
+                            integer = Math.addExact(integer, Long.parseLong(input));
+                        } catch (ArithmeticException e) {
+                            throw new IllegalArgumentException("Integer increment overflow.", e);
+                        }
+                        value = new ScriptProperty(currentType, Long.toString(integer));
+                    } else if (currentType == PropertyCommand.Type.FLOAT) {
+                        double delta = Double.parseDouble(input);
+                        double sum = missing ? delta : floating + delta;
+                        if (!Double.isFinite(delta) || !Double.isFinite(sum)) {
+                            throw new IllegalArgumentException("Expected a finite increment result.");
+                        }
+                        value = new ScriptProperty(currentType, Double.toString(sum));
+                    } else {
+                        throw new IllegalArgumentException("Incompatible property type or delta.");
+                    }
+                    result = value;
+                } else {
+                    if (inputType != PropertyCommand.Type.ARRAY
+                            || (currentType != null && currentType != PropertyCommand.Type.ARRAY)) {
+                        throw new IllegalArgumentException("Expected an array property and array input.");
+                    }
+                    try (PreparedStatement query = connection.prepareStatement("""
+                            WITH combined AS (
+                              SELECT COALESCE((SELECT prop_json FROM object_properties
+                                  WHERE object_id=? AND lower(prop_path)=lower(?)), '[]'::jsonb)
+                                  || CAST(? AS jsonb) AS value
+                            )
+                            SELECT octet_length(value::text), jsonb_array_length(value), value::text FROM combined
+                            """)) {
+                        query.setObject(1, target);
+                        query.setString(2, normalized);
+                        query.setString(3, input);
+                        try (ResultSet rows = query.executeQuery()) {
+                            rows.next();
+                            if (rows.getLong(1) > 8 * 1024 * 1024) throw new PropertySizeException();
+                            result = new ScriptProperty(PropertyCommand.Type.INTEGER, Long.toString(rows.getLong(2)));
+                            value = new ScriptProperty(PropertyCommand.Type.ARRAY, rows.getString(3));
+                        }
+                    }
+                }
+                PropertyCommand command = new PropertyCommand("", normalized, PropertyCommand.Operation.SET,
+                        value.type(), value.value());
+                String outcome = ExperimentalProperties.applyToTarget(connection, principal, target, command, authorization);
+                if (!outcome.equals("Property set.")) throw new ScriptPermissionException("Property access denied.");
+                connection.commit();
+                return result;
             } catch (SQLException | RuntimeException e) {
                 try {
                     connection.rollback();

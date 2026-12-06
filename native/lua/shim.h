@@ -95,6 +95,16 @@ typedef int (*tinymire_lua_property_writer)(void *userdata, int operation,
     const char *uuid, size_t uuid_length, const char *path, size_t path_length,
     const char *type, size_t type_length, const char *value, size_t value_length);
 
+enum tinymire_lua_atomic_operation {
+  TINYMIRE_ATOMIC_INCREMENT = 0,
+  TINYMIRE_ATOMIC_ARRAY_APPEND = 1
+};
+
+typedef int (*tinymire_lua_property_atomic)(void *userdata, int operation,
+    const char *uuid, size_t uuid_length, const char *path, size_t path_length,
+    const char *type, size_t type_length, const char *value, size_t value_length,
+    struct tinymire_lua_property *result);
+
 enum tinymire_lua_directory_operation {
   TINYMIRE_DIRECTORY_IS_DIR = 0,
   TINYMIRE_DIRECTORY_FIND = 1,
@@ -131,6 +141,8 @@ TINYMIRE_LUA_API int tinymire_lua_set_property_reader_v2(tinymire_lua *state,
     tinymire_lua_property_reader reader, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_property_writer(tinymire_lua *state,
     tinymire_lua_property_writer writer, void *userdata);
+TINYMIRE_LUA_API int tinymire_lua_set_property_atomic(tinymire_lua *state,
+    tinymire_lua_property_atomic atomic, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_property_directory(tinymire_lua *state,
     tinymire_lua_property_directory directory, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_module_reader(tinymire_lua *state,

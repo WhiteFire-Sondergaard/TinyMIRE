@@ -852,6 +852,170 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test(timeout = 60000)
+    public void luaAtomicPropertyUpdatesValidateAndCommit() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        ExecutionContext initial = publishJavaScript("LuaAtomicProperties", explorer, wizard, "");
+        UUID script = initial.frame().revision().script();
+        String source = """
+                local h=world:object('%s')
+                local other=world:object('%s')
+                assert(h:prop_increment('/counter') == 1)
+                assert(h:prop_increment('/COUNTER', -3) == -2)
+                assert(h:prop_type('/counter') == 'INTEGER')
+                assert(not pcall(h.prop_increment, h, '/counter', 1.0))
+                assert(h:prop_read('/counter') == -2)
+                assert(h:prop_increment('/fraction', 1.25) == 1.25)
+                assert(h:prop_type('/fraction') == 'FLOAT')
+                assert(h:prop_increment('/fraction', 2) == 3.25)
+                assert(h:prop_increment('/precise', 1.0000000000000002) == 1.0000000000000002)
+                assert(1 / h:prop_increment('/negative-zero', -0.0) == -math.huge)
+                h:prop_write('/max', 9223372036854775807)
+                h:prop_write('/min', -9223372036854775807 - 1)
+                assert(not pcall(h.prop_increment, h, '/max'))
+                assert(not pcall(h.prop_increment, h, '/min', -1))
+                assert(h:prop_read('/max') == 9223372036854775807)
+                assert(h:prop_read('/min') == -9223372036854775807 - 1)
+                h:prop_write('/floatmax', 1.7e308)
+                assert(not pcall(h.prop_increment, h, '/floatmax', 1.7e308))
+                assert(h:prop_read('/floatmax') == 1.7e308)
+                assert(not pcall(h.prop_increment, h, '/counter', 1/0))
+                assert(not pcall(h.prop_increment, h, '/counter', '1'))
+                h:prop_write('/text', 'value')
+                assert(not pcall(h.prop_increment, h, '/text'))
+                assert(not pcall(h.prop_array_append, h, '/text', {1}))
+                assert(h:prop_read('/text') == 'value')
+                assert(h:prop_array_append('/array', world:array()) == 0)
+                assert(h:prop_type('/array') == 'ARRAY')
+                assert(h:prop_array_append('/fresh', {false, 'first'}) == 2)
+                assert(h:prop_array_append('/fresh', world:array()) == 2)
+                assert(h:prop_read('/fresh')[1] == false)
+                assert(h:prop_array_append('/array', {42, world.null, {1, 2}, other}) == 4)
+                assert(h:prop_array_append('/ARRAY', {'last'}) == 5)
+                local a=h:prop_read('/array')
+                assert(a[1] == 42 and a[2] == world.null and a[3][2] == 2)
+                assert(a[4].id == other.id and a[5] == 'last')
+                assert(not pcall(h.prop_array_append, h, '/array', {}))
+                assert(not pcall(h.prop_array_append, h, '/array', {key=1}))
+                assert(not pcall(h.prop_array_append, h, '/array', {[2]=1}))
+                assert(#h:prop_read('/array') == 5)
+                assert(not pcall(h.prop_increment, h, '/~protected'))
+                assert(not pcall(h.prop_array_append, h, '/~protected', {1}))
+                assert(not pcall(other.prop_increment, other, '/.private'))
+                assert(not pcall(other.prop_array_append, other, '/.private', {1}))
+                assert(not pcall(function() h:prop_increment('/committed'); error('later') end))
+                assert(h:prop_read('/committed') == 1)
+                assert(not pcall(function() h:prop_array_append('/committed-array', {1}); error('later') end))
+                assert(h:prop_read('/committed-array')[1] == 1)
+                print('ok')
+                """.formatted(explorer, wizard);
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 30, Path.of(library));
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        ExecutionContext context = enabled.startScript(wizard, script, null);
+        LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
+        assertEquals("ok\n", runtime.execute(context).standard());
+
+        WorldAuthorization writeOnly = new WorldAuthorization() {
+            public boolean allows(UUID actor, UUID target, String action) { return true; }
+            public boolean allowsProperty(UUID actor, UUID target, String path, String action) {
+                return !action.equals("read_property");
+            }
+        };
+        ExperimentalWorld denied = new ExperimentalWorld(database, writeOnly);
+        assertThrows(ScriptPermissionException.class, () -> denied.updateScriptProperty(context, explorer, "/counter",
+                ExperimentalWorld.AtomicPropertyOperation.INCREMENT, PropertyCommand.Type.INTEGER, "1"));
+        assertThrows(ScriptPermissionException.class, () -> denied.updateScriptProperty(context, explorer, "/array",
+                ExperimentalWorld.AtomicPropertyOperation.ARRAY_APPEND, PropertyCommand.Type.ARRAY, "[1]"));
+        assertEquals("-2", world.readScriptProperty(context, explorer, "/counter").orElseThrow().value());
+        WorldAuthorization readOnly = new WorldAuthorization() {
+            public boolean allows(UUID actor, UUID target, String action) { return true; }
+            public boolean allowsProperty(UUID actor, UUID target, String path, String action) {
+                return action.equals("read_property");
+            }
+        };
+        ExperimentalWorld noWrite = new ExperimentalWorld(database, readOnly);
+        assertThrows(ScriptPermissionException.class, () -> noWrite.updateScriptProperty(context, explorer, "/absent",
+                ExperimentalWorld.AtomicPropertyOperation.INCREMENT, PropertyCommand.Type.INTEGER, "1"));
+        assertThrows(ScriptPermissionException.class, () -> noWrite.updateScriptProperty(context, explorer, "/absent",
+                ExperimentalWorld.AtomicPropertyOperation.ARRAY_APPEND, PropertyCommand.Type.ARRAY, "[1]"));
+        assertTrue(world.readScriptProperty(context, explorer, "/absent").isEmpty());
+    }
+
+    @Test(timeout = 60000)
+    public void atomicArrayAppendEnforcesExactResultByteLimitWithoutPartialWrite() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        ExecutionContext context = publishJavaScript("AtomicArrayLimit", explorer, wizard, "");
+        try (PreparedStatement insert = admin.prepareStatement("""
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
+                VALUES (?, '/large-array', 'ARRAY', jsonb_build_array(repeat('x', 8388601)))
+                """)) {
+            insert.setObject(1, explorer);
+            insert.executeUpdate();
+        }
+        assertEquals("2", world.updateScriptProperty(context, explorer, "/large-array",
+                ExperimentalWorld.AtomicPropertyOperation.ARRAY_APPEND, PropertyCommand.Type.ARRAY, "[1]").value());
+        assertThrows(ExperimentalWorld.PropertySizeException.class,
+                () -> world.updateScriptProperty(context, explorer, "/large-array",
+                        ExperimentalWorld.AtomicPropertyOperation.ARRAY_APPEND, PropertyCommand.Type.ARRAY, "[2]"));
+        try (PreparedStatement query = admin.prepareStatement("""
+                SELECT octet_length(prop_json::text), jsonb_array_length(prop_json)
+                FROM object_properties WHERE object_id=? AND prop_path='/large-array'
+                """)) {
+            query.setObject(1, explorer);
+            try (ResultSet rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                assertEquals(8 * 1024 * 1024, rows.getLong(1));
+                assertEquals(2, rows.getInt(2));
+            }
+        }
+    }
+
+    @Test(timeout = 60000)
+    public void atomicPropertyUpdatesSerializeConcurrentCreatesAndWrites() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        ExecutionContext context = publishJavaScript("AtomicConcurrent", explorer, wizard, "");
+        CountDownLatch start = new CountDownLatch(1);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            List<Future<?>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                futures.add(workers.submit(() -> {
+                    start.await();
+                    for (int n = 0; n < 10; n++) {
+                        world.updateScriptProperty(context, explorer, "/counter-concurrent",
+                                ExperimentalWorld.AtomicPropertyOperation.INCREMENT, PropertyCommand.Type.INTEGER, "1");
+                        world.updateScriptProperty(context, explorer, "/array-concurrent",
+                                ExperimentalWorld.AtomicPropertyOperation.ARRAY_APPEND, PropertyCommand.Type.ARRAY, "[1]");
+                    }
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (Future<?> future : futures) future.get(50, TimeUnit.SECONDS);
+        }
+        assertEquals("20", world.readScriptProperty(context, explorer, "/counter-concurrent").orElseThrow().value());
+        try (PreparedStatement query = admin.prepareStatement("""
+                SELECT jsonb_array_length(prop_json) FROM object_properties
+                WHERE object_id=? AND prop_path='/array-concurrent'
+                """)) {
+            query.setObject(1, explorer);
+            try (ResultSet rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                assertEquals(20, rows.getInt(1));
+            }
+        }
+    }
+
+    @Test(timeout = 60000)
     public void luaPropertyDirectoriesFilterAndMatchVisiblePaths() throws Exception {
         String library = System.getProperty("tinymire.lua.testLibrary");
         assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());

@@ -66,6 +66,10 @@ final class LuaNative {
             ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
             ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
             ValueLayout.ADDRESS, ValueLayout.JAVA_LONG);
+    private static final FunctionDescriptor ATOMIC = FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS);
     private static final FunctionDescriptor DIRECTORY = FunctionDescriptor.of(ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
             ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
@@ -97,6 +101,12 @@ final class LuaNative {
         default void mutate(UUID target, String path, PropertyCommand.Operation operation,
                 PropertyCommand.Type type, String value) throws SQLException {
             throw new SQLException("Property writes unavailable.");
+        }
+
+        default ExperimentalWorld.ScriptProperty update(UUID target, String path,
+                ExperimentalWorld.AtomicPropertyOperation operation, PropertyCommand.Type type, String value)
+                throws SQLException {
+            throw new SQLException("Atomic property updates unavailable.");
         }
 
         default ExperimentalPropertyDirectories.Result directory(UUID target,
@@ -137,6 +147,7 @@ final class LuaNative {
     private final MethodHandle create;
     private final MethodHandle setReader;
     private final MethodHandle setWriter;
+    private final MethodHandle setAtomic;
     private final MethodHandle setDirectory;
     private final MethodHandle setModuleReader;
     private final MethodHandle setMatcher;
@@ -162,6 +173,8 @@ final class LuaNative {
             setReader = downcall(library, "tinymire_lua_set_property_reader_v2", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setWriter = downcall(library, "tinymire_lua_set_property_writer", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            setAtomic = downcall(library, "tinymire_lua_set_property_atomic", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setDirectory = downcall(library, "tinymire_lua_set_property_directory", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
@@ -250,6 +263,16 @@ final class LuaNative {
                     }
                     if (writerStatus != OK) {
                         throw new IllegalStateException("Unable to install Lua property writer: " + writerStatus);
+                    }
+                    MemorySegment atomicStub = linker.upcallStub(callback.atomicHandle(), ATOMIC, arena);
+                    int atomicStatus;
+                    try {
+                        atomicStatus = (int) setAtomic.invokeExact(state, atomicStub, MemorySegment.NULL);
+                    } catch (Throwable e) {
+                        throw nativeFailure(e);
+                    }
+                    if (atomicStatus != OK) {
+                        throw new IllegalStateException("Unable to install Lua atomic property callback: " + atomicStatus);
                     }
                     MemorySegment directoryStub = linker.upcallStub(callback.directoryHandle(), DIRECTORY, arena);
                     int directoryStatus;
@@ -566,6 +589,55 @@ final class LuaNative {
                                 MemorySegment.class, long.class, MemorySegment.class)).bindTo(this);
             } catch (NoSuchMethodException | IllegalAccessException e) {
                 throw new IllegalStateException("Unable to create Lua property directory callback.", e);
+            }
+        }
+
+        MethodHandle atomicHandle() {
+            try {
+                return MethodHandles.lookup().findVirtual(Callback.class, "atomic",
+                        MethodType.methodType(int.class, MemorySegment.class, int.class,
+                                MemorySegment.class, long.class, MemorySegment.class, long.class,
+                                MemorySegment.class, long.class, MemorySegment.class, long.class,
+                                MemorySegment.class)).bindTo(this);
+            } catch (NoSuchMethodException | IllegalAccessException e) {
+                throw new IllegalStateException("Unable to create Lua atomic property callback.", e);
+            }
+        }
+
+        private int atomic(MemorySegment userdata, int operation, MemorySegment uuid, long uuidLength,
+                MemorySegment path, long pathLength, MemorySegment type, long typeLength,
+                MemorySegment value, long valueLength, MemorySegment result) {
+            try {
+                if (resultArena != null) {
+                    resultArena.close();
+                    resultArena = null;
+                }
+                ExperimentalWorld.AtomicPropertyOperation action = switch (operation) {
+                    case 0 -> ExperimentalWorld.AtomicPropertyOperation.INCREMENT;
+                    case 1 -> ExperimentalWorld.AtomicPropertyOperation.ARRAY_APPEND;
+                    default -> throw new IllegalArgumentException("Invalid atomic property operation.");
+                };
+                ExperimentalWorld.ScriptProperty updated = reader.update(UUID.fromString(decode(uuid, uuidLength)),
+                        decode(path, pathLength), action, PropertyCommand.Type.valueOf(decode(type, typeLength)),
+                        decodeValue(value, valueLength));
+                byte[] resultType = updated.type().name().getBytes(StandardCharsets.UTF_8);
+                byte[] resultValue = updated.value().getBytes(StandardCharsets.UTF_8);
+                resultArena = Arena.ofConfined();
+                MemorySegment fields = result.reinterpret(PROPERTY.byteSize());
+                fields.set(ValueLayout.ADDRESS, TYPE_OFFSET, copy(resultArena, resultType));
+                fields.set(ValueLayout.JAVA_LONG, TYPE_LENGTH_OFFSET, resultType.length);
+                fields.set(ValueLayout.ADDRESS, VALUE_OFFSET, copy(resultArena, resultValue));
+                fields.set(ValueLayout.JAVA_LONG, VALUE_LENGTH_OFFSET, resultValue.length);
+                return PROPERTY_FOUND;
+            } catch (ScriptPermissionException e) {
+                return PROPERTY_DENIED;
+            } catch (ExperimentalWorld.PropertySizeException e) {
+                return PROPERTY_LIMIT;
+            } catch (IllegalArgumentException | CharacterCodingException e) {
+                return PROPERTY_INVALID;
+            } catch (Throwable e) {
+                LOG.log(Level.WARNING, "Unable to update Lua script property", e);
+                return PROPERTY_FAILED;
             }
         }
 

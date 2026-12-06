@@ -218,6 +218,26 @@ allowed for both deletions. Each write or deletion commits independently, so
 later script errors or cancellation do not undo earlier successful operations.
 There are no messaging or cross-language calls.
 
+`object:prop_increment(path, delta)` atomically adds a numeric delta (default
+integer `1`) and returns the new number. A missing property is created with
+the delta's type and value. INTEGER properties accept only integer deltas and
+reject signed 64-bit overflow; FLOAT properties accept either numeric type,
+using floating-point arithmetic, which can round large integers. Non-numeric
+properties, non-finite deltas and non-finite results are rejected.
+
+`object:prop_array_append(path, values)` atomically appends the elements of a
+dense array and returns the new length. A missing property becomes an array,
+even for an empty batch; an existing non-array is rejected. Append a nested
+array by placing it inside the batch. The usual collection conversion rules
+apply, including tagging an empty batch with `world:array()`. The resulting
+JSON text must not exceed 8 MiB.
+
+Both operations require current read and write permission. Each commits
+independently; validation and authorization failures leave the property
+unchanged. Concurrent property mutations are coordinated so updates do not
+overwrite one another. Cancellation, a lost database response, or a Lua
+resource error may occur after the update commits.
+
 Property paths are limited to 64 KiB of UTF-8; a property result larger than
 the 8 MiB state ceiling is rejected. JSON conversion also consumes the Lua
 work budget. Java/JDBC allocations are not included in the state ceiling.
@@ -859,7 +879,8 @@ world's current-state authorization with script-owner authority.
   `handle:prop_type(path)` provide permission and value metadata without
   loading the value. `prop_can_write`, `prop_write`, `prop_delete`, and
   `prop_delete_tree` use the same authorization and mutation coordination as
-  built-in property commands.
+  built-in property commands. `prop_increment` and `prop_array_append` perform
+  atomic read-modify-write updates and require both read and write permission.
 * Arrays and dictionaries use tagged tables; `world.null` preserves JSON null.
 * Output is captured and bounded exactly like JavaScript's; add a message
   service API only if it maps to an existing server service.
