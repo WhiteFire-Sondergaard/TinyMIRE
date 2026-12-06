@@ -315,8 +315,9 @@ Both property commands use the same object selectors as `examine`, but
 require an explicit object. Paths are case-insensitive; leading, trailing,
 and repeated slashes are normalized. Property names cannot contain `:`.
 Values retain their spaces and any further `:` or `=` characters. These
-commands require control of the target and obey protected-path rules. Use
-disposable synthetic data only.
+commands require property-write authority and obey protected-path rules; an
+applicable property grant can supply that authority. Use disposable synthetic
+data only.
 
 ## `@register`
 
@@ -555,6 +556,10 @@ For invocation, the exit must link to the script. A later ordinary publication
 makes the current revision ineligible until another delegated publication.
 
 ## `@capability`
+
+For an introduction, worked examples, and the permissions needed to
+administer grants, see the
+[capabilities and property grants guide](user/capabilities.md).
 
 ```text
 @capability #catalog

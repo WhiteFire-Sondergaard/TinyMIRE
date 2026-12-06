@@ -40,6 +40,13 @@ services are not implemented.
 
 ## Documentation
 
+### User and administrator guides
+
+- [Capabilities and property grants](docs/user/capabilities.md) — a practical
+  guide to permissions, delegation, defaults, and auditing.
+
+### Existing reference and design documentation
+
 - [Usage and testing](docs/usage.md) — current setup, configuration, and tests.
 - [Built-in commands](docs/builtin-commands.md) — currently implemented
   commands, syntax, and availability.

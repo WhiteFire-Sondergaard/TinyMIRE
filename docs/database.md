@@ -128,10 +128,10 @@ lock. Its jCasbin adapter reads authorization facts in a single database
 statement; group-owned scope matching uses current ownership, and `grant.view`
 also requires current group membership. Current building, flag, and property
 mutations coordinate with grant commands. Direct SQL and future writers of
-ownership, membership, activity, or flags must coordinate too. The catalog entry
-for delegated script publishing is reserved; revision eligibility and
-enforcement do not exist yet. The global `build.create` capability authorizes
-creation without granting control over other objects. Zone scopes are deferred.
+ownership, membership, activity, or flags must coordinate too. Delegated script
+publishing uses the revision eligibility described below. The global
+`build.create` capability authorizes creation without granting control over
+other objects. Zone scopes are deferred.
 See [security](security.md) and the
 [`@capability` command](builtin-commands.md#capability).
 

@@ -417,8 +417,7 @@ deny an action that another grant or compatibility rule permits. Applying
 checks to future running processes, and the interactions among grants,
 denials and general policy precedence, still need explicit
 rules. Capability storage and administration exist, and Lua library approval
-is enforced as described below. Delegated script-publishing eligibility and
-enforcement do not exist yet.
+and delegated script-publishing eligibility are enforced as described below.
 
 Store principal and object-scope references using stable object UUIDs, not
 reusable dbrefs. Recycling a referenced object must never transfer a grant to
