@@ -146,6 +146,98 @@ public class LuaNativeTest {
     }
 
     @Test
+    public void uncaughtErrorsIncludeLibraryAndCallerFramesWithoutChangingCaughtErrors() {
+        UUID library = UUID.fromString("01234567-89ab-cdef-0123-456789abcdef");
+        LuaNative.ModuleReader reader = id -> Optional.of("""
+                local function inner()
+                  error('library failure')
+                end
+                inner()
+                """);
+        LuaNative.Result result = lua.execute("""
+                local function outer()
+                  require('01234567-89ab-cdef-0123-456789abcdef')
+                end
+                outer()
+                """, (id, path) -> Optional.empty(), lua.new Cancellation(), List.of(), reader);
+        assertEquals(LuaNative.ERROR, result.status());
+        assertTrue(result.message(), result.message().contains("library failure"));
+        assertTrue(result.message(), result.message().contains("stack traceback:"));
+        assertTrue(result.message(), result.message().contains("library:" + library + ":2"));
+        assertTrue(result.message(), result.message().contains("script:2"));
+        assertTrue(result.message(), result.message().contains("script:4"));
+
+        AtomicInteger loads = new AtomicInteger();
+        result = lua.execute("""
+                marker = {}
+                for i = 1, 2 do
+                  local ok, err = pcall(require, '01234567-89ab-cdef-0123-456789abcdef')
+                  assert(not ok and err == marker)
+                end
+                """, (id, path) -> Optional.empty(), lua.new Cancellation(), List.of(),
+                id -> {
+                    loads.incrementAndGet();
+                    return Optional.of("error(marker)");
+                });
+        assertEquals(result.message(), LuaNative.OK, result.status());
+        assertEquals(2, loads.get());
+    }
+
+    @Test
+    public void errorReportsRetainLongMessagesAndMarkTruncation() {
+        LuaNative.Result result = lua.execute("error(string.rep('x', 5000))",
+                (id, path) -> Optional.empty(), lua.new Cancellation());
+        assertEquals(LuaNative.ERROR, result.status());
+        assertTrue(result.message(), result.message().contains("x".repeat(5000)));
+        assertTrue(result.message(), result.message().contains("stack traceback:"));
+
+        result = lua.execute("error(string.rep('x', 70000))",
+                (id, path) -> Optional.empty(), lua.new Cancellation());
+        assertEquals(LuaNative.ERROR, result.status());
+        assertTrue(result.message().contains("[error message truncated]"));
+        assertTrue(result.message().contains("stack traceback:"));
+
+        result = lua.execute("local = 1", (id, path) -> Optional.empty(), lua.new Cancellation());
+        assertEquals(LuaNative.ERROR, result.status());
+        assertTrue(result.message(), result.message().contains("stack traceback: unavailable"));
+        result = lua.execute("error(false)", (id, path) -> Optional.empty(), lua.new Cancellation());
+        assertEquals(LuaNative.ERROR, result.status());
+        assertTrue(result.message(), result.message().startsWith("false\nstack traceback:"));
+    }
+
+    @Test
+    public void tracebackRetainsDeepFramesAndMarksItsLimit() {
+        String script = """
+                local function descend(n)
+                  if n == 0 then error('bottom') end
+                  local value = descend(n - 1)
+                  return value + 1
+                end
+                descend(%d)
+                """;
+        LuaNative.Result result = lua.execute(script.formatted(80),
+                (id, path) -> Optional.empty(), lua.new Cancellation());
+        assertEquals(LuaNative.ERROR, result.status());
+        assertEquals(result.message(), 80, result.message().split("script:3:", -1).length - 1);
+        result = lua.execute(script.formatted(6000),
+                (id, path) -> Optional.empty(), lua.new Cancellation());
+        assertEquals(LuaNative.ERROR, result.status());
+        assertTrue(result.message().contains("[stack traceback truncated]"));
+    }
+
+    @Test(timeout = 5000)
+    public void budgetExhaustionInsideRequiredLibraryRemainsTerminal() {
+        LuaNative.Result result = lua.execute("""
+                while true do
+                  pcall(require, '01234567-89ab-cdef-0123-456789abcdef')
+                end
+                """, (id, path) -> Optional.empty(), lua.new Cancellation(), List.of(),
+                id -> Optional.of("while true do end"));
+        assertEquals(LuaNative.BUDGET, result.status());
+        assertTrue(result.message(), result.message().contains("Lua work budget exhausted"));
+    }
+
+    @Test
     public void requireKeepsLoadedValueUntilTheNextExecution() {
         AtomicReference<String> source = new AtomicReference<>("return {version=1}");
         LuaNative.ModuleReader reader = id -> Optional.of(source.get());

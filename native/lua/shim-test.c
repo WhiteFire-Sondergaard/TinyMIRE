@@ -326,7 +326,7 @@ int main(void) {
     check(tinymire_lua_run(state, source, strlen(source)) == TINYMIRE_LUA_ERROR, "long error status");
     size_t length;
     const char *message = tinymire_lua_message(state, &length);
-    check(message != NULL && length == 1024, "error message limit");
+    check(message != NULL && length > 5000, "long error and traceback retained");
     tinymire_lua_close(state);
   }
   state = NULL;

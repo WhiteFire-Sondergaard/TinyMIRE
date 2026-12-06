@@ -1412,7 +1412,8 @@ final class ExperimentalWorld implements World {
             return new MoveOutcome(e.isResourceExhausted() ? MoveResult.SCRIPT_LIMIT : MoveResult.SCRIPT_FAILED);
         } catch (LuaRuntime.Failure e) {
             LOG.log(Level.WARNING, "Lua script execution failed", e);
-            return new MoveOutcome(e.resourceLimit() ? MoveResult.SCRIPT_LIMIT : MoveResult.SCRIPT_FAILED);
+            return new MoveOutcome(e.resourceLimit() ? MoveResult.SCRIPT_LIMIT : MoveResult.SCRIPT_FAILED,
+                    "", e.getMessage());
         } catch (LuaRuntime.Aborted e) {
             return new MoveOutcome(MoveResult.SCRIPT_ABORTED);
         } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {

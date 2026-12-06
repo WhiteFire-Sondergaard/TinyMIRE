@@ -223,7 +223,7 @@ final class LuaNative {
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setContext = downcall(library, "tinymire_lua_set_context", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
-            run = downcall(library, "tinymire_lua_run", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            run = downcall(library, "tinymire_lua_run_v2", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
             cancel = downcall(library, "tinymire_lua_cancel", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
             output = downcall(library, "tinymire_lua_output", FunctionDescriptor.of(ValueLayout.ADDRESS,
@@ -426,7 +426,8 @@ final class LuaNative {
                     } catch (Throwable e) {
                         throw nativeFailure(e);
                     }
-                    return new Result(status, readBytes(arena, state, output), readBytes(arena, state, message));
+                    return new Result(status, readBytes(arena, state, output, 16 * 1024),
+                            readBytes(arena, state, message, 128 * 1024));
                 } finally {
                     cancellation.unregister();
                 }
@@ -582,12 +583,12 @@ final class LuaNative {
         fields.add(new ContextField(path, value, type, status));
     }
 
-    private static String readBytes(Arena arena, MemorySegment state, MethodHandle reader) {
+    private static String readBytes(Arena arena, MemorySegment state, MethodHandle reader, int limit) {
         MemorySegment length = arena.allocate(ValueLayout.JAVA_LONG);
         try {
             MemorySegment pointer = (MemorySegment) reader.invokeExact(state, length);
             long size = length.get(ValueLayout.JAVA_LONG, 0);
-            if (size < 0 || size > 16 * 1024 || pointer.equals(MemorySegment.NULL)) {
+            if (size < 0 || size > limit || pointer.equals(MemorySegment.NULL)) {
                 throw new IllegalStateException("Invalid Lua native result buffer.");
             }
             return new String(pointer.reinterpret(size).toArray(ValueLayout.JAVA_BYTE), StandardCharsets.UTF_8);

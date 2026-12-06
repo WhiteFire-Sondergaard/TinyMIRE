@@ -2623,7 +2623,11 @@ public class ExperimentalWorldIntegrationTest {
         }
         world.saveScript(wizard, script, World.ScriptLanguage.LUA, "print('partial'); error('failure')");
         world.scriptCommand(wizard, "publish", "#" + script, "");
-        assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT_FAILED), enabled.move(wizard, "lua-limits"));
+        World.MoveOutcome failure = enabled.move(wizard, "lua-limits");
+        assertEquals(World.MoveResult.SCRIPT_FAILED, failure.result());
+        assertEquals("", failure.standard());
+        assertTrue(failure.error(), failure.error().contains("failure"));
+        assertTrue(failure.error(), failure.error().contains("stack traceback:"));
     }
 
     @Test
@@ -2755,8 +2759,12 @@ public class ExperimentalWorldIntegrationTest {
             assertTrue(command(first, "look").contains("Room:"));
             send(first, "interactive\n");
             readUntil(first, "prompt\r\n");
-            send(first, "fail\n");
-            assertFalse(readUntil(first, "Script failed; see server log.\r\n").contains("undelivered"));
+            String error = command(first, "fail");
+            assertFalse(error.contains("undelivered"));
+            assertTrue(error, error.contains("Script failed; see server log."));
+            assertTrue(error, error.contains("script:3: failure"));
+            assertTrue(error, error.contains("stack traceback:"));
+            assertFalse(command(second, "look").contains("stack traceback:"));
 
             send(second, "interactive\n");
             readUntil(second, "prompt\r\n");

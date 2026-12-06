@@ -182,6 +182,7 @@ TINYMIRE_LUA_API int tinymire_lua_set_input_reader(tinymire_lua *state,
 TINYMIRE_LUA_API int tinymire_lua_set_context(tinymire_lua *state,
     const struct tinymire_context_field *fields, size_t count);
 TINYMIRE_LUA_API int tinymire_lua_run(tinymire_lua *state, const char *source, size_t length);
+TINYMIRE_LUA_API int tinymire_lua_run_v2(tinymire_lua *state, const char *source, size_t length);
 TINYMIRE_LUA_API void tinymire_lua_cancel(tinymire_lua *state);
 TINYMIRE_LUA_API const char *tinymire_lua_output(const tinymire_lua *state, size_t *length);
 TINYMIRE_LUA_API const char *tinymire_lua_message(const tinymire_lua *state, size_t *length);

@@ -708,8 +708,20 @@ final class MudServer implements Closeable {
                     }
                 }
                 case SCRIPT_ABORTED -> player.sendLine("Script aborted.");
-                case SCRIPT_FAILED -> player.sendLine("Script failed; see server log.");
-                case SCRIPT_LIMIT -> player.sendLine("Script exceeded a resource limit; see server log.");
+                case SCRIPT_FAILED -> {
+                    player.sendLine("Script failed; see server log.");
+                    if (!outcome.error().isEmpty()) {
+                        player.sendLine("Lua error details:");
+                        sendScriptOutput(player, outcome.error(), "");
+                    }
+                }
+                case SCRIPT_LIMIT -> {
+                    player.sendLine("Script exceeded a resource limit; see server log.");
+                    if (!outcome.error().isEmpty()) {
+                        player.sendLine("Lua error details:");
+                        sendScriptOutput(player, outcome.error(), "");
+                    }
+                }
                 case SCRIPT_BUSY -> player.sendLine("The script execution limit is reached; try again later.");
                 case SCRIPT_TIMEOUT -> player.sendLine("Script exceeded its wall-clock deadline; see server log.");
             }

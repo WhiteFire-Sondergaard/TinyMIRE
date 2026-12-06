@@ -212,7 +212,9 @@ persona, refreshed at login and after in-game WIZARD flag changes. Failed
 checks retain the previous status; initially unknown status is ineligible.
 Direct database edits, and changes whose refresh fails, may leave it stale
 until a later refresh. Future work includes proper log files, log access,
-retention and handling of sensitive details.
+retention and handling of sensitive details. During development, Lua errors
+and stack traces are also shown to the invoking user; the eventual logging and
+error-reporting design must consider what information they may disclose.
 Lowering worker priority may reduce contention but is not a guaranteed stop
 mechanism. Evaluate process isolation separately if hard termination of
 runaway native code is required. The intended deployment places the database

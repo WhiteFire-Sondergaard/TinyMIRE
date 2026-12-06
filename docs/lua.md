@@ -59,6 +59,25 @@ prompts. The execution deadline pauses while waiting for input, but the
 execution retains its admission slot; there is currently no input idle
 timeout. Disconnect or server shutdown releases a waiting read.
 
+### Development error reporting
+
+For development, an uncaught Lua error is sent to the invoking connection
+with its message and Lua stack trace, including frames in loaded libraries.
+Compilation errors and some allocation failures have no available stack; Lua
+tail-call optimization can also omit frames.
+Resource-limit failures include a trace when one can be captured. Messages
+are limited to 64 KiB and the combined report to 128 KiB; truncation is
+explicitly marked. Scalar non-string errors are shown as values; other error
+objects are identified by type. Line endings are normalized and control
+characters stripped. The failure is also logged to stderr. Undelivered script
+output is still discarded; prompts already delivered by `read()` remain visible.
+
+This is a development-time policy. When logging is designed and implemented,
+decide what error details and traces should be shown to callers and written
+to logs, taking into account possible disclosure of script and world data.
+Rebuild the native Lua shim to enable these reports; an older shim is rejected
+when Lua is configured.
+
 ### Libraries
 
 See the separate [Lua standard-library status](lua-library-status.md) inventory
@@ -878,9 +897,10 @@ terminal reason. Guest `pcall` cannot turn a recorded limit into success.
 Compilation, initialization, other native library functions and cleanup are
 not universally preemptible. A caller must discard undelivered output on
 failure; output already passed to an interactive read cannot be retracted.
-The 16 KiB output buffer and 1 KiB error buffer are outside Lua's allocator
-limit; that limit is not a process memory ceiling. Budget and memory limits
-are supplied by the caller and are not calibrated.
+The 16 KiB output buffer and 128 KiB diagnostic buffer are outside Lua's
+allocator limit; that limit is not a process memory ceiling. Error messages
+are capped at 64 KiB, with remaining space for the traceback. Budget and memory
+limits are supplied by the caller and are not calibrated.
 
 The shim installs the restricted libraries listed above and rejects binary
 chunks. A C callback validates handle arguments, calls Java for an authorized

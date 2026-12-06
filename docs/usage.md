@@ -496,8 +496,8 @@ make -C native/lua test
 mvn -Dtinymire.lua.testLibrary=target/lua-probe/libtinymire-lua.so test
 ```
 
-Rebuild the Lua shim after updating the server to provide environment-property
-lookup; older shims lack the required callback.
+Rebuild the Lua shim after updating the server to provide current callbacks
+and traceback reporting; older shims are rejected.
 
 The Java Lua tests are skipped if that property is absent. PostgreSQL
 integration tests also require the separately configured disposable database

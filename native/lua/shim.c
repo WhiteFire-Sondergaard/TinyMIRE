@@ -3,6 +3,7 @@
 
 #include <stdatomic.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -11,7 +12,8 @@
 #include "lualib.h"
 
 #define OUTPUT_LIMIT (16 * 1024)
-#define MESSAGE_LIMIT 1024
+#define ERROR_LIMIT (64 * 1024)
+#define MESSAGE_LIMIT (128 * 1024)
 #define HOOK_INTERVAL 1000
 #define UUID_LENGTH 36
 #define PATH_LIMIT (64 * 1024)
@@ -20,6 +22,7 @@
 #define WORLD_METATABLE "tinymire.world"
 #define HANDLE_METATABLE "tinymire.handle"
 #define CONTEXT_METATABLE "tinymire.context"
+#define MODULE_GUARD_METATABLE "tinymire.module_guard"
 
 enum { TABLE_CONCAT, TABLE_UNPACK, TABLE_MOVE };
 
@@ -34,6 +37,10 @@ typedef struct {
   size_t length;
   char path[];
 } ContextNode;
+
+typedef struct {
+  int loaded;
+} ModuleGuard;
 
 struct tinymire_lua {
   lua_State *lua;
@@ -69,6 +76,7 @@ struct tinymire_lua {
   size_t output_delivered;
   char output[OUTPUT_LIMIT];
   size_t message_length;
+  int traceback_captured;
   char message[MESSAGE_LIMIT];
 };
 
@@ -654,6 +662,17 @@ static int valid_uuid(const char *uuid, size_t length) {
   return valid;
 }
 
+static int close_module_guard(lua_State *L) {
+  ModuleGuard *guard = lua_touserdata(L, 1);
+  if (!guard->loaded) {
+    lua_getiuservalue(L, 1, 1);
+    lua_getiuservalue(L, 1, 2);
+    lua_pushnil(L);
+    lua_rawset(L, -3);
+  }
+  return 0;
+}
+
 static int require_module(lua_State *L) {
   luaL_checktype(L, 1, LUA_TSTRING);
   size_t length;
@@ -697,30 +716,34 @@ static int require_module(lua_State *L) {
       || module.source_length > MODULE_SOURCE_LIMIT)
     return luaL_error(L, "Unable to load Lua library.");
 
+  ModuleGuard *guard = lua_newuserdatauv(L, sizeof(*guard), 2);
+  guard->loaded = 0;
+  luaL_setmetatable(L, MODULE_GUARD_METATABLE);
+  lua_pushvalue(L, 2);
+  lua_setiuservalue(L, 3, 1);
   lua_pushlstring(L, uuid, UUID_LENGTH);
+  lua_setiuservalue(L, 3, 2);
+  /* Clear the loading marker on unwind without hiding library frames in a pcall. */
+  lua_toclose(L, 3);
+  lua_getiuservalue(L, 3, 2);
   lua_pushlightuserdata(L, &module_loading_key);
   lua_rawset(L, 2);
   char chunk[UUID_LENGTH + 10];
   memcpy(chunk, "@library:", 9);
   memcpy(chunk + 9, uuid, UUID_LENGTH + 1);
   status = luaL_loadbufferx(L, module.source, module.source_length, chunk, "t");
-  if (status == LUA_OK) {
-    lua_pushlstring(L, uuid, UUID_LENGTH);
-    status = lua_pcall(L, 1, 1, 0);
-  }
-  if (status != LUA_OK) {
-    lua_pushlstring(L, uuid, UUID_LENGTH);
-    lua_pushnil(L);
-    lua_rawset(L, 2);
-    return lua_error(L);
-  }
+  if (status != LUA_OK) return lua_error(L);
+  lua_getiuservalue(L, 3, 2);
+  lua_call(L, 1, 1);
   if (lua_isnil(L, -1)) {
     lua_pop(L, 1);
     lua_pushboolean(L, 1);
   }
-  lua_pushlstring(L, uuid, UUID_LENGTH);
+  lua_getiuservalue(L, 3, 2);
   lua_pushvalue(L, -2);
   lua_rawset(L, 2);
+  guard->loaded = 1;
+  lua_closeslot(L, 3);
   return 1;
 }
 
@@ -920,6 +943,10 @@ static int initialize(lua_State *L) {
   if (get_state(L)->module_reader != NULL) {
     lua_newtable(L);
     lua_rawsetp(L, LUA_REGISTRYINDEX, &module_cache_key);
+    luaL_newmetatable(L, MODULE_GUARD_METATABLE);
+    lua_pushcfunction(L, close_module_guard);
+    lua_setfield(L, -2, "__close");
+    lua_pop(L, 1);
     lua_pushcfunction(L, require_module);
     lua_setglobal(L, "require");
   }
@@ -962,10 +989,80 @@ static int initialize(lua_State *L) {
   return 0;
 }
 
+static int append_message(tinymire_lua *state, const char *text, size_t length) {
+  if (length > MESSAGE_LIMIT - state->message_length) return 0;
+  memcpy(state->message + state->message_length, text, length);
+  state->message_length += length;
+  return 1;
+}
+
 static void set_message(tinymire_lua *state, const char *message, size_t length) {
-  if (length > MESSAGE_LIMIT) length = MESSAGE_LIMIT;
-  memcpy(state->message, message, length);
-  state->message_length = length;
+  state->message_length = 0;
+  size_t copied = length > ERROR_LIMIT ? ERROR_LIMIT : length;
+  append_message(state, message, copied);
+  if (copied != length) {
+    const char suffix[] = "\n[error message truncated]";
+    append_message(state, suffix, sizeof(suffix) - 1);
+  }
+}
+
+static const char *terminal_message(int status) {
+  return status == TINYMIRE_LUA_MEMORY ? "Lua allocation failed"
+      : status == TINYMIRE_LUA_BUDGET ? "Lua work budget exhausted"
+      : status == TINYMIRE_LUA_CANCELLED ? "Lua execution cancelled"
+      : status == TINYMIRE_LUA_OUTPUT_LIMIT ? "Lua output limit exceeded"
+      : "Lua execution failed";
+}
+
+static int capture_traceback(lua_State *L) {
+  /* Capture before Lua unwinds, without executing guest error-formatting code. */
+  tinymire_lua *state = get_state(L);
+  size_t length;
+  const char *message;
+  char value[128];
+  if (state->terminal != TINYMIRE_LUA_OK) {
+    message = terminal_message(state->terminal);
+    length = strlen(message);
+  } else if (lua_type(L, 1) == LUA_TSTRING) {
+    message = lua_tolstring(L, 1, &length);
+  } else {
+    int type = lua_type(L, 1);
+    if (type == LUA_TNUMBER) {
+      if (lua_isinteger(L, 1))
+        snprintf(value, sizeof(value), "%lld", (long long)lua_tointeger(L, 1));
+      else
+        snprintf(value, sizeof(value), "%.17g", (double)lua_tonumber(L, 1));
+    } else if (type == LUA_TBOOLEAN) {
+      snprintf(value, sizeof(value), "%s", lua_toboolean(L, 1) ? "true" : "false");
+    } else {
+      snprintf(value, sizeof(value), "(error object is a %s value)", lua_typename(L, type));
+    }
+    message = value;
+    length = strlen(value);
+  }
+  set_message(state, message, length);
+  const char header[] = "\nstack traceback:";
+  append_message(state, header, sizeof(header) - 1);
+  lua_Debug frame;
+  int level = 1;
+  while (lua_getstack(L, level++, &frame)) {
+    if (!lua_getinfo(L, "nSl", &frame)) continue;
+    char line[1024];
+    int size = snprintf(line, sizeof(line), "\n  %s:%d: in %s%s%s%s",
+        frame.short_src, frame.currentline, frame.name ? "function '" : frame.what,
+        frame.name ? frame.name : "", frame.name ? "'" : "",
+        frame.istailcall ? " (tail calls omitted)" : "");
+    const char truncated[] = "\n  [stack traceback truncated]";
+    if (size < 0 || (size_t)size >= sizeof(line)
+        || (size_t)size > MESSAGE_LIMIT - state->message_length - sizeof(truncated)) {
+      append_message(state, truncated, sizeof(truncated) - 1);
+      break;
+    }
+    append_message(state, line, (size_t)size);
+  }
+  state->traceback_captured = 1;
+  lua_pushvalue(L, 1);
+  return 1;
 }
 
 static int finish(tinymire_lua *state, int lua_status) {
@@ -982,17 +1079,21 @@ static int finish(tinymire_lua *state, int lua_status) {
   } else {
     return TINYMIRE_LUA_OK;
   }
+  if (state->traceback_captured && status != TINYMIRE_LUA_MEMORY
+      && status != TINYMIRE_LUA_CANCELLED) {
+    return status;
+  }
   if (status == TINYMIRE_LUA_ERROR && lua_type(state->lua, -1) == LUA_TSTRING) {
     size_t length;
     message = lua_tolstring(state->lua, -1, &length);
     set_message(state, message, length);
   } else {
-    message = status == TINYMIRE_LUA_MEMORY ? "Lua allocation failed"
-        : status == TINYMIRE_LUA_BUDGET ? "Lua work budget exhausted"
-        : status == TINYMIRE_LUA_CANCELLED ? "Lua execution cancelled"
-        : status == TINYMIRE_LUA_OUTPUT_LIMIT ? "Lua output limit exceeded"
-        : "Lua execution failed";
+    message = terminal_message(status);
     set_message(state, message, strlen(message));
+  }
+  if (status != TINYMIRE_LUA_CANCELLED) {
+    const char unavailable[] = "\nstack traceback: unavailable";
+    append_message(state, unavailable, sizeof(unavailable) - 1);
   }
   return status;
 }
@@ -1120,7 +1221,7 @@ int tinymire_lua_set_context(tinymire_lua *state,
   return TINYMIRE_LUA_OK;
 }
 
-int tinymire_lua_run(tinymire_lua *state, const char *source, size_t length) {
+int tinymire_lua_run_v2(tinymire_lua *state, const char *source, size_t length) {
   if (state == NULL || source == NULL || state->ran) return TINYMIRE_LUA_INVALID;
   state->ran = 1;
   if (atomic_load(&state->cancelled)) return finish(state, LUA_OK);
@@ -1130,9 +1231,16 @@ int tinymire_lua_run(tinymire_lua *state, const char *source, size_t length) {
   int status = lua_pcall(L, 0, 0, 0);
   if (status == LUA_OK && !atomic_load(&state->cancelled))
     status = luaL_loadbufferx(L, source, length, "=script", "t");
-  if (status == LUA_OK && !atomic_load(&state->cancelled))
-    status = lua_pcall(L, 0, 0, 0);
+  if (status == LUA_OK && !atomic_load(&state->cancelled)) {
+    lua_pushcfunction(L, capture_traceback);
+    lua_insert(L, -2);
+    status = lua_pcall(L, 0, 0, lua_gettop(L) - 1);
+  }
   return finish(state, status);
+}
+
+int tinymire_lua_run(tinymire_lua *state, const char *source, size_t length) {
+  return tinymire_lua_run_v2(state, source, length);
 }
 
 void tinymire_lua_cancel(tinymire_lua *state) {
