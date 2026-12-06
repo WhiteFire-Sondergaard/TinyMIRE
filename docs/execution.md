@@ -197,6 +197,15 @@ configurable threshold that disables a script for subsequent invocations
 pending review. This would not stop an already running execution. System
 error logs might be written to a file rather than depending on the database;
 logging destinations, thresholds and failure handling are not decided.
+Database failures should be logged with diagnostic details and stack traces
+for shell-accessible debugging, currently via stderr and eventually through
+proper log files. Consider notifying online wizards that a database failure
+may indicate a stability problem, using concise alerts without query details
+or property values. Rate-limit and group alerts so repeated failures do not
+make wizard connections unusable; do not suppress the diagnostic logs as a
+result. The notification and logging paths should not depend on the failing
+database. Alert delivery, log access, retention and handling of sensitive
+details need design.
 Lowering worker priority may reduce contention but is not a guaranteed stop
 mechanism. Evaluate process isolation separately if hard termination of
 runaway native code is required. The intended deployment places the database

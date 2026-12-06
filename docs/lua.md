@@ -187,6 +187,15 @@ empty string, zero or false is present. Reads and mutations check the script
 owner's current authority, not the invoker's. Denials raise a catchable
 `Property access denied.` error. The old `:property()` method is removed.
 
+`object:prop_env(path)` searches the starting object, then ancestor rooms in
+location order, skipping intermediate non-room containers. It returns the first
+readable property's native value and its source object handle, or `nil, nil`
+when no readable value exists. Inaccessible candidates are skipped; invalid
+paths and database failures raise errors. Empty strings, zero and false count
+as values. The lookup uses the script owner's current permissions, not the
+invoker's. It checks up to 256 objects in the location chain; cycles and longer
+chains raise errors. A source handle does not grant further access.
+
 Property strings, 64-bit integers, finite floats and booleans become Lua
 strings, integers, floats and booleans; references become object handles.
 Arrays and dictionaries become tagged Lua tables, including nested and empty

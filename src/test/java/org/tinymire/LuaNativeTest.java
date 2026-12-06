@@ -232,6 +232,41 @@ public class LuaNativeTest {
     }
 
     @Test
+    public void environmentCallbackReturnsValueAndSourceAndSurfacesFailures() {
+        UUID source = UUID.fromString("01234567-89ab-cdef-0123-456789abcdef");
+        LuaNative.PropertyReader reader = new LuaNative.PropertyReader() {
+            @Override
+            public Optional<ExperimentalWorld.ScriptProperty> read(UUID target, String path) {
+                return Optional.empty();
+            }
+
+            @Override
+            public Optional<ExperimentalWorld.EnvironmentProperty> readEnvironment(UUID target, String path)
+                    throws SQLException {
+                return switch (path) {
+                    case "/found" -> Optional.of(new ExperimentalWorld.EnvironmentProperty(source,
+                            new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.BOOLEAN, "false")));
+                    case "/missing" -> Optional.empty();
+                    case "/denied" -> throw new ScriptPermissionException("denied");
+                    default -> throw new SQLException("synthetic environment failure");
+                };
+            }
+        };
+        LuaNative.Result result = lua.execute("""
+                local h=world:object('01234567-89ab-cdef-0123-456789abcdef')
+                local value, source=h:prop_env('/found')
+                assert(value==false and source.id==h.id)
+                local missing, where=h:prop_env('/missing')
+                assert(missing==nil and where==nil)
+                local ok, err=pcall(h.prop_env,h,'/denied')
+                assert(not ok and err:find('Property access denied.',1,true))
+                ok, err=pcall(h.prop_env,h,'/error')
+                assert(not ok and err:find('Unable to read environment property.',1,true))
+                """, reader, lua.new Cancellation());
+        assertEquals(result.message(), LuaNative.OK, result.status());
+    }
+
+    @Test
     public void propertyCollectionsDecodeReferencesNullsAndRejectUnrepresentableNumbers() {
         String script = """
                 local h=world:object('01234567-89ab-cdef-0123-456789abcdef')

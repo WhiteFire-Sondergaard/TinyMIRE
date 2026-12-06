@@ -318,6 +318,20 @@ unreadable sources and fail atomically if a selected path cannot be written.
 Denials are exposed as script-visible errors. A separate jCasbin policy limits script exit
 invocation to active, unquelled WIZARD personas.
 
+**Future direction:** Allow explicit property grants for individual paths or
+subtrees, with separate read and write authority. These grants should be
+usable for appropriate principals beyond scripts, including other objects and
+personas, and may also be public. An explicit grant could permit a script to write an otherwise
+wizard-restricted property without allowing personas to modify it. Alternatively,
+a separate property policy could restrict persona writes; an `_` prefix alone
+does not do that on a persona controlled by that persona. Grant management,
+protected-prefix precedence, eligible recipients, and exact path matching
+remain to be specified.
+Controllers may grant access they already possess on their objects;
+wizard-restricted access requires administrator authority or a scoped
+delegation. A subtree grant must not implicitly include protected descendants
+that the issuer is not authorized to grant.
+
 The Lua pronoun service is a narrow exception to direct property reads. For
 any available non-USER object it can use that object's `gender`, `sex`, and
 five `/%s`, `/%o`, `/%p`, `/%a`, `/%r` overrides, plus the private global
@@ -348,6 +362,28 @@ else. Granting and revoking require separate, appropriately scoped authority,
 and those operations are themselves authorized. One expected use is allowing
 trusted writers to publish revisions eligible for caller-context or
 exit-owner execution.
+
+**Future direction:** Delegation to issue grants should itself be a separate,
+scopeable permission. For example, an administrator could permit a script
+administrator to issue property grants under `/_script_data` without allowing
+grants for other paths. Scope should also constrain the operations, targets and
+eligible recipients that can be granted; re-delegation requires its own
+authority. Delegation does not itself grant access to the data or unrelated
+administrative powers such as account management. Revoking the authority to
+issue grants stops further issuance but does not revoke grants already issued.
+Delegation should support a named target object, objects of a specified type,
+or all objects, while the first issued property grants name a specific target.
+Administrators should be able to find and individually review or revoke active
+grants issued by a particular persona. Grant history and attribution should
+remain available for audit even after revocation or removal of the grantor;
+retention, access and implementation remain to be designed.
+
+Object-type defaults, such as defaults for personas or rooms, are also a
+desired direction. Their interaction with individual object policies, existing
+objects, protected properties and delegation remains open.
+The first property-grant implementation should target named objects; invoker
+and object-type scopes are later work. Property grants affected by transfer of
+either the target or recipient should be revoked automatically.
 
 The experimental capability check uses current grants, object policies, mapped
 flag effects, and object ownership. A policy attached to an object can permit
@@ -437,6 +473,21 @@ for a trusted command that changes the area, without treating the visiting
 persona as the area owner. An ordinary script cannot obtain that authority
 merely because someone links it to an exit. The exit owner's authority is
 not necessarily the area's or zone's owner.
+
+Future execution may combine the selected principal with narrowly scoped
+additional authority over the server-identified invoker, without conferring
+the invoker's general authority. For example, a rename script could be
+authorized to rename the invoker and maintain a protected last-rename time,
+while implementing a site-specific cooldown. The server must still enforce
+fundamental name validity and uniqueness. To make the cooldown reliable,
+other rename paths must not bypass it, and checking the cooldown, renaming and
+recording the time require an atomic operation or equivalent coordination.
+Script trust and the precise authority model need further design. A grant to a
+script is intended to trust that script object and its future published
+revisions until the grant is revoked, rather than requiring approval of each
+revision. Approved Lua libraries share the top-level script's grants. This
+also makes control of script editing, publication and library approval
+significant.
 
 The effective principal selected when an execution starts remains the same
 for that execution, including while suspended. Changing the owner of the

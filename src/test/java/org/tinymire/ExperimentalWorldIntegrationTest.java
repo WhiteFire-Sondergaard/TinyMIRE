@@ -770,6 +770,72 @@ public class ExperimentalWorldIntegrationTest {
         assertTrue(denied.getMessage(), denied.getMessage().contains("Property access denied."));
     }
 
+    @Test(timeout = 30000)
+    public void luaEnvironmentLookupSkipsDeniedAndIntermediateContainers() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID garden = objectId("Garden");
+        UUID room = objectId("Start/Limbo");
+        UUID global = objectId("Global Environment");
+        world.build(wizard, "@create", "Environment Container");
+        world.build(wizard, "@create", "Environment Start");
+        UUID container = objectId("Environment Container");
+        UUID start = objectId("Environment Start");
+        execute(admin, """
+                UPDATE objects SET owner_id='%s' WHERE id='%s';
+                UPDATE objects SET location_id='%s', owner_id='%s' WHERE id='%s';
+                UPDATE objects SET location_id='%s', owner_id='%s' WHERE id='%s';
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                  ('%s', '/_weather', 'STRING', 'container'),
+                  ('%s', '/_weather', 'STRING', 'garden'),
+                  ('%s', '/_weather', 'STRING', 'room'),
+                  ('%s', '/_weather', 'STRING', 'global');
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_boolean)
+                  VALUES ('%s', '/false', 'BOOLEAN', false);
+                """.formatted(explorer, global, garden, explorer, container, container, explorer, start,
+                        container, garden, room, global, garden));
+        ExecutionContext initial = publishJavaScript("LuaEnvironment", explorer, wizard, "");
+        UUID script = initial.frame().revision().script();
+        String source = """
+                local h=world:object('%s')
+                local value, source=h:prop_env('/_weather')
+                assert(value=='global' and source.id=='%s')
+                value, source=h:prop_env('/false')
+                assert(value==false and source.id=='%s')
+                value, source=h:prop_env('/missing')
+                assert(value==nil and source==nil)
+                assert(not pcall(h.prop_env,h,':bad'))
+                local own=world:object('%s')
+                value, source=own:prop_env('/_weather')
+                assert(value=='container' and source.id==own.id)
+                """.formatted(start, global, garden, container);
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(library));
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
+        ExecutionContext context = world.startScript(wizard, script, null);
+        runtime.execute(context);
+
+        execute(admin, "UPDATE objects SET owner_id='" + wizard + "' WHERE id='" + global + "'");
+        assertTrue(enabled.readScriptEnvironmentProperty(context, start, "/_weather").isEmpty());
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                  VALUES ('%s', '/_weather', 'STRING', '');
+                """.formatted(start));
+        ExperimentalWorld.EnvironmentProperty nearest = enabled.readScriptEnvironmentProperty(context,
+                start, "/_weather").orElseThrow();
+        assertEquals(start, nearest.source());
+        assertEquals("", nearest.property().value());
+        execute(admin, "UPDATE objects SET location_id='" + garden + "' WHERE id='" + global + "'");
+        assertThrows(IllegalStateException.class,
+                () -> enabled.readScriptEnvironmentProperty(context, start, "/missing"));
+    }
+
     @Test(timeout = 60000)
     public void luaPropertyWritesRoundTripAndRespectAtomicAuthorization() throws Exception {
         String library = System.getProperty("tinymire.lua.testLibrary");

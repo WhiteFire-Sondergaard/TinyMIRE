@@ -76,6 +76,13 @@ local Object = {}
 ---@return any value
 function Object:prop_read(path, default) end
 
+---Find the first readable property on this object or an ancestor room.
+---Returns nil, nil when no readable value exists; other failures raise an error.
+---@param path string Property path, at most 64 KiB of UTF-8.
+---@return any value
+---@return TinyMIRE.Object? source
+function Object:prop_env(path) end
+
 ---Whether the script owner may read this path, even if it has no value.
 ---Returns false for denied or unavailable targets; other failures raise an error.
 ---@param path string Property path, at most 64 KiB of UTF-8.

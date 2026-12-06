@@ -39,6 +39,12 @@ struct tinymire_lua_property {
   size_t value_length;
 };
 
+struct tinymire_lua_environment_property {
+  struct tinymire_lua_property property;
+  const char *source;
+  size_t source_length;
+};
+
 enum tinymire_lua_module_status {
   TINYMIRE_MODULE_FOUND = 0,
   TINYMIRE_MODULE_UNAVAILABLE = 1,
@@ -85,6 +91,10 @@ struct tinymire_context_field {
 typedef int (*tinymire_lua_property_reader)(void *userdata, int metadata_only,
     const char *uuid, size_t uuid_length, const char *path, size_t path_length,
     struct tinymire_lua_property *result);
+
+typedef int (*tinymire_lua_environment_reader)(void *userdata, int reserved,
+    const char *uuid, size_t uuid_length, const char *path, size_t path_length,
+    struct tinymire_lua_environment_property *result);
 
 enum tinymire_lua_property_operation {
   TINYMIRE_PROPERTY_CAN_WRITE = 0,
@@ -150,6 +160,8 @@ TINYMIRE_LUA_API int tinymire_lua_create(size_t memory_limit, size_t work_budget
                                          tinymire_lua **result);
 TINYMIRE_LUA_API int tinymire_lua_set_property_reader_v2(tinymire_lua *state,
     tinymire_lua_property_reader reader, void *userdata);
+TINYMIRE_LUA_API int tinymire_lua_set_environment_reader(tinymire_lua *state,
+    tinymire_lua_environment_reader reader, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_property_writer(tinymire_lua *state,
     tinymire_lua_property_writer writer, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_property_atomic(tinymire_lua *state,

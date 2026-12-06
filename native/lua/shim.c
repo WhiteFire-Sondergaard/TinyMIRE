@@ -45,6 +45,8 @@ struct tinymire_lua {
   atomic_int cancelled;
   tinymire_lua_property_reader property_reader;
   void *property_userdata;
+  tinymire_lua_environment_reader environment_reader;
+  void *environment_userdata;
   tinymire_lua_property_writer property_writer;
   void *property_writer_userdata;
   tinymire_lua_property_atomic property_atomic;
@@ -351,6 +353,36 @@ static int property_operation(lua_State *L, int operation) {
 }
 
 static int read_property(lua_State *L) { return property_operation(L, PROPERTY_READ); }
+static int read_environment_property(lua_State *L) {
+  ObjectHandle *handle = luaL_checkudata(L, 1, HANDLE_METATABLE);
+  luaL_checktype(L, 2, LUA_TSTRING);
+  size_t path_length;
+  const char *path = lua_tolstring(L, 2, &path_length);
+  luaL_argcheck(L, path_length <= PATH_LIMIT, 2, "property path is too long");
+  tinymire_lua *state = get_state(L);
+  if (state->environment_reader == NULL) return luaL_error(L, "Environment lookup is unavailable.");
+  struct tinymire_lua_environment_property result = {0};
+  consume_budget(L, 1);
+  int status = state->environment_reader(state->environment_userdata, 0,
+      handle->uuid, UUID_LENGTH, path, path_length, &result);
+  consume_budget(L, 1);
+  if (status == TINYMIRE_PROPERTY_MISSING) {
+    lua_pushnil(L);
+    lua_pushnil(L);
+    return 2;
+  }
+  if (status == TINYMIRE_PROPERTY_DENIED) return luaL_error(L, "Property access denied.");
+  if (status != TINYMIRE_PROPERTY_FOUND || result.property.type == NULL
+      || result.property.value == NULL || result.source == NULL
+      || result.property.type_length > TYPE_LIMIT || result.source_length != UUID_LENGTH
+      || result.property.value_length > state->memory_limit
+      || result.property.type_length > state->memory_limit - result.property.value_length)
+    return luaL_error(L, "Unable to read environment property.");
+  tinymire_property_push(L, result.property.type, result.property.type_length,
+      result.property.value, result.property.value_length);
+  tinymire_property_push(L, "REFERENCE", 9, result.source, result.source_length);
+  return 2;
+}
 static int property_type(lua_State *L) { return property_operation(L, PROPERTY_TYPE); }
 static int property_exists(lua_State *L) { return property_operation(L, PROPERTY_EXISTS); }
 static int property_can_read(lua_State *L) { return property_operation(L, PROPERTY_CAN_READ); }
@@ -571,6 +603,8 @@ static int handle_index(lua_State *L) {
     lua_pushlstring(L, handle->uuid, UUID_LENGTH);
   else if (length == 9 && memcmp(key, "prop_read", 9) == 0)
     lua_pushcfunction(L, read_property);
+  else if (length == 8 && memcmp(key, "prop_env", 8) == 0)
+    lua_pushcfunction(L, read_environment_property);
   else if (length == 9 && memcmp(key, "prop_type", 9) == 0)
     lua_pushcfunction(L, property_type);
   else if (length == 11 && memcmp(key, "prop_exists", 11) == 0)
@@ -986,6 +1020,14 @@ int tinymire_lua_set_property_reader_v2(tinymire_lua *state,
   if (state == NULL || state->ran || reader == NULL) return TINYMIRE_LUA_INVALID;
   state->property_reader = reader;
   state->property_userdata = userdata;
+  return TINYMIRE_LUA_OK;
+}
+
+int tinymire_lua_set_environment_reader(tinymire_lua *state,
+    tinymire_lua_environment_reader reader, void *userdata) {
+  if (state == NULL || state->ran || reader == NULL) return TINYMIRE_LUA_INVALID;
+  state->environment_reader = reader;
+  state->environment_userdata = userdata;
   return TINYMIRE_LUA_OK;
 }
 

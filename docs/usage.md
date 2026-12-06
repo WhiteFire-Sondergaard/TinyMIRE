@@ -448,6 +448,9 @@ make -C native/lua test
 mvn -Dtinymire.lua.testLibrary=target/lua-probe/libtinymire-lua.so test
 ```
 
+Rebuild the Lua shim after updating the server to provide environment-property
+lookup; older shims lack the required callback.
+
 The Java Lua tests are skipped if that property is absent. PostgreSQL
 integration tests also require the separately configured disposable database
 described below. Surefire enables native access for its test JVM.

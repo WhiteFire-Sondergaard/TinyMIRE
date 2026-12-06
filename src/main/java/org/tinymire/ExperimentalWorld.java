@@ -7,9 +7,11 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.logging.Level;
@@ -298,6 +300,7 @@ final class ExperimentalWorld implements World {
     }
 
     record ScriptProperty(PropertyCommand.Type type, String value) { }
+    record EnvironmentProperty(UUID source, ScriptProperty property) { }
 
     enum AtomicPropertyOperation { INCREMENT, ARRAY_APPEND }
 
@@ -347,32 +350,89 @@ final class ExperimentalWorld implements World {
                 if (!authorization.allowsProperty(connection, principal, target, normalized, "read_property")) {
                     throw new ScriptPermissionException("Property access denied.");
                 }
-                Optional<ScriptProperty> property;
-                String valueExpression = metadataOnly ? "''" : """
-                          CASE prop_type
-                            WHEN 'STRING' THEN prop_text
-                            WHEN 'INTEGER' THEN prop_integer::text
-                            WHEN 'FLOAT' THEN prop_float::text
-                            WHEN 'BOOLEAN' THEN prop_boolean::text
-                            WHEN 'REFERENCE' THEN prop_reference_id::text
-                            ELSE prop_json::text
-                          END
-                        """;
-                try (PreparedStatement query = connection.prepareStatement("""
-                        SELECT prop_type::text,
-                          %s
-                        FROM object_properties WHERE object_id=? AND lower(prop_path)=lower(?)
-                        """.formatted(valueExpression))) {
-                    query.setObject(1, target);
-                    query.setString(2, normalized);
-                    try (ResultSet rows = query.executeQuery()) {
-                        property = rows.next()
-                                ? Optional.of(new ScriptProperty(PropertyCommand.Type.valueOf(rows.getString(1)),
-                                        rows.getString(2))) : Optional.empty();
+                Optional<ScriptProperty> property = fetchScriptProperty(connection, target, normalized, metadataOnly);
+                connection.commit();
+                return property;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
+    private static Optional<ScriptProperty> fetchScriptProperty(Connection connection, UUID target, String path,
+            boolean metadataOnly) throws SQLException {
+        String valueExpression = metadataOnly ? "''" : """
+                  CASE prop_type
+                    WHEN 'STRING' THEN prop_text
+                    WHEN 'INTEGER' THEN prop_integer::text
+                    WHEN 'FLOAT' THEN prop_float::text
+                    WHEN 'BOOLEAN' THEN prop_boolean::text
+                    WHEN 'REFERENCE' THEN prop_reference_id::text
+                    ELSE prop_json::text
+                  END
+                """;
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT prop_type::text, %s
+                FROM object_properties WHERE object_id=? AND lower(prop_path)=lower(?)
+                """.formatted(valueExpression))) {
+            query.setObject(1, target);
+            query.setString(2, path);
+            try (ResultSet rows = query.executeQuery()) {
+                return rows.next()
+                        ? Optional.of(new ScriptProperty(PropertyCommand.Type.valueOf(rows.getString(1)),
+                                rows.getString(2))) : Optional.empty();
+            }
+        }
+    }
+
+    Optional<EnvironmentProperty> readScriptEnvironmentProperty(ExecutionContext context, UUID target, String path)
+            throws SQLException {
+        String normalized = PropertyCommand.path(path);
+        try (Connection connection = database.connect()) {
+            configureScriptConnection(connection);
+            try {
+                lockAuthorization(connection);
+                UUID principal = context.frame().principal();
+                ExecutionContext.requirePrincipal(connection, principal);
+                Set<UUID> visited = new HashSet<>();
+                UUID current = target;
+                boolean start = true;
+                try (PreparedStatement object = connection.prepareStatement(
+                        "SELECT object_type::text, location_id FROM objects WHERE id=? AND object_type <> 'USER'")) {
+                    while (current != null) {
+                        if (!visited.add(current) || visited.size() > 256) {
+                            throw new IllegalStateException("Environment traversal limit or cycle.");
+                        }
+                        object.setObject(1, current);
+                        String type;
+                        UUID parent;
+                        try (ResultSet rows = object.executeQuery()) {
+                            if (!rows.next()) {
+                                if (start) throw new ScriptPermissionException("Property access denied.");
+                                throw new SQLException("Environment object is unavailable.");
+                            }
+                            type = rows.getString(1);
+                            parent = rows.getObject(2, UUID.class);
+                        }
+                        if ((start || type.equals("ROOM"))
+                                && authorization.allowsProperty(connection, principal, current, normalized, "read_property")) {
+                            Optional<ScriptProperty> property = fetchScriptProperty(connection, current, normalized, false);
+                            if (property.isPresent()) {
+                                connection.commit();
+                                return Optional.of(new EnvironmentProperty(current, property.get()));
+                            }
+                        }
+                        current = parent;
+                        start = false;
                     }
                 }
                 connection.commit();
-                return property;
+                return Optional.empty();
             } catch (SQLException | RuntimeException e) {
                 try {
                     connection.rollback();

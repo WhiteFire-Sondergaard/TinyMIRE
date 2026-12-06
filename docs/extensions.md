@@ -147,7 +147,20 @@ Lua collections use tagged tables and a JSON-null sentinel. A reference inside
 JSON is encoded as `#` followed by its UUID, and such strings are decoded as
 object references; this reserves that string format and does not grant access
 to the referenced object. See [Lua](lua.md) for conversion limits.
-Environment property lookup and MPI execution are explicitly deferred.
+Lua has an experimental environment-property lookup; MPI execution remains
+deferred.
+
+**Current Lua behavior:** Search in environment
+order for the first readable value: skip an existing value when access to it is
+denied and continue looking. Return not-found if no readable value exists,
+without revealing skipped values. Invalid requests and database failures are
+errors, not reasons to continue the search. Check current authorization on
+the object containing each candidate; an inherited lookup must not grant
+general access to the environment or its other properties. The starting object
+is searched first, followed by ancestor rooms; intermediate non-room objects
+are skipped. See [Lua](lua.md#current-experimental-api) for the return contract
+and limits. Reuse for MPI, its syntax and compatibility require separate
+research.
 
 Lua's `pronoun` and `pronoun_sub` helpers use a configurable defaults array
 on the global environment and selected object properties; see [Lua](lua.md)
@@ -158,7 +171,7 @@ classification but are not a requirement to reproduce legacy behavior.
 | Legacy names | Needed server functionality |
 |---|---|
 | `GETPROP`, `GETPROPSTR`, `GETPROPVAL`, `SETPROP`, `ADDPROP`, `REMOVE_PROP` | Typed property reads, writes and explicitly scoped removal. Distinguish absence from legitimate empty or zero values; define value removal versus subtree removal and atomic updates. Apply per-object and per-property authorization. |
-| `ENVPROP`, `ENVPROPSTR`, `NEXTPROP`, `PROPDIR?` | Explicit inherited lookup returning both value and source, and permission-filtered child enumeration. Define ordering, paths, empty values, bounds and whether inheritance is appropriate per operation. |
+| `ENVPROP`, `ENVPROPSTR`, `NEXTPROP`, `PROPDIR?` | Lua implements inherited lookup returning value and source, and permission-filtered child enumeration. Evaluate other languages and whether inheritance is appropriate per operation. |
 | `GETLOCKSTR`, `SETLOCKSTR`, `PARSELOCK`, `UNPARSELOCK`, `PRETTYLOCK`, `LOCKED?`, `TESTLOCK` | A separately specified lock service: parse, validate, render, store and evaluate game locks with a trusted subject and context. Parse failures must not silently become permissive locks; a lock is not a substitute for core authorization. |
 | `PARSEPROP` | Controlled MPI execution from another language, with explicit source, response output, context, shared budgets and errors. A reverse bridge may also be useful, but neither side should gain authority by changing languages. |
 

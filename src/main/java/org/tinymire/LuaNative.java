@@ -51,6 +51,13 @@ final class LuaNative {
     private static final long TYPE_LENGTH_OFFSET = PROPERTY.byteOffset(MemoryLayout.PathElement.groupElement("typeLength"));
     private static final long VALUE_OFFSET = PROPERTY.byteOffset(MemoryLayout.PathElement.groupElement("value"));
     private static final long VALUE_LENGTH_OFFSET = PROPERTY.byteOffset(MemoryLayout.PathElement.groupElement("valueLength"));
+    private static final MemoryLayout ENVIRONMENT_PROPERTY = MemoryLayout.structLayout(
+            PROPERTY.withName("property"), ValueLayout.ADDRESS.withName("source"),
+            ValueLayout.JAVA_LONG.withName("sourceLength"));
+    private static final long ENVIRONMENT_SOURCE = ENVIRONMENT_PROPERTY.byteOffset(
+            MemoryLayout.PathElement.groupElement("source"));
+    private static final long ENVIRONMENT_SOURCE_LENGTH = ENVIRONMENT_PROPERTY.byteOffset(
+            MemoryLayout.PathElement.groupElement("sourceLength"));
     private static final MemoryLayout CONTEXT_FIELD = MemoryLayout.structLayout(
             ValueLayout.ADDRESS.withName("path"), ValueLayout.ADDRESS.withName("value"),
             ValueLayout.JAVA_LONG.withName("length"), ValueLayout.JAVA_INT.withName("type"),
@@ -95,6 +102,11 @@ final class LuaNative {
     @FunctionalInterface
     interface PropertyReader {
         Optional<ExperimentalWorld.ScriptProperty> read(UUID target, String path) throws SQLException;
+
+        default Optional<ExperimentalWorld.EnvironmentProperty> readEnvironment(UUID target, String path)
+                throws SQLException {
+            throw new SQLException("Environment lookup unavailable.");
+        }
 
         default Optional<ExperimentalWorld.ScriptProperty> inspect(UUID target, String path) throws SQLException {
             return read(target, path);
@@ -161,6 +173,7 @@ final class LuaNative {
     private final Linker linker;
     private final MethodHandle create;
     private final MethodHandle setReader;
+    private final MethodHandle setEnvironmentReader;
     private final MethodHandle setWriter;
     private final MethodHandle setAtomic;
     private final MethodHandle setTransfer;
@@ -189,6 +202,9 @@ final class LuaNative {
                     ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
             setReader = downcall(library, "tinymire_lua_set_property_reader_v2", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            setEnvironmentReader = downcall(library, "tinymire_lua_set_environment_reader",
+                    FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                            ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setWriter = downcall(library, "tinymire_lua_set_property_writer", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setAtomic = downcall(library, "tinymire_lua_set_property_atomic", FunctionDescriptor.of(ValueLayout.JAVA_INT,
@@ -274,6 +290,16 @@ final class LuaNative {
                     }
                     if (readerStatus != OK) {
                         throw new IllegalStateException("Unable to install Lua property callback: " + readerStatus);
+                    }
+                    MemorySegment environmentStub = linker.upcallStub(callback.environmentHandle(), READER, arena);
+                    int environmentStatus;
+                    try {
+                        environmentStatus = (int) setEnvironmentReader.invokeExact(state, environmentStub, MemorySegment.NULL);
+                    } catch (Throwable e) {
+                        throw nativeFailure(e);
+                    }
+                    if (environmentStatus != OK) {
+                        throw new IllegalStateException("Unable to install Lua environment callback: " + environmentStatus);
                     }
                     MemorySegment writerStub = linker.upcallStub(callback.writerHandle(), WRITER, arena);
                     int writerStatus;
@@ -622,6 +648,17 @@ final class LuaNative {
             }
         }
 
+        MethodHandle environmentHandle() {
+            try {
+                return MethodHandles.lookup().findVirtual(Callback.class, "readEnvironment",
+                        MethodType.methodType(int.class, MemorySegment.class, int.class,
+                                MemorySegment.class, long.class, MemorySegment.class, long.class,
+                                MemorySegment.class)).bindTo(this);
+            } catch (NoSuchMethodException | IllegalAccessException e) {
+                throw new IllegalStateException("Unable to create Lua environment callback.", e);
+            }
+        }
+
         MethodHandle directoryHandle() {
             try {
                 return MethodHandles.lookup().findVirtual(Callback.class, "directory",
@@ -876,6 +913,42 @@ final class LuaNative {
                 return PROPERTY_FAILED;
             } catch (Throwable e) {
                 LOG.log(Level.WARNING, "Unable to read Lua script property", e);
+                return PROPERTY_FAILED;
+            }
+        }
+
+        private int readEnvironment(MemorySegment userdata, int reserved, MemorySegment uuid, long uuidLength,
+                MemorySegment path, long pathLength, MemorySegment result) {
+            try {
+                if (resultArena != null) {
+                    resultArena.close();
+                    resultArena = null;
+                }
+                Optional<ExperimentalWorld.EnvironmentProperty> found = reader.readEnvironment(
+                        UUID.fromString(decode(uuid, uuidLength)), decode(path, pathLength));
+                if (found.isEmpty()) return PROPERTY_MISSING;
+                ExperimentalWorld.EnvironmentProperty entry = found.get();
+                String value = entry.property().value();
+                if (value.length() > MEMORY_LIMIT) return PROPERTY_FAILED;
+                byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+                if (bytes.length > MEMORY_LIMIT) return PROPERTY_FAILED;
+                byte[] type = entry.property().type().name().getBytes(StandardCharsets.UTF_8);
+                byte[] source = entry.source().toString().getBytes(StandardCharsets.UTF_8);
+                resultArena = Arena.ofConfined();
+                MemorySegment fields = result.reinterpret(ENVIRONMENT_PROPERTY.byteSize());
+                fields.set(ValueLayout.ADDRESS, TYPE_OFFSET, copy(resultArena, type));
+                fields.set(ValueLayout.JAVA_LONG, TYPE_LENGTH_OFFSET, type.length);
+                fields.set(ValueLayout.ADDRESS, VALUE_OFFSET, copy(resultArena, bytes));
+                fields.set(ValueLayout.JAVA_LONG, VALUE_LENGTH_OFFSET, bytes.length);
+                fields.set(ValueLayout.ADDRESS, ENVIRONMENT_SOURCE, copy(resultArena, source));
+                fields.set(ValueLayout.JAVA_LONG, ENVIRONMENT_SOURCE_LENGTH, source.length);
+                return PROPERTY_FOUND;
+            } catch (ScriptPermissionException e) {
+                return PROPERTY_DENIED;
+            } catch (IllegalArgumentException | CharacterCodingException e) {
+                return PROPERTY_FAILED;
+            } catch (Throwable e) {
+                LOG.log(Level.WARNING, "Unable to read Lua environment property", e);
                 return PROPERTY_FAILED;
             }
         }

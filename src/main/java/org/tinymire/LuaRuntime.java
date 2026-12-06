@@ -52,6 +52,12 @@ final class LuaRuntime {
             }
 
             @Override
+            public Optional<ExperimentalWorld.EnvironmentProperty> readEnvironment(UUID target, String path)
+                    throws SQLException {
+                return world.readScriptEnvironmentProperty(execution, target, path);
+            }
+
+            @Override
             public Optional<ExperimentalWorld.ScriptProperty> inspect(UUID target, String path) throws SQLException {
                 return world.inspectScriptProperty(execution, target, path);
             }
