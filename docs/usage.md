@@ -299,6 +299,20 @@ resolve such names before applying it; it does not rename imported objects.
 New schemas already include these constraints. The server verifies their
 presence at startup.
 
+To install the current pronoun defaults on an existing disposable world:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/pronoun-defaults-migration.sql YOUR_DISPOSABLE_DATABASE
+```
+
+This optional migration replaces any existing `/_pronoun_defaults` property
+on the configured global environment, including customized values of any
+type (path matching is case-insensitive). Save customizations first if needed.
+It creates the property if absent and fails if the global environment is not
+configured. It does not alter properties on other objects or run automatically;
+reapplying it replaces subsequent edits again. Without the property, the
+server uses the same built-in defaults.
+
 The read-only `examine` command shows object details, or lists properties
 using TinyMUCK-style patterns:
 

@@ -1016,6 +1016,185 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test(timeout = 60000)
+    public void luaPronounsResolveDefaultsOverridesAndActualNames() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        world.changeProperty(wizard, PropertyCommand.parse("me=gender:male", false));
+        world.changeProperty(wizard, PropertyCommand.parse("me=%s:xe", false));
+        world.changeProperty(wizard, PropertyCommand.parse("me=%n:Impostor", false));
+        ExecutionContext initial = publishJavaScript("LuaPronouns", explorer, wizard, "");
+        UUID script = initial.frame().revision().script();
+        String source = """
+                local h=world:object('%s')
+                local other=world:object('%s')
+                assert(not other:prop_can_read('/%%s') and not other:prop_can_read('/%%n'))
+                assert(other:pronoun('s') == 'xe' and other:pronoun('Subjective') == 'Xe')
+                assert(other:pronoun('o') == 'him' and other:pronoun('a') == 'his')
+                assert(other:pronoun_sub('%%n %%N %%s %%S %%o %%p %%a %%r %%%% %%x end%%')
+                       == 'Wizard Wizard xe Xe him his his himself %% %%x end%%')
+                assert(not pcall(other.pronoun, other, 'name'))
+                h:prop_write('/sex', 'female')
+                assert(h:pronoun('s') == 'she' and h:pronoun('Absolute possessive') == 'Hers')
+                h:prop_write('/gender', '  MALE  ')
+                assert(h:pronoun('subjective') == 'he')
+                h:prop_write('/gender', 'herm')
+                assert(h:pronoun('s') == 'shi' and h:pronoun('a') == 'hirs')
+                h:prop_write('/gender', '')
+                assert(h:pronoun('s') == 'she')
+                h:prop_write('/%%a', '')
+                assert(h:pronoun('a') == '' and h:pronoun_sub('x%%Ay') == 'xy')
+                h:prop_write('/%%a', 1)
+                assert(not pcall(h.pronoun, h, 'a'))
+                assert(h:pronoun('s') == 'she')
+                assert(not pcall(function() world:object('ffffffff-ffff-ffff-ffff-ffffffffffff'):pronoun('s') end))
+                print('ok')
+                """.formatted(explorer, wizard);
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 30, Path.of(library));
+        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        ExecutionContext context = enabled.startScript(wizard, script, null);
+        LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
+        assertEquals("ok\n", runtime.execute(context).standard());
+        UUID global = objectId("Global Environment");
+        assertFalse(enabled.canWriteScriptProperty(context, global, "/_pronoun_defaults"));
+        assertThrows(ScriptPermissionException.class,
+                () -> enabled.readScriptProperty(context, global, "/_pronoun_defaults"));
+    }
+
+    @Test(timeout = 60000)
+    public void seededAndBuiltinPronounDefaultsResolveEveryAliasAndForm() throws Exception {
+        UUID wizard = objectId("Wizard");
+        List<String> entries = new java.util.ArrayList<>();
+        try (Statement query = admin.createStatement();
+                ResultSet rows = query.executeQuery("""
+                    SELECT entry FROM object_properties p
+                    CROSS JOIN LATERAL jsonb_array_elements_text(p.prop_json) AS e(entry)
+                    WHERE p.object_id=(SELECT global_room_id FROM world_settings)
+                      AND p.prop_path='/_pronoun_defaults'
+                    """)) {
+            while (rows.next()) entries.add(rows.getString(1));
+        }
+        assertEquals(12, entries.size());
+        try (PreparedStatement gender = admin.prepareStatement("""
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                VALUES (?, '/gender', 'STRING', ?)
+                ON CONFLICT (object_id, prop_path) DO UPDATE SET prop_text=EXCLUDED.prop_text
+                """)) {
+            gender.setObject(1, wizard);
+            for (int pass = 0; pass < 2; pass++) {
+                if (pass == 1) {
+                    execute(admin, "DELETE FROM object_properties WHERE object_id="
+                            + "(SELECT global_room_id FROM world_settings) AND prop_path='/_pronoun_defaults'");
+                }
+                for (String entry : entries) {
+                    String[] parts = entry.split("::");
+                    String[] forms = parts[1].split(",");
+                    String[] aliases = parts[0].equals("*") ? new String[] {"unrecognized"} : parts[0].split(",");
+                    for (String alias : aliases) {
+                        gender.setString(2, "  " + alias.toUpperCase(Locale.ROOT) + "  ");
+                        gender.executeUpdate();
+                        for (int i = 0; i < forms.length; i++) {
+                            assertEquals(alias + " " + "sopar".charAt(i), forms[i],
+                                    ExperimentalPronouns.resolve(admin, wizard, false, "sopar".substring(i, i + 1)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test(timeout = 60000)
+    public void pronounDefaultsAreLiveValidatedAndBounded() throws Exception {
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        ExecutionContext context = publishJavaScript("PronounConfiguration", explorer, wizard, "");
+        UUID global = objectId("Global Environment");
+        world.changeProperty(explorer, PropertyCommand.parse("me=gender:male", false));
+        assertEquals("he", world.scriptPronoun(context, explorer, false, "s"));
+        List<String> seeded = new java.util.ArrayList<>();
+        for (String gender : List.of("male", "female", "neuter", "unrecognized")) {
+            world.changeProperty(explorer, PropertyCommand.parse("me=gender:" + gender, false));
+            seeded.add(world.scriptPronoun(context, explorer, false, "s"));
+        }
+        world.changeProperty(explorer, PropertyCommand.parse("me=gender:male", false));
+        try (PreparedStatement update = admin.prepareStatement("""
+                UPDATE object_properties SET prop_json=CAST(? AS jsonb)
+                WHERE object_id=? AND prop_path='/_pronoun_defaults'
+                """)) {
+            update.setObject(2, global);
+            update.setString(1, "[\"male,m::ze,zir,zir,zirs,zirself\", \"*::they,them,their,theirs,themself\"]");
+            update.executeUpdate();
+            assertEquals("ze", world.scriptPronoun(context, explorer, false, "s"));
+            assertEquals("Zirs", world.scriptPronoun(context, explorer, false, "A"));
+            for (String invalid : List.of(
+                    "[\"male::he,him,his,his,himself\"]",
+                    "[\"male::he,him,his,his,himself\", \"MALE::x,x,x,x,x\", \"*::a,b,c,d,e\"]",
+                    "[\"male::he,him,his,his\", \"*::a,b,c,d,e\"]",
+                    "[\"*::a,b,c,d,e\", 1]",
+                    "[\"male,*::a,b,c,d,e\"]")) {
+                update.setString(1, invalid);
+                update.executeUpdate();
+                assertThrows(IllegalArgumentException.class,
+                        () -> world.scriptPronoun(context, explorer, false, "s"));
+            }
+        }
+        execute(admin, """
+                UPDATE object_properties SET prop_json=jsonb_build_array(
+                  '*::a,b,c,d,' || repeat('x',
+                    65536 - octet_length(jsonb_build_array('*::a,b,c,d,')::text)))
+                WHERE prop_path='/_pronoun_defaults'
+                """);
+        assertEquals("a", world.scriptPronoun(context, explorer, false, "s"));
+        execute(admin, """
+                UPDATE object_properties SET prop_json=jsonb_build_array(
+                  '*::a,b,c,d,' || repeat('x',
+                    65537 - octet_length(jsonb_build_array('*::a,b,c,d,')::text)))
+                WHERE prop_path='/_pronoun_defaults'
+                """);
+        assertThrows(ExperimentalPronouns.Limit.class, () -> world.scriptPronoun(context, explorer, false, "s"));
+        execute(admin, """
+                UPDATE object_properties SET prop_json=(
+                  SELECT jsonb_agg('alias' || n || '::a,b,c,d,e')
+                    FROM generate_series(1, 511) AS n) || '["*::a,b,c,d,e"]'::jsonb
+                WHERE prop_path='/_pronoun_defaults'
+                """);
+        assertEquals("a", world.scriptPronoun(context, explorer, false, "s"));
+        execute(admin, """
+                UPDATE object_properties SET prop_json=prop_json || '["extra::a,b,c,d,e"]'::jsonb
+                WHERE prop_path='/_pronoun_defaults'
+                """);
+        assertThrows(ExperimentalPronouns.Limit.class, () -> world.scriptPronoun(context, explorer, false, "s"));
+        execute(admin, """
+                UPDATE object_properties SET prop_type='STRING', prop_json=NULL, prop_text='invalid'
+                WHERE prop_path='/_pronoun_defaults'
+                """);
+        assertThrows(IllegalArgumentException.class, () -> world.scriptPronoun(context, explorer, false, "s"));
+        execute(admin, "DELETE FROM object_properties WHERE prop_path='/_pronoun_defaults'");
+        int index = 0;
+        for (String gender : List.of("male", "female", "neuter", "unrecognized")) {
+            world.changeProperty(explorer, PropertyCommand.parse("me=gender:" + gender, false));
+            assertEquals(seeded.get(index++), world.scriptPronoun(context, explorer, false, "s"));
+        }
+        world.changeProperty(explorer, PropertyCommand.parse("me=%s:" + "é".repeat(32768), false));
+        assertEquals(65536, world.scriptPronoun(context, explorer, false, "s").getBytes(StandardCharsets.UTF_8).length);
+        assertThrows(ExperimentalPronouns.Limit.class,
+                () -> world.scriptPronoun(context, explorer, true, "%sx"));
+        world.changeProperty(explorer, PropertyCommand.parse("me=%s:" + "x".repeat(40000), false));
+        assertEquals(40000, world.scriptPronoun(context, explorer, false, "s").length());
+        assertThrows(ExperimentalPronouns.Limit.class,
+                () -> world.scriptPronoun(context, explorer, true, "%s%s"));
+        assertEquals(65536, world.scriptPronoun(context, explorer, true, "x".repeat(65536)).length());
+        assertThrows(ExperimentalPronouns.Limit.class,
+                () -> world.scriptPronoun(context, explorer, true, "x".repeat(65537)));
+    }
+
+    @Test(timeout = 60000)
     public void luaPropertyTransfersPreserveValuesAndEnforceAtomicRules() throws Exception {
         String library = System.getProperty("tinymire.lua.testLibrary");
         assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());

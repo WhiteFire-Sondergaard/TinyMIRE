@@ -53,6 +53,8 @@ struct tinymire_lua {
   void *property_transfer_userdata;
   tinymire_lua_property_directory property_directory;
   void *property_directory_userdata;
+  tinymire_lua_pronoun pronoun;
+  void *pronoun_userdata;
   tinymire_lua_matcher matcher;
   void *matcher_userdata;
   tinymire_lua_module_reader module_reader;
@@ -535,6 +537,32 @@ static int property_is_dir(lua_State *L) { return property_directory(L, TINYMIRE
 static int property_find(lua_State *L) { return property_directory(L, TINYMIRE_DIRECTORY_FIND); }
 static int property_list_dir(lua_State *L) { return property_directory(L, TINYMIRE_DIRECTORY_LIST); }
 
+static int pronoun_operation(lua_State *L, int substitution) {
+  ObjectHandle *handle = luaL_checkudata(L, 1, HANDLE_METATABLE);
+  luaL_checktype(L, 2, LUA_TSTRING);
+  size_t input_length;
+  const char *input = lua_tolstring(L, 2, &input_length);
+  luaL_argcheck(L, input_length <= PATH_LIMIT, 2, "pronoun input is too long");
+  tinymire_lua *state = get_state(L);
+  if (state->pronoun == NULL) return luaL_error(L, "Pronoun service is unavailable.");
+  struct tinymire_lua_module result = {0};
+  consume_budget(L, input_length + 1);
+  int status = state->pronoun(state->pronoun_userdata, substitution,
+      handle->uuid, UUID_LENGTH, input, input_length, &result);
+  consume_budget(L, 1);
+  if (status == TINYMIRE_PROPERTY_DENIED) return luaL_error(L, "Pronoun access denied.");
+  if (status == TINYMIRE_PROPERTY_LIMIT) return luaL_error(L, "Pronoun limit exceeded.");
+  if (status == TINYMIRE_PROPERTY_INVALID) return luaL_error(L, "Invalid pronoun input or configuration.");
+  if (status != TINYMIRE_PROPERTY_FOUND || result.source == NULL || result.source_length > PATH_LIMIT)
+    return luaL_error(L, "Unable to resolve pronouns.");
+  consume_budget(L, result.source_length);
+  lua_pushlstring(L, result.source, result.source_length);
+  return 1;
+}
+
+static int object_pronoun(lua_State *L) { return pronoun_operation(L, 0); }
+static int object_pronoun_sub(lua_State *L) { return pronoun_operation(L, 1); }
+
 static int handle_index(lua_State *L) {
   ObjectHandle *handle = luaL_checkudata(L, 1, HANDLE_METATABLE);
   size_t length;
@@ -571,6 +599,10 @@ static int handle_index(lua_State *L) {
     lua_pushcfunction(L, property_find);
   else if (length == 13 && memcmp(key, "prop_list_dir", 13) == 0)
     lua_pushcfunction(L, property_list_dir);
+  else if (length == 7 && memcmp(key, "pronoun", 7) == 0)
+    lua_pushcfunction(L, object_pronoun);
+  else if (length == 11 && memcmp(key, "pronoun_sub", 11) == 0)
+    lua_pushcfunction(L, object_pronoun_sub);
   else
     lua_pushnil(L);
   return 1;
@@ -986,6 +1018,14 @@ int tinymire_lua_set_property_directory(tinymire_lua *state,
   if (state == NULL || state->ran || directory == NULL) return TINYMIRE_LUA_INVALID;
   state->property_directory = directory;
   state->property_directory_userdata = userdata;
+  return TINYMIRE_LUA_OK;
+}
+
+int tinymire_lua_set_pronoun(tinymire_lua *state,
+    tinymire_lua_pronoun pronoun, void *userdata) {
+  if (state == NULL || state->ran || pronoun == NULL) return TINYMIRE_LUA_INVALID;
+  state->pronoun = pronoun;
+  state->pronoun_userdata = userdata;
   return TINYMIRE_LUA_OK;
 }
 

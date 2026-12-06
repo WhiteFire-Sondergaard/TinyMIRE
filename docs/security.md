@@ -318,6 +318,14 @@ unreadable sources and fail atomically if a selected path cannot be written.
 Denials are exposed as script-visible errors. A separate jCasbin policy limits script exit
 invocation to active, unquelled WIZARD personas.
 
+The Lua pronoun service is a narrow exception to direct property reads. For
+any available non-USER object it can use that object's `gender`, `sex`, and
+five `/%s`, `/%o`, `/%p`, `/%a`, `/%r` overrides, plus the private global
+`/_pronoun_defaults`. It exposes the resulting pronoun or substitution, not
+general access to those properties. This deliberately allows callers to infer
+pronoun information even when an override is not directly readable. The
+object name comes from the object itself; a `/%n` property is never used.
+
 ### Grantable capabilities
 
 **Direction:** Use explicit, grantable and revocable capabilities for new

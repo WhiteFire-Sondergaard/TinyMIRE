@@ -282,6 +282,66 @@ Property paths are limited to 64 KiB of UTF-8; a property result larger than
 the 8 MiB state ceiling is rejected. JSON conversion also consumes the Lua
 work budget. Java/JDBC allocations are not included in the state ceiling.
 
+### Pronouns
+
+`object:pronoun(type)` resolves `subjective` (`s`), `objective` (`o`),
+`possessive` (`p`), `absolute_possessive` (`a`), or `reflexive` (`r`).
+`absolute possessive` and `absolute-possessive` are also accepted. Type names
+are case-insensitive; an uppercase initial capitalizes the first character
+of the result. Unknown types raise an error.
+
+The object's `/%s`, `/%o`, `/%p`, `/%a`, and `/%r` STRING properties override
+individual forms, including when the value is empty. Otherwise, the service
+matches the object's `gender` STRING; if absent or blank, it uses `sex`.
+Matching trims whitespace and compares the complete value case-insensitively.
+An unrecognized nonblank gender uses the fallback rather than consulting sex.
+Relevant non-STRING properties raise an error. The overrides and defaults are
+read through a narrow service exception, not ordinary property-read authority;
+see [security](security.md#property-access).
+
+`object:pronoun_sub(text)` substitutes `%s`, `%o`, `%p`, `%a`, `%r`, and
+their uppercase variants. `%n` and `%N` use the actual object name (the
+uppercase form capitalizes its initial); `/%n` is never consulted. `%%`
+produces `%`, and unknown codes and a trailing `%` remain unchanged. Inserted
+values are not substituted recursively. One call observes a single coordinated
+snapshot; separate calls observe subsequent edits.
+
+The configured global environment's `/_pronoun_defaults` is an ARRAY of
+strings, each containing comma-separated aliases, `::`, and five comma-separated
+forms in subjective, objective, possessive, absolute possessive, reflexive order.
+The reserved `*` alias must appear alone in exactly one entry and supplies the
+fallback for missing or unrecognized values. For example:
+
+```text
+male,m,man,boy,boi,masculine,masc,stallion,buck,bull,todd,tod::he,him,his,his,himself
+female,f,woman,girl,feminine,fem,femme,mare,doe,cow,vixen::she,her,her,hers,herself
+neuter,neutral,n,it,thing,object,inanimate,none::it,it,its,its,itself
+herm,hermaphrodite,shi,hir,shi/hir::shi,hir,hir,hirs,hirself
+they,nonbinary,non-binary,nb,enby,both,androgynous,androgyne,genderqueer,fluid,genderfluid,agender,bigender,pangender,intersex,either,other,unspecified::they,them,their,theirs,themself
+plural,they/them (plural),they/them,group,swarm,hive,collective::they,them,their,theirs,themselves
+spivak,e,ey,e/em,ey/em::ey,em,eir,eirs,emself
+xe,xem,xe/xem,ze,zir,ze/zir::xe,xem,xyr,xyrs,xemself
+ze/hir,sie::ze,hir,hir,hirs,hirself
+fae,faer,fae/faer::fae,faer,faer,faers,faerself
+thon,thons::thon,thon,thons,thons,thonself
+*::they,them,their,theirs,themself
+```
+
+New worlds are seeded with these entries. If the property is absent, the
+same built-in defaults are used for existing worlds. A present property
+replaces them entirely. A non-array, non-string entry, duplicate alias,
+missing fallback, empty alias/form, or wrong number of forms raises an error.
+Aliases and forms cannot contain the delimiters; surrounding whitespace is
+trimmed. Changes take effect on the next call. Existing worlds can install
+these defaults using the [migration](usage.md#setting-up-a-disposable-world).
+
+The defaults JSON text and each input, result, relevant STRING property, and
+object name are limited to 64 KiB of UTF-8; the array is limited to 512
+entries. Exceeding a limit raises an error. Lua input and output also consume
+the normal work budget.
+
+### Property metadata and directories
+
 `object:prop_can_read(path)` checks current read permission, including for a
 missing value. It returns `false` for denied or unavailable targets and raises
 an error for other failures. `object:prop_exists(path)` tests for a value, not

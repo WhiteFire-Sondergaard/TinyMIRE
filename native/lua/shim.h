@@ -123,6 +123,10 @@ typedef int (*tinymire_lua_property_directory)(void *userdata, int operation,
     const char *uuid, size_t uuid_length, const char *path, size_t path_length,
     const char *pattern, size_t pattern_length, struct tinymire_lua_module *result);
 
+typedef int (*tinymire_lua_pronoun)(void *userdata, int substitution,
+    const char *uuid, size_t uuid_length, const char *input, size_t input_length,
+    struct tinymire_lua_module *result);
+
 typedef int (*tinymire_lua_module_reader)(void *userdata,
     const char *uuid, size_t uuid_length, struct tinymire_lua_module *result);
 
@@ -154,6 +158,8 @@ TINYMIRE_LUA_API int tinymire_lua_set_property_transfer(tinymire_lua *state,
     tinymire_lua_property_transfer transfer, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_property_directory(tinymire_lua *state,
     tinymire_lua_property_directory directory, void *userdata);
+TINYMIRE_LUA_API int tinymire_lua_set_pronoun(tinymire_lua *state,
+    tinymire_lua_pronoun pronoun, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_module_reader(tinymire_lua *state,
     tinymire_lua_module_reader reader, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_matcher(tinymire_lua *state,

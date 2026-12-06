@@ -168,6 +168,23 @@ function Object:prop_copy(source_path, destination_path, destination_object, opt
 ---@return integer count
 function Object:prop_move(source_path, destination_path, destination_object, options) end
 
+---@alias TinyMIRE.PronounType
+---| '"s"' | '"subjective"'
+---| '"o"' | '"objective"'
+---| '"p"' | '"possessive"'
+---| '"a"' | '"absolute_possessive"'
+---| '"r"' | '"reflexive"'
+
+---Resolve a pronoun; an uppercase initial capitalizes the result.
+---@param pronoun_type TinyMIRE.PronounType|string
+---@return string value
+function Object:pronoun(pronoun_type) end
+
+---Substitute pronoun codes, %n/%N for the actual object name, and %%.
+---@param text string Text, at most 64 KiB of UTF-8.
+---@return string result
+function Object:pronoun_sub(text) end
+
 ---A world-object reference captured in the invocation snapshot.
 ---@class TinyMIRE.ObjectReference
 ---@field id string Canonical UUID; compare IDs rather than handle identity.

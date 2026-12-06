@@ -13,6 +13,8 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -73,6 +75,80 @@ public class SchemaIntegrationTest {
             execute("ROLLBACK");
         }
         assertEquals(5, scalar("SELECT count(*) FROM objects"));
+    }
+
+    @Test
+    public void pronounDefaultsMigrationInstallsSeedAndReplacesOnlyGlobalProperty() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        List<String> expected = List.of(
+                "male,m,man,boy,boi,masculine,masc,stallion,buck,bull,todd,tod::he,him,his,his,himself",
+                "female,f,woman,girl,feminine,fem,femme,mare,doe,cow,vixen::she,her,her,hers,herself",
+                "neuter,neutral,n,it,thing,object,inanimate,none::it,it,its,its,itself",
+                "herm,hermaphrodite,shi,hir,shi/hir::shi,hir,hir,hirs,hirself",
+                "they,nonbinary,non-binary,nb,enby,both,androgynous,androgyne,genderqueer,fluid,genderfluid,agender,bigender,pangender,intersex,either,other,unspecified::they,them,their,theirs,themself",
+                "plural,they/them (plural),they/them,group,swarm,hive,collective::they,them,their,theirs,themselves",
+                "spivak,e,ey,e/em,ey/em::ey,em,eir,eirs,emself",
+                "xe,xem,xe/xem,ze,zir,ze/zir::xe,xem,xyr,xyrs,xemself",
+                "ze/hir,sie::ze,hir,hir,hirs,hirself",
+                "fae,faer,fae/faer::fae,faer,faer,faers,faerself",
+                "thon,thons::thon,thon,thons,thons,thonself",
+                "*::they,them,their,theirs,themself");
+        assertEquals(expected, globalPronounDefaults());
+        execute("""
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+            SELECT id, '/_pronoun_defaults', 'STRING', 'other room' FROM objects WHERE dbref=1
+            """);
+        execute("DELETE FROM object_properties WHERE object_id=(SELECT global_room_id FROM world_settings) "
+                + "AND lower(prop_path)='/_pronoun_defaults'");
+        String migration = resource("/db/pronoun-defaults-migration.sql");
+        execute(migration);
+        assertEquals(expected, globalPronounDefaults());
+        execute("""
+            UPDATE object_properties SET prop_path='/_PRONOUN_DEFAULTS', prop_type='REFERENCE',
+                prop_json=NULL, prop_reference_id=(SELECT id FROM objects WHERE dbref=1)
+            WHERE object_id=(SELECT global_room_id FROM world_settings) AND lower(prop_path)='/_pronoun_defaults'
+            """);
+        execute(migration);
+        assertEquals(expected, globalPronounDefaults());
+        assertEquals(1, scalar("""
+            SELECT count(*) FROM object_properties
+            WHERE object_id=(SELECT global_room_id FROM world_settings) AND prop_path='/_PRONOUN_DEFAULTS'
+              AND prop_type='ARRAY' AND prop_reference_id IS NULL
+            """));
+        execute(migration);
+        assertEquals(expected, globalPronounDefaults());
+        assertEquals(1, scalar("""
+            SELECT count(*) FROM object_properties WHERE object_id=(SELECT id FROM objects WHERE dbref=1)
+              AND prop_path='/_pronoun_defaults' AND prop_text='other room'
+            """));
+
+        execute("DELETE FROM world_settings");
+        try {
+            execute(migration);
+            fail("Migration must reject missing world settings");
+        } catch (SQLException expectedFailure) {
+            assertTrue(expectedFailure.getMessage().contains("configured global environment"));
+            execute("ROLLBACK");
+        }
+        assertEquals(1, scalar("""
+            SELECT count(*) FROM object_properties WHERE object_id=(SELECT id FROM objects WHERE dbref=0)
+              AND prop_path='/_PRONOUN_DEFAULTS' AND prop_type='ARRAY'
+            """));
+    }
+
+    private List<String> globalPronounDefaults() throws SQLException {
+        List<String> result = new ArrayList<>();
+        try (Statement statement = connection.createStatement();
+                ResultSet rows = statement.executeQuery("""
+                    SELECT entry FROM object_properties p
+                    CROSS JOIN LATERAL jsonb_array_elements_text(p.prop_json) WITH ORDINALITY AS e(entry, n)
+                    WHERE p.object_id=(SELECT global_room_id FROM world_settings)
+                      AND lower(p.prop_path)='/_pronoun_defaults' AND p.prop_type='ARRAY'
+                    ORDER BY n
+                    """)) {
+            while (rows.next()) result.add(rows.getString(1));
+        }
+        return result;
     }
 
     @Test
@@ -434,7 +510,7 @@ public class SchemaIntegrationTest {
             INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
               SELECT id, '/dictionary', 'DICTIONARY', '{"key": "value"}'::jsonb FROM objects WHERE dbref=1;
             """);
-        assertEquals(6, scalar("SELECT count(*) FROM object_properties"));
+        assertEquals(6, scalar("SELECT count(*) FROM object_properties WHERE object_id=(SELECT id FROM objects WHERE dbref=1)"));
         assertTransactionFails("""
             INSERT INTO object_properties (object_id, prop_path, prop_type)
               SELECT id, '/empty', 'STRING' FROM objects WHERE dbref=1
@@ -480,7 +556,7 @@ public class SchemaIntegrationTest {
         } catch (SQLException expected) {
             execute("ROLLBACK");
         }
-        assertEquals(1, scalar("SELECT count(*) FROM object_properties"));
+        assertEquals(1, scalar("SELECT count(*) FROM object_properties WHERE object_id=(SELECT id FROM objects WHERE dbref=1)"));
         execute("DELETE FROM object_properties WHERE prop_path='/bad//path'");
         execute("""
             INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
@@ -494,7 +570,7 @@ public class SchemaIntegrationTest {
         } catch (SQLException expected) {
             execute("ROLLBACK");
         }
-        assertEquals(2, scalar("SELECT count(*) FROM object_properties"));
+        assertEquals(2, scalar("SELECT count(*) FROM object_properties WHERE object_id=(SELECT id FROM objects WHERE dbref=1)"));
         execute("DELETE FROM object_properties WHERE prop_path='/color'");
         execute(resource("/db/property-path-migration.sql"));
         assertTransactionFails("""

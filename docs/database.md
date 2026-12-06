@@ -247,6 +247,12 @@ inside JSON must not be treated as stable internal identities. Legacy
 property conversion, locks, special references such as `NOTHING`, and
 language interoperability remain undecided.
 
+New-world seeding places the editable pronoun defaults array at
+`/_pronoun_defaults` on the global environment. Existing worlds without this
+property use built-in defaults; see [Lua](lua.md#pronouns). An optional
+[migration](usage.md#setting-up-a-disposable-world) installs the current
+defaults on an existing world's global environment, replacing that property.
+
 ## Dbref allocation and movement order
 
 `object_dbref_seq` starts at zero; `recycled_dbrefs` is a free pool of

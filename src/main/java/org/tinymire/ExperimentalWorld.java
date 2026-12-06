@@ -587,6 +587,26 @@ final class ExperimentalWorld implements World {
         }
     }
 
+    String scriptPronoun(ExecutionContext context, UUID target, boolean substitution, String input) throws SQLException {
+        try (Connection connection = database.connect()) {
+            configureScriptConnection(connection);
+            try {
+                lockAuthorization(connection);
+                ExecutionContext.requirePrincipal(connection, context.frame().principal());
+                String result = ExperimentalPronouns.resolve(connection, target, substitution, input);
+                connection.commit();
+                return result;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
     ExperimentalPropertyDirectories.Result queryScriptPropertyDirectory(ExecutionContext context, UUID target,
             ExperimentalPropertyDirectories.Operation operation, String path, String pattern) throws SQLException {
         try (Connection connection = database.connect()) {

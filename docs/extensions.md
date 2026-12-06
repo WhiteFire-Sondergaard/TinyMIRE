@@ -149,17 +149,11 @@ object references; this reserves that string format and does not grant access
 to the referenced object. See [Lua](lua.md) for conversion limits.
 Environment property lookup and MPI execution are explicitly deferred.
 
-Pronoun helpers are also planned: `pronoun` should use `gender`, falling back
-to `sex`, with the object's `%a`, `%s`, `%o`, `%p`, and `%r` properties
-overriding the corresponding forms. One-character or full form names select
-a form, with an uppercase initial capitalizing the result; `pronoun_sub`
-provides text substitution. Undefined gender should use singular they rather
-than neuter it. Pronoun defaults should be data-driven, potentially under
-`/_gender_pronouns/` on the global environment. The current legacy
-`src/stringutil.c:210` and `src/property.c:511` are references for existing
-forms and gender classification, not a requirement to reproduce all of their
-legacy behavior. Configuration, access checks and substitution edge cases
-remain to be specified.
+Lua's `pronoun` and `pronoun_sub` helpers use a configurable defaults array
+on the global environment and selected object properties; see [Lua](lua.md)
+for their access and substitution contract. The current legacy
+`src/stringutil.c:210` and `src/property.c:511` informed the forms and
+classification but are not a requirement to reproduce legacy behavior.
 
 | Legacy names | Needed server functionality |
 |---|---|

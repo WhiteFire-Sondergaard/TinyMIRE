@@ -120,6 +120,10 @@ final class LuaNative {
             throw new SQLException("Property transfers unavailable.");
         }
 
+        default String pronoun(UUID target, boolean substitution, String input) throws SQLException {
+            throw new SQLException("Pronoun service unavailable.");
+        }
+
         default ExperimentalPropertyDirectories.Result directory(UUID target,
                 ExperimentalPropertyDirectories.Operation operation, String path, String pattern) throws SQLException {
             throw new SQLException("Property directory queries unavailable.");
@@ -161,6 +165,7 @@ final class LuaNative {
     private final MethodHandle setAtomic;
     private final MethodHandle setTransfer;
     private final MethodHandle setDirectory;
+    private final MethodHandle setPronoun;
     private final MethodHandle setModuleReader;
     private final MethodHandle setMatcher;
     private final MethodHandle setInputReader;
@@ -191,6 +196,8 @@ final class LuaNative {
             setTransfer = downcall(library, "tinymire_lua_set_property_transfer", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setDirectory = downcall(library, "tinymire_lua_set_property_directory", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            setPronoun = downcall(library, "tinymire_lua_set_pronoun", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setModuleReader = downcall(library, "tinymire_lua_set_module_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
@@ -307,6 +314,16 @@ final class LuaNative {
                     }
                     if (directoryStatus != OK) {
                         throw new IllegalStateException("Unable to install Lua property directory callback: " + directoryStatus);
+                    }
+                    MemorySegment pronounStub = linker.upcallStub(callback.pronounHandle(), READER, arena);
+                    int pronounStatus;
+                    try {
+                        pronounStatus = (int) setPronoun.invokeExact(state, pronounStub, MemorySegment.NULL);
+                    } catch (Throwable e) {
+                        throw nativeFailure(e);
+                    }
+                    if (pronounStatus != OK) {
+                        throw new IllegalStateException("Unable to install Lua pronoun callback: " + pronounStatus);
                     }
                     if (moduleCallback != null) {
                         MemorySegment moduleStub = linker.upcallStub(moduleCallback.handle(), MODULE_READER, arena);
@@ -625,6 +642,48 @@ final class LuaNative {
                                 MemorySegment.class)).bindTo(this);
             } catch (NoSuchMethodException | IllegalAccessException e) {
                 throw new IllegalStateException("Unable to create Lua atomic property callback.", e);
+            }
+        }
+
+        MethodHandle pronounHandle() {
+            try {
+                return MethodHandles.lookup().findVirtual(Callback.class, "pronoun",
+                        MethodType.methodType(int.class, MemorySegment.class, int.class,
+                                MemorySegment.class, long.class, MemorySegment.class, long.class,
+                                MemorySegment.class)).bindTo(this);
+            } catch (NoSuchMethodException | IllegalAccessException e) {
+                throw new IllegalStateException("Unable to create Lua pronoun callback.", e);
+            }
+        }
+
+        private int pronoun(MemorySegment userdata, int substitution, MemorySegment uuid, long uuidLength,
+                MemorySegment input, long inputLength, MemorySegment result) {
+            try {
+                if (resultArena != null) {
+                    resultArena.close();
+                    resultArena = null;
+                }
+                if (substitution != 0 && substitution != 1) {
+                    throw new IllegalArgumentException("Invalid pronoun operation.");
+                }
+                String resolved = reader.pronoun(UUID.fromString(decode(uuid, uuidLength)),
+                        substitution != 0, decode(input, inputLength));
+                byte[] bytes = resolved.getBytes(StandardCharsets.UTF_8);
+                if (bytes.length > ExperimentalPronouns.MAX_BYTES) return PROPERTY_LIMIT;
+                resultArena = Arena.ofConfined();
+                MemorySegment fields = result.reinterpret(MODULE.byteSize());
+                fields.set(ValueLayout.ADDRESS, MODULE_SOURCE, copy(resultArena, bytes));
+                fields.set(ValueLayout.JAVA_LONG, MODULE_LENGTH, bytes.length);
+                return PROPERTY_FOUND;
+            } catch (ScriptPermissionException e) {
+                return PROPERTY_DENIED;
+            } catch (ExperimentalPronouns.Limit e) {
+                return PROPERTY_LIMIT;
+            } catch (IllegalArgumentException | CharacterCodingException e) {
+                return PROPERTY_INVALID;
+            } catch (Throwable e) {
+                LOG.log(Level.WARNING, "Unable to resolve Lua pronouns", e);
+                return PROPERTY_FAILED;
             }
         }
 
