@@ -124,6 +124,54 @@ transaction strategy. Failure to obtain required facts should not become a
 grant. Direct database access must be appropriately restricted, since SQL
 operations do not check in-world permissions.
 
+### Proposed object-information visibility
+
+**Direction for review, not implemented:** The following matrix summarizes
+the proposed Lua object-information reads. Columns describe the object being
+queried; situations can overlap, and an applicable grant can add access.
+See [extension object information](extensions.md#object-information-proposed-read-policy)
+for the proposed operations and remaining implementation decisions.
+
+| Attribute | Controlled object | Local, uncontrolled | Inside controlled container | Target of controlled object's link | Other remote object |
+|---|---|---|---|---|---|
+| UUID, dbref | Yes | Yes | Yes | Yes | Yes |
+| Name, type | Yes | Yes | Yes | Yes | No |
+| Non-USER owner | Yes | Yes | Yes | Yes | Yes |
+| Flags | Yes | Grant required | Grant required | Grant required | Grant required |
+| Location | Yes | Yes* | Yes* | Grant required* | Grant required* |
+| Contents, exits | Yes | Local room only* | Grant required | Grant required | Grant required |
+| Destinations, home, drop-to | Yes | Grant required | Grant required | Grant required | Grant required |
+
+UUID and dbref reads assume a valid non-USER object handle. USER accounts are
+never returned as owners or other related objects. If a contents listing is
+allowed, it returns all non-USER object handles rather than filtering them
+by identity permission. The explicit links that confer identity are exit
+destinations, homes, drop-tos, and room parents of controlled objects; ordinary
+location is not such a link.
+
+*A DARK room or independently hidden container restricts contents and the
+locations of objects inside it. Control of the container or an explicit
+relationship-read grant on it bypasses hiding; control of an object also
+permits its location. Other relationship-read requirements still apply.
+Looking from inside a DARK room is intended to show the room name, description,
+and exits.
+
+The proposed DARK-room behavior is for roleplay and presentation, not a
+privacy screen. It can represent a dark room where occupants are discovered
+through interaction, or avoid displaying a long occupant list on entry; a
+separate command to list occupants is a possible workflow, not an implemented
+service. Local identity remains readable, so probing an object handle can
+reveal proximity even when its location and the room's contents are hidden.
+
+Unparse returns a dbref-only representation without identity access. With
+identity access, it returns the name; control, a flag-read grant, or
+link-destination, exit-destination, or room-parent permission also permits
+the dbref and flags in that display. These display rules do not limit direct
+dbref reads. The proposed command change makes `examine` of an uncontrolled
+object show only its non-USER owner. The planned Lua invocation-location
+snapshot and pronoun substitution also need the checks described in the
+extension design; the current services do not implement them.
+
 ### Object matching and registration trust
 
 **Current experimental behavior:** Matching identifies an object; it does

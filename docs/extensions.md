@@ -126,7 +126,71 @@ UUID-backed references should remain stable when display dbrefs are reused.
 Define behavior for recycled or inaccessible targets and references stored
 inside collections. Object lookup, data access, and mutation are distinct
 permissions. Queries must not leak hidden names, location, alternate personas,
-counts or membership through errors, iteration or metadata.
+counts or membership through errors, iteration or metadata, except for
+deliberate disclosure such as the local identity behavior described below.
+
+#### Object information: proposed read policy
+
+**Direction, not implemented:** Add read-only Lua object information for
+name, type, dbref, owner, location, contents, exits, flags, exit
+destinations, home, drop-to, and unparse formatting. Return object handles
+for object relationships. Collections should be bounded and fail explicitly
+when the limit is exceeded, rather than silently truncating. Preserve the
+distinction between an unlinked exit, an object destination, and HOME.
+
+- UUIDs and dbrefs are not secrets. A script with a non-USER object handle
+  can obtain its dbref, but a handle does not itself grant other reads.
+  Never return a USER as an owner or other related object.
+- Check identity, relationships/contents, and flags separately, with
+  grantable capabilities for each. Controllers and unquelled WIZARDs have
+  access. Identity and owner are also visible locally, including for direct
+  contents of controlled containers. A non-USER owner is also readable for
+  any non-USER object handle. An exit destination, home, drop-to, or room
+  parent referenced by a controlled object is identifiable. If a contents
+  read is allowed, its returned non-USER object UUIDs are not filtered by
+  identity permission.
+- For scripts, determine locality from the object whose authority mode is
+  used: the invoker for a future invoker-authority mode, the exit for
+  exit-owner authority, and the script for script-owner authority. Current
+  exit invocation implements only the latter two modes. Local surroundings
+  include that object, its location, objects directly at that location, and
+  its direct contents.
+- Allow local room contents and exits and local objects' locations by
+  default; other relationship reads require control or a grant. A DARK room
+  hides its contents except from a principal controlling the room or holding
+  an explicit relationship-read grant on it. It also hides an object's
+  location, with those same exceptions and an exception for control of the
+  object. Provide a separately manageable hide-contents policy for rooms,
+  things, and personas as well as the DARK room effect; it likewise hides
+  the location of their contents, subject to the same exceptions. DARK on
+  PERSONA has no new effect; its legacy behavior needs separate
+  consideration. Local identity remains available even inside a hidden
+  container; checking whether identity is available can therefore reveal
+  proximity despite location and contents being hidden. DARK rooms are
+  intended for roleplay and presentation, not as a privacy screen; see the
+  [visibility matrix](security.md#proposed-object-information-visibility).
+- Unparse returns a dbref-only representation without identity permission.
+  With identity permission, it returns a name alone unless the principal
+  controls the object, has flag-read permission, or has link-destination,
+  exit-destination, or room-parent permission on it. When one of those
+  conditions holds, it includes the dbref and flags. Link permission alone
+  does not grant identity. This display rule does not restrict direct
+  dbref reads.
+- Apply the shared policy to commands as well as Lua. Examining an
+  uncontrolled object should reveal only its non-USER owner, not properties
+  or other details. Looking from inside a DARK room still shows the room
+  name, description, and exits.
+- Apply DARK-room visibility to the invocation-location context snapshot,
+  marking it withheld when denied. Require identity-read permission for
+  `%n` and `%N` in Lua pronoun substitution.
+
+The existing capability system is additive; a hide policy is a restriction,
+not another ordinary positive grant. Its precedence, management and audit
+must be explicit. Define exact limits, ordering, and error and
+withheld-result shapes before implementation. Coordinate the checks with
+changes to ownership, grants, flags and location. The existing matcher,
+pronoun service, context snapshot, `look`, and `examine` do not yet implement
+this policy.
 
 ### Properties, locks, and MPI
 
