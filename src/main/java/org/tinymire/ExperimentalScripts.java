@@ -171,8 +171,14 @@ final class ExperimentalScripts {
     private static List<String> publish(Connection connection, Script script, String label, UUID delegatedPublisher)
             throws SQLException {
         ScriptText.validate(script.source());
+        if (label.isEmpty() && script.language() == World.ScriptLanguage.LUA) {
+            label = LuaPublicationVersion.find(script.source());
+        }
         if (label.indexOf('=') >= 0 || label.startsWith("#")) {
             throw new IllegalArgumentException("A version label cannot contain '=' or start with '#'.");
+        }
+        if (!label.equals(label.trim())) {
+            throw new IllegalArgumentException("A version label cannot have surrounding spaces.");
         }
         for (int i = 0; i < label.length(); i++) {
             if (label.charAt(i) < 32 || label.charAt(i) > 126) {

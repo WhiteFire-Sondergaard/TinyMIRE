@@ -3826,6 +3826,50 @@ public class ExperimentalWorldIntegrationTest {
         assertThrowsScriptError(() -> denied.openScript(actor, "demo"), "Permission denied");
     }
 
+    @Test
+    public void luaPublicationUsesSavedVersionDeclarations() throws Exception {
+        loadFixture();
+        grantFixtureWizard();
+        UUID actor = actor();
+        world.scriptCommand(actor, "create", "demo", "");
+        World.ScriptDraft draft = world.openScript(actor, "demo");
+        world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA,
+                "---@version 1.0.0\nlocal library = {\n_VERSION = \"1.0.0\",\n}\n");
+        world.scriptCommand(actor, "publish", "demo", "");
+        assertTrue(world.scriptCommand(actor, "versions", "demo", "").getFirst()
+                .contains("[published] label=1.0.0"));
+        assertThrowsScriptError(() -> world.scriptCommand(actor, "publish", "demo", ""), "already in use");
+
+        world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA,
+                "--@version 2.0.0\n_VERSION = '3.0.0'\n");
+        List<String> beforeFailure = world.scriptCommand(actor, "versions", "demo", "");
+        assertThrowsScriptError(() -> world.scriptCommand(actor, "publish", "demo", ""), "do not match");
+        assertEquals(beforeFailure, world.scriptCommand(actor, "versions", "demo", ""));
+        world.scriptCommand(actor, "publish", "demo", "override");
+        assertTrue(world.scriptCommand(actor, "versions", "demo", "").getFirst()
+                .contains("[published] label=override"));
+
+        world.capabilityCommand(world.findPersona("Wizard").orElseThrow(), "grant", "Explorer",
+                "script.publish_delegated object:#" + draft.id());
+        world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA, "--@version 4.0.0\n");
+        world.scriptCommand(actor, "publish-delegated", "demo", "");
+        assertTrue(world.scriptCommand(actor, "versions", "demo", "").getFirst().contains("label=4.0.0"));
+        assertThrowsScriptError(() -> world.scriptCommand(actor, "publish-delegated", "demo", ""), "already in use");
+        world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA,
+                "--@version 5.0.0\n_VERSION = '6.0.0'\n");
+        assertThrowsScriptError(() -> world.scriptCommand(actor, "publish-delegated", "demo", ""), "do not match");
+
+        world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA, "_VERSION = '#invalid'\n");
+        assertThrowsScriptError(() -> world.scriptCommand(actor, "publish", "demo", ""), "cannot contain");
+        world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA, "print('no version')\n");
+        world.scriptCommand(actor, "publish", "demo", "");
+        assertFalse(world.scriptCommand(actor, "versions", "demo", "").getFirst().contains("label="));
+
+        world.saveScript(actor, draft.id(), World.ScriptLanguage.JS, "--@version ignored\n");
+        world.scriptCommand(actor, "publish", "demo", "");
+        assertFalse(world.scriptCommand(actor, "versions", "demo", "").getFirst().contains("label="));
+    }
+
     @Test(timeout = 15000)
     public void editorRetainsPersonaSessionUntilLastConnectionDisconnects() throws Exception {
         loadFixture();

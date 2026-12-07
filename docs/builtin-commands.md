@@ -522,8 +522,19 @@ these limits.
 accepts a zero-based offset. `#show` lists a revision's source using a label
 or the full revision UUID prefixed with `#`. Labels are case-sensitive,
 unique within a script, and optional; command-created labels cannot contain
-`=` or start with `#`. `#publish` snapshots the **saved** draft, without
-JavaScript or Lua syntax validation. `#restore` copies a revision's language and
+`=` or start with `#`. When no label is supplied for a Lua draft, both
+publication commands inspect its first 30 lines for standalone `--@version`
+or `---@version` comment lines (additional leading dashes are accepted) and
+`_VERSION = "..."` (or single-quoted)
+assignment/table-field lines. The assignment may start with `local` and end
+with a comma or semicolon. Values must be plain, unescaped strings; comments
+take the rest of the line as the label. If either declaration is present, its
+value becomes the label. Multiple declarations must agree; empty, unsupported,
+conflicting, invalid or already-used labels reject publication. If neither
+is present, publication remains unlabeled. An explicit label bypasses
+detection. Other languages remain unlabeled unless a label is supplied.
+`#publish` snapshots the **saved** draft, without JavaScript or Lua syntax
+validation. `#restore` copies a revision's language and
 source to the draft without publishing. `#drop` permanently deletes a
 non-current revision; the published revision cannot be dropped. A deleted
 revision's label becomes available for reuse. An active persona can invoke a

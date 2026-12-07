@@ -112,6 +112,10 @@ into its editor, and publish it:
 examine cmdparse
 ```
 
+The unnamed publication uses the matching `---@version` and `_VERSION` values
+in the library header as its revision label. See
+[`@program`](builtin-commands.md#program) for the detection rules.
+
 Use the **script object's UUID** shown by `examine`, not the published
 revision UUID, in the calling script:
 
