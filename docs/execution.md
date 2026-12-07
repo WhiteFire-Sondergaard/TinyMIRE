@@ -133,8 +133,9 @@ lock, and network timeouts.
 An opt-in Lua 5.5.1 adapter uses the same coordinator and property
 authorization with a fresh native state. It exposes a read-only invocation
 snapshot including identities, the exit and available command information;
-see [Lua](lua.md#invocation-context). Its libraries and work budget differ
-from GraalJS; see [Lua](lua.md) for restrictions and limitations.
+see [Lua](user/lua.md#invocation-context). Its libraries and work budget differ
+from GraalJS; see the [scripting guide](user/lua.md#output-and-execution-limits)
+for restrictions and [Lua development](lua.md) for implementation limitations.
 Lua property writes and deletions commit per call; later script failure or
 cancellation does not roll back previously committed operations.
 
@@ -144,10 +145,10 @@ invocation policy and snapshots the revision, script owner and selected
 principal under transaction locks, then releases the locks before running
 guest code. Constructing a context alone is **not** permission to invoke it.
 See the [JavaScript](javascript.md#current-experimental-api) and
-[Lua](lua.md#current-experimental-api) APIs for output and failure behavior.
+[Lua](user/lua.md#output-and-execution-limits) APIs for output and failure behavior.
 Cancellation cannot guarantee immediate interruption of
 a blocked host call. Lua supports the restricted in-world library loading
-described in [Lua](lua.md#libraries); JavaScript modules and separately
+described in [Lua](user/lua.md#libraries); JavaScript modules and separately
 authorized nested script invocations are not implemented. The experiment
 does not provide reviewed OS isolation, scheduling, or caller-context authority.
 
@@ -156,7 +157,7 @@ ordinary commands, before command parsing strips leading whitespace or
 interprets punctuation. Both preserve accepted whitespace and reject
 truncated or unsupported lines. Lua input is scoped to the invoking
 connection, `@q` aborts the invocation, and the wall deadline pauses while
-waiting. See [Lua interactive input](lua.md#interactive-input).
+waiting. See [Lua interactive input](user/lua.md#interactive-input).
 
 When scheduling is implemented, a new scheduled execution should select the
 script's published revision when it starts. An already-running or suspended

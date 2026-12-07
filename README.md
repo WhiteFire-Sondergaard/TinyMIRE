@@ -42,6 +42,8 @@ services are not implemented.
 
 ### User and administrator guides
 
+- [Lua scripting](docs/user/lua.md) — creating and running scripts, the current
+  world API, libraries, permissions, and execution limits.
 - [Capabilities and property grants](docs/user/capabilities.md) — a practical
   guide to permissions, delegation, defaults, and auditing.
 
@@ -63,8 +65,8 @@ services are not implemented.
   MUF capability research, and migration planning.
 - [JavaScript evaluation and API](docs/javascript.md) — current experimental
   API, GraalJS and QuickJS comparison, security, and sandbox maturity.
-- [Lua API and evaluation](docs/lua.md) — experimental Lua integration,
-  restrictions, pattern-matching, and embedding research.
+- [Lua development and runtime evaluation](docs/lua.md) — implementation,
+  pattern-matching and embedding research, licensing, and remaining work.
 - [Lua standard-library status](docs/lua-library-status.md) — function-level
   availability and shim modifications for the exposed Lua libraries.
 - [Lock expressions](docs/locks.md) — legacy behavior and a plan for

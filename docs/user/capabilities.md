@@ -182,7 +182,7 @@ on environment room `#42`:
 
 Explorer must also be a current member of `#50` for the view grant to apply.
 See [`@register`](../builtin-commands.md#register) and
-[Lua libraries](../lua.md#libraries) for the different registration contexts.
+[Lua libraries](lua.md#libraries) for the different registration contexts.
 
 ### Flags and other independent sources
 
@@ -239,7 +239,7 @@ public approval. Otherwise a manager or authorized approver can approve it:
 Approval remains across future publications **and ownership changes**. It
 allows approved code to run with importing scripts' authority, so consider
 who can change the library. Revocation does not unload a library already
-imported in a running execution. See [Lua libraries](../lua.md#libraries).
+imported in a running execution. See [Lua libraries](lua.md#libraries).
 Registration environment approval, by contrast, is removed on ownership
 change.
 
@@ -386,7 +386,7 @@ property. An inaccessible match is skipped, not treated as the end of the
 search. Grants and type defaults can make a specific value readable without
 opening unrelated properties. The call returns the value and source object,
 or `nil, nil` if none is readable. Errors such as database failure do not
-become “not found.” See [Lua property access](../lua.md#current-experimental-api).
+become “not found.” See [Lua property access](lua.md#properties).
 
 ```lua
 local room = world:object("01234567-89ab-cdef-0123-456789abcdef")
@@ -540,7 +540,7 @@ retention limit.
   publication permission does not retroactively mark an ordinary revision.
 - **A Lua library is unavailable:** check its enabled published Lua revision,
   selected principal, ownership, and individual approval. See
-  [Lua libraries](../lua.md#libraries).
+  [Lua libraries](lua.md#libraries).
 
 See [usage and testing](../usage.md) for setup and applicable database
 migrations, and [security and execution](../security.md) for the underlying

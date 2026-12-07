@@ -138,7 +138,7 @@ Single links to rooms and `HOME` work. An active persona can also run a
 single linked, enabled script with a published JavaScript or enabled Lua
 revision; the persona remains in the current room. See the
 [JavaScript](javascript.md#current-experimental-api) and
-[Lua](lua.md#current-experimental-api) APIs.
+[Lua](user/lua.md) APIs.
 Unlinked, multiple-destination, other non-room, and ambiguous exits are
 rejected by default. Locks and other legacy movement rules are not enforced.
 
@@ -555,7 +555,7 @@ published revision cannot be dropped. A deleted
 revision's label becomes available for reuse. An active persona can invoke a
 published JavaScript or enabled Lua revision through a single-script room exit,
 as described in the [JavaScript](javascript.md#current-experimental-api) and
-[Lua](lua.md#current-experimental-api) APIs.
+[Lua](user/lua.md) APIs.
 
 `#publish-delegated` explicitly marks the new immutable revision eligible for
 exit-owner execution. The publisher must have normal publication permission
@@ -761,7 +761,7 @@ principal grants. A persona with `script.approve_library` for a script may
 grant or revoke that policy; a grant manager or unquelled WIZARD may also
 manage it. `script.approve_library` itself uses principal grants, not object
 policies. Approval covers future published revisions until revoked. See
-[Lua libraries](lua.md#libraries) for loading and trust rules.
+[Lua libraries](user/lua.md#libraries) for loading and trust rules.
 
 The server-maintained flag map currently gives BUILDER `build.create`,
 LINK_OK the applicable link and room-parent permissions, ABODE non-exit

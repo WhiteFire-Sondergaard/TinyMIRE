@@ -30,7 +30,9 @@
   scheduler are design possibilities, not implemented services.
 - `docs/extensions.md` covers language-neutral capability and migration
   planning; `docs/javascript.md` documents the current API and evaluated
-  runtime behavior; `docs/mpi.md`, `docs/execution.md`, `docs/security.md`,
+  runtime behavior; `docs/user/lua.md` documents the current Lua scripting API
+  and workflows, while `docs/lua.md` retains development and runtime research;
+  `docs/mpi.md`, `docs/execution.md`, `docs/security.md`,
   and `docs/database.md` cover their respective designs and limitations.
 - Local reference material, if available on this machine:
   - Preferred current legacy source: `/home/wfire/Tap/Code/muck_master/`.

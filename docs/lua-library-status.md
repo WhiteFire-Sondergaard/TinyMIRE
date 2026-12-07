@@ -153,8 +153,9 @@ and the global `os` is `nil`.
 
 The shim also leaves `coroutine`, `debug`, `io`, `package`, and `utf8`
 unavailable. The custom `require` does not expose `package` or filesystem
-searchers. See [Lua API and evaluation](lua.md) for module authorization,
-resource limits, runtime restrictions, and known limitations.
+searchers. See [Lua scripting](user/lua.md) for module authorization, resource
+limits, and runtime restrictions, and [Lua development](lua.md) for known
+implementation limitations.
 
 For the complete upstream API descriptions, see the
 [Lua 5.5 Reference Manual](https://www.lua.org/manual/5.5/), especially its

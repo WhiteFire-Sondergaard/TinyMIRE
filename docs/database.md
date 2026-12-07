@@ -238,7 +238,7 @@ object policy, managed by grant administrators or personas holding
 individual revisions. At the first import in an execution the server
 resolves the enabled script's current published Lua revision under the
 existing authorization locks; later imports use the execution-local cache.
-See [Lua](lua.md#libraries) for trust and revocation semantics.
+See [Lua](user/lua.md#libraries) for trust and revocation semantics.
 
 The prototype has an in-game editor and revision commands, described in
 [built-in commands](builtin-commands.md#program). Access requires control of
@@ -306,7 +306,7 @@ language interoperability remain undecided.
 
 New-world seeding places the editable pronoun defaults array at
 `/_pronoun_defaults` on the global environment. Existing worlds without this
-property use built-in defaults; see [Lua](lua.md#pronouns). An optional
+property use built-in defaults; see [Lua](user/lua.md#pronouns). An optional
 [data operation](usage.md#installing-pronoun-defaults) installs the current
 defaults on an existing world's global environment, replacing that property.
 

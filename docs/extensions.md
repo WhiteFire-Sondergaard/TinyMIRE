@@ -6,7 +6,8 @@ JavaScript and opt-in Lua runtimes are available, and active personas
 can invoke them through a single-script room exit. There is no MUF runtime,
 general script API, event system, scheduler, or production-ready scripting
 boundary. See the [current JavaScript API and runtime evaluation](javascript.md)
-for what works and its limits. See [Lua](lua.md) for its API and restrictions.
+for what works and its limits. See [Lua scripting](user/lua.md) for its API and
+restrictions, and [Lua development](lua.md) for runtime evaluation.
 
 The design should accommodate more than one extension language, without
 assuming that every language uses the same syntax, type system, module
@@ -134,7 +135,7 @@ The implemented methods include `prop_read`, `prop_can_read`, `prop_exists`,
 `prop_type`, `prop_can_write`, `prop_write`, `prop_delete`, and
 `prop_delete_tree`, `prop_is_dir`, `prop_find`, `prop_list_dir`,
 `prop_increment`, `prop_array_append`, `prop_copy`, and `prop_move`; see
-[Lua](lua.md) for their current contract. Copy/move operate on a single value
+[Lua](user/lua.md#properties) for their current contract. Copy/move operate on a single value
 by default, with opt-in wildcard selection for multiple values.
 
 `prop_read(path, default)` distinguishes a missing value from empty, zero and
@@ -146,7 +147,7 @@ representation, rather than requiring identical language-level return types.
 Lua collections use tagged tables and a JSON-null sentinel. A reference inside
 JSON is encoded as `#` followed by its UUID, and such strings are decoded as
 object references; this reserves that string format and does not grant access
-to the referenced object. See [Lua](lua.md) for conversion limits.
+to the referenced object. See [Lua](user/lua.md#values-and-collections) for conversion limits.
 Lua has an experimental environment-property lookup; MPI execution remains
 deferred.
 
@@ -158,12 +159,12 @@ errors, not reasons to continue the search. Check current authorization on
 the object containing each candidate; an inherited lookup must not grant
 general access to the environment or its other properties. The starting object
 is searched first, followed by ancestor rooms; intermediate non-room objects
-are skipped. See [Lua](lua.md#current-experimental-api) for the return contract
+are skipped. See [Lua](user/lua.md#properties) for the return contract
 and limits. Reuse for MPI, its syntax and compatibility require separate
 research.
 
 Lua's `pronoun` and `pronoun_sub` helpers use a configurable defaults array
-on the global environment and selected object properties; see [Lua](lua.md)
+on the global environment and selected object properties; see [Lua](user/lua.md#pronouns)
 for their access and substitution contract. The current legacy
 `src/stringutil.c:210` and `src/property.c:511` informed the forms and
 classification but are not a requirement to reproduce legacy behavior.
@@ -190,7 +191,7 @@ input, or unbounded waits.
 | `AWAKE?`, `ONLINE`, `CONCOUNT`, `CONDBREF`, `CONIDLE`, `CONTIME` | Presence and connection facts with separate visibility rules for online status, idle time, duration, persona identity and counts. Multiple connections may belong to one persona. |
 | `CONDESCR`, `DESCRCON`, `NEXTDESCR`, `DESCRIPTORS`, `CONNOTIFY` | Some interactive/admin workflows need connection-specific input or output. Consider opaque, scoped, revocable session handles rather than exposing descriptors or unstable connection indices. Persona-level messages should normally reach all relevant connections. |
 | `CONHOST`, `CONUSER`, `CONBOOT`, `DESCR_SETUSER`, `CHECKPASSWORD` | Highly sensitive administration and authentication operations. Explore narrowly scoped audited services for legitimate needs; do not expose raw credentials, host information, password verification or persona switching to ordinary scripts. |
-| `READ` | Lua `read()` supports connection-scoped input for the current exit invocation; see [Lua interactive input](lua.md#interactive-input). Background/event jobs must not capture arbitrary user input. Private input and other invocation types remain to be designed. |
+| `READ` | Lua `read()` supports connection-scoped input for the current exit invocation; see [Lua interactive input](user/lua.md#interactive-input). Background/event jobs must not capture arbitrary user input. Private input and other invocation types remain to be designed. |
 
 Legacy `NOTIFY` and `NOTIFY_EXCLUDE` invoke listener machinery, not just
 socket writes (`src/p_strings.c`, `src/speech.c`). A new messaging service
@@ -294,7 +295,7 @@ not an unavailable result; known nested fields can be queried even if their
 parent is absent. If revealing that a value is withheld would itself disclose
 restricted information, return a non-disclosing status instead. Values and
 statuses describe a server-supplied snapshot, not guest-supplied authority.
-See the [implemented Lua contract](lua.md#invocation-context) for its current
+See the [implemented Lua contract](user/lua.md#invocation-context) for its current
 fields and limitations.
 
 For command invocations, retain the accepted full input line, the entered
@@ -347,7 +348,7 @@ published Lua revision by UUID when its owner is the selected effective
 principal (including groups) or the script is approved. Nested imports use the
 same principal. Approval applies to future publications until revoked.
 Each execution caches its own imported values; versions are selected on first
-import, not snapshotted across the whole graph. See [Lua](lua.md#libraries)
+import, not snapshotted across the whole graph. See [Lua](user/lua.md#libraries)
 for authorization, caching and registered-name lookup.
 
 Illustrative only, omitting unresolved method names and return types:

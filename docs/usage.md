@@ -226,7 +226,7 @@ operations select only scripts, while `#authority` selects only exits. Building
 commands likewise filter their object, source, parent, and destination selectors.
 Explicit references of the wrong type are not found. General `examine` and
 Lua `world:match` remain unfiltered; Lua scripts can opt into
-[`world:match_filtered`](lua.md) with a nonempty list of object types.
+[`world:match_filtered`](user/lua.md#world-objects-and-matching) with a nonempty list of object types.
 
 This is not a full implementation of legacy matching or examine output:
 locks and several legacy object fields are not implemented. Account objects and
@@ -277,7 +277,7 @@ must be at most 86400. The deadline begins after exit resolution and
 authorization; on timeout, cancellation is requested and the slot remains
 occupied until the execution finishes. Lua pauses the deadline while waiting
 for interactive input, retaining the slot until the read ends; see
-[Lua interactive input](lua.md#interactive-input). See the [JavaScript API](javascript.md#current-experimental-api)
+[Lua interactive input](user/lua.md#interactive-input). See the [JavaScript API](javascript.md#current-experimental-api)
 for database timeouts and limitations. The default concurrency is not a
 memory reservation or a guarantee that 128 scripts fit on a particular
 host; lower it to match available resources.
@@ -313,8 +313,9 @@ An invalid or missing configured library fails startup; omitting the setting
 leaves JavaScript available but prevents publishing Lua drafts, which require
 a syntax check. The executable JAR enables native access through
 its manifest; classpath-based launches need
-`--enable-native-access=ALL-UNNAMED`. See [Lua](lua.md) for its restricted API,
-limits and remaining native-operation risks.
+`--enable-native-access=ALL-UNNAMED`. See [Lua scripting](user/lua.md) for the
+restricted API and limits, and [Lua development](lua.md) for remaining
+native-operation risks.
 
 If a Lua exit reports `That exit has no supported destination.`, check that
 Lua is enabled in the running server's configuration. The same message can

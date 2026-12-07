@@ -260,7 +260,7 @@ publication, and revocation does not unload it. The next execution checks
 again. Name resolution and library loading are separate database operations,
 not a snapshot of the whole module graph. Preserve these boundaries when
 adding languages, delegated authority, caching, or registry inheritance;
-see [Lua libraries](lua.md#libraries) for operational details.
+see [Lua libraries](user/lua.md#libraries) for operational details.
 
 ### Object control and building
 
@@ -549,7 +549,7 @@ Module imports and nested calls must not bypass these boundaries. In
 particular, importing a library must not make an untrusted author's code run
 under someone else's authority. The experimental Lua loader permits the
 effective principal's libraries or explicitly approved scripts, and applies that
-same rule to nested imports; see [Lua](lua.md#libraries). Approval trusts
+same rule to nested imports; see [Lua](user/lua.md#libraries). Approval trusts
 future writers and revisions of the whole script until it is revoked. Trust
 and invocation checks for other module graphs, explicit calls, callbacks,
 and language bridges need further design. This is not a commitment to
