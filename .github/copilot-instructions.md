@@ -58,3 +58,8 @@
   disposable databases when test setup requires it. Do not use this account
   or these test commands against any other existing database; confirm the
   configured target before running database operations.
+## Dependency Rules
+- NEVER add new `<dependency>` or `<plugin>` entries to `pom.xml` without explicit user approval first.
+- If a task requires a new library, stop and propose the exact `groupId`, `artifactId`, and `version` in chat, explaining why it is needed, and wait for confirmation before editing `pom.xml`.
+- Only use well-established, standard libraries from verified namespaces.
+- Run mvn with the -o flag to ensure offline mode and avoid unintended dependency downloads. Inform user if they need to manually run maven to fetch dependencies.
