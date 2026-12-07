@@ -286,7 +286,7 @@ final class CapabilityGrants {
         if (target.isBlank()) {
             throw new IllegalArgumentException("Specify an object.");
         }
-        ExperimentalExamine.Target result = ExperimentalExamine.resolve(connection, actor, target);
+        ObjectExamination.Target result = ObjectExamination.resolve(connection, actor, target);
         if (result.error() != null) {
             throw new IllegalArgumentException(result.error());
         }

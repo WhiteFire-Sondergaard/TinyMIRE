@@ -8,7 +8,7 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
 
-final class ExperimentalPropertyDirectories {
+final class PropertyDirectories {
     enum Operation { IS_DIR, FIND, LIST_DIR }
     record Result(boolean directory, List<String> paths) { }
 
@@ -19,7 +19,7 @@ final class ExperimentalPropertyDirectories {
     private static final int MAX_SEGMENT = 128;
     private static final long MATCH_WORK = 2_000_000;
 
-    private ExperimentalPropertyDirectories() { }
+    private PropertyDirectories() { }
 
     static Result query(Connection connection, UUID principal, UUID target, Operation operation,
             String path, String pattern, WorldAuthorization authorization) throws SQLException {

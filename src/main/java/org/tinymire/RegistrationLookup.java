@@ -12,17 +12,17 @@ import java.util.UUID;
 final class RegistrationLookup {
     private RegistrationLookup() { }
 
-    static ExperimentalExamine.Target object(Connection connection, UUID subject, UUID principal, String name)
+    static ObjectExamination.Target object(Connection connection, UUID subject, UUID principal, String name)
             throws SQLException {
         if (name.startsWith("#")) {
             int colon = name.indexOf(':');
             if (colon < 0) {
                 return invalid();
             }
-            ExperimentalExamine.Target group = ExperimentalExamine.resolve(connection, subject, name.substring(0, colon),
+            ObjectExamination.Target group = ObjectExamination.resolve(connection, subject, name.substring(0, colon),
                     Set.of(World.ObjectType.GROUP));
             if (group.error() != null || !canUseGroup(connection, principal, group.id())) {
-                return new ExperimentalExamine.Target(null, "Group registration unavailable.");
+                return new ObjectExamination.Target(null, "Group registration unavailable.");
             }
             return lookup(connection, List.of(group.id()), name.substring(colon + 1));
         }
@@ -30,7 +30,7 @@ final class RegistrationLookup {
         return lookup(connection, sources, name);
     }
 
-    static ExperimentalExamine.Target library(Connection connection, UUID script, UUID owner, String name)
+    static ObjectExamination.Target library(Connection connection, UUID script, UUID owner, String name)
             throws SQLException {
         return lookup(connection, sources(connection, script, owner, true), "lib/" + name);
     }
@@ -135,7 +135,7 @@ final class RegistrationLookup {
         return result;
     }
 
-    private static ExperimentalExamine.Target lookup(Connection connection, List<UUID> sources, String name)
+    private static ObjectExamination.Target lookup(Connection connection, List<UUID> sources, String name)
             throws SQLException {
         if (name.isBlank() || name.startsWith("/") || name.endsWith("/") || name.contains("//")
                 || name.indexOf(':') >= 0 || name.chars().anyMatch(Character::isWhitespace)) {
@@ -153,17 +153,17 @@ final class RegistrationLookup {
                 try (ResultSet rows = query.executeQuery()) {
                     if (rows.next()) {
                         if (!"REFERENCE".equals(rows.getString(1)) || rows.getObject(3, UUID.class) == null) {
-                            return new ExperimentalExamine.Target(null, "Registration target is invalid or missing.");
+                            return new ObjectExamination.Target(null, "Registration target is invalid or missing.");
                         }
-                        return new ExperimentalExamine.Target(rows.getObject(3, UUID.class), null);
+                        return new ObjectExamination.Target(rows.getObject(3, UUID.class), null);
                     }
                 }
             }
         }
-        return new ExperimentalExamine.Target(null, "I don't see that here.");
+        return new ObjectExamination.Target(null, "I don't see that here.");
     }
 
-    private static ExperimentalExamine.Target invalid() {
-        return new ExperimentalExamine.Target(null, "Invalid registration name.");
+    private static ObjectExamination.Target invalid() {
+        return new ObjectExamination.Target(null, "Invalid registration name.");
     }
 }

@@ -53,7 +53,7 @@ final class ExecutionContext {
             throws SQLException {
         Objects.requireNonNull(invoker, "invoker");
         Objects.requireNonNull(script, "script");
-        ExperimentalWorld.requirePersona(connection, invoker, false);
+        DatabaseWorld.requirePersona(connection, invoker, false);
         UUID location;
         try (PreparedStatement query = connection.prepareStatement("SELECT location_id FROM objects WHERE id=?")) {
             query.setObject(1, invoker);

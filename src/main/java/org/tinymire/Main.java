@@ -20,7 +20,7 @@ public final class Main {
             Database database = new Database(databaseConfig);
             database.verifyConnection();
             LOG.info("PostgreSQL connection verified");
-            ExperimentalWorld world = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+            DatabaseWorld world = new DatabaseWorld(database, new DatabaseAuthorization(),
                     config.authentication, config.scripting);
             world.verify();
             LOG.warning("Testing only: authorization is permissive; do not expose this server to untrusted users");

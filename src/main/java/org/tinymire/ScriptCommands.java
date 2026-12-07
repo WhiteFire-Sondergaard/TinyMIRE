@@ -10,19 +10,19 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
-final class ExperimentalScripts {
+final class ScriptCommands {
     private record Script(UUID id, String name, World.ScriptLanguage language, String source, UUID published) { }
     private record Revision(UUID id, String source, String language) { }
 
-    private ExperimentalScripts() { }
+    private ScriptCommands() { }
 
     static List<String> command(Connection connection, UUID actor, String option, String target,
             String argument, WorldAuthorization authorization, LuaRuntime lua) throws SQLException {
         if (option.equals("create")) {
             World.ScriptLanguage language = parseLanguage(argument, "Use @program #create <name>=<JS|LUA>.");
-            String name = ExperimentalBuilding.validName(target, false);
+            String name = Building.validName(target, false);
             authorize(connection, authorization, actor, actor, "build.create");
-            UUID id = ExperimentalBuilding.create(connection, actor, "SCRIPT", name, actor);
+            UUID id = Building.create(connection, actor, "SCRIPT", name, actor);
             try (PreparedStatement insert = connection.prepareStatement(
                     "INSERT INTO scripts (object_id, language) VALUES (?, CAST(? AS script_language_enum))")) {
                 insert.setObject(1, id);
@@ -125,7 +125,7 @@ final class ExperimentalScripts {
         if (target.isBlank()) {
             throw new IllegalArgumentException("Specify a script.");
         }
-        ExperimentalExamine.Target resolved = ExperimentalExamine.resolve(connection, actor, target,
+        ObjectExamination.Target resolved = ObjectExamination.resolve(connection, actor, target,
                 Set.of(World.ObjectType.SCRIPT));
         if (resolved.error() != null) {
             throw new IllegalArgumentException(resolved.error());
@@ -146,7 +146,7 @@ final class ExperimentalScripts {
 
     private static List<String> authority(Connection connection, UUID actor, String target, String argument,
             WorldAuthorization authorization) throws SQLException {
-        ExperimentalExamine.Target resolved = ExperimentalExamine.resolve(connection, actor, target,
+        ObjectExamination.Target resolved = ObjectExamination.resolve(connection, actor, target,
                 Set.of(World.ObjectType.EXIT));
         if (resolved.error() != null) throw new IllegalArgumentException(resolved.error());
         authorize(connection, authorization, actor, resolved.id(), "link");

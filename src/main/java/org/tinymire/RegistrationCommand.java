@@ -36,7 +36,7 @@ final class RegistrationCommand {
             if (object.equals("@")) {
                 registry = global(connection);
             } else {
-                ExperimentalExamine.Target resolved = ExperimentalExamine.resolve(connection, actor,
+                ObjectExamination.Target resolved = ObjectExamination.resolve(connection, actor,
                         object.isEmpty() ? "me" : object);
                 if (resolved.error() != null) throw new IllegalArgumentException(resolved.error());
                 registry = resolved.id();
@@ -90,7 +90,7 @@ final class RegistrationCommand {
         }
         PropertyCommand command = new PropertyCommand("#" + registry, directory + "/" + name,
                 PropertyCommand.Operation.SET, PropertyCommand.Type.REFERENCE, object);
-        return List.of(ExperimentalProperties.apply(connection, actor, command, authorization));
+        return List.of(PropertyOperations.apply(connection, actor, command, authorization));
     }
 
     private static UUID global(Connection connection) throws SQLException {

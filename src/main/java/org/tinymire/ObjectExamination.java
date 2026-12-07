@@ -14,11 +14,11 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
-final class ExperimentalExamine {
+final class ObjectExamination {
     private static final DateTimeFormatter TIMESTAMP =
             DateTimeFormatter.ofPattern("EEE MMM d HH:mm:ss z yyyy", Locale.US);
 
-    private ExperimentalExamine() { }
+    private ObjectExamination() { }
 
     record Target(UUID id, String error) { }
 

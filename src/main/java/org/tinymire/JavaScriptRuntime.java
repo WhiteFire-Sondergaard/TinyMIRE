@@ -19,18 +19,18 @@ final class JavaScriptRuntime {
 
     record Output(String standard, String error) { }
 
-    private final ExperimentalWorld world;
+    private final DatabaseWorld world;
     private final ScriptExecutionCoordinator coordinator;
 
-    JavaScriptRuntime(ExperimentalWorld world) {
+    JavaScriptRuntime(DatabaseWorld world) {
         this(world, ServerConfig.ScriptConfig.defaults());
     }
 
-    JavaScriptRuntime(ExperimentalWorld world, ServerConfig.ScriptConfig config) {
+    JavaScriptRuntime(DatabaseWorld world, ServerConfig.ScriptConfig config) {
         this(world, new ScriptExecutionCoordinator(config));
     }
 
-    JavaScriptRuntime(ExperimentalWorld world, ScriptExecutionCoordinator coordinator) {
+    JavaScriptRuntime(DatabaseWorld world, ScriptExecutionCoordinator coordinator) {
         this.world = Objects.requireNonNull(world);
         this.coordinator = Objects.requireNonNull(coordinator);
     }
@@ -136,19 +136,19 @@ final class JavaScriptRuntime {
         @HostAccess.Export public final String type;
         @HostAccess.Export public final String value;
 
-        private Property(ExperimentalWorld.ScriptProperty property) {
+        private Property(DatabaseWorld.ScriptProperty property) {
             type = property.type().name();
             value = property.value();
         }
     }
 
     public static final class WorldAccess {
-        private final ExperimentalWorld world;
+        private final DatabaseWorld world;
         private final ExecutionContext execution;
         private final Cancellation cancellation;
         private final World.ScriptInteraction interaction;
 
-        private WorldAccess(ExperimentalWorld world, ExecutionContext execution, Cancellation cancellation,
+        private WorldAccess(DatabaseWorld world, ExecutionContext execution, Cancellation cancellation,
                 World.ScriptInteraction interaction) {
             this.world = world;
             this.execution = execution;

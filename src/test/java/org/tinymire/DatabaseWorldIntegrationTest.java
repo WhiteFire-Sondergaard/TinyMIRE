@@ -41,11 +41,11 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-public class ExperimentalWorldIntegrationTest {
+public class DatabaseWorldIntegrationTest {
     private Connection admin;
     private String schema;
     private Database database;
-    private ExperimentalWorld world;
+    private DatabaseWorld world;
 
     @Before
     public void createWorld() throws Exception {
@@ -64,7 +64,7 @@ public class ExperimentalWorldIntegrationTest {
         ServerConfig.ScriptConfig scripting = luaLibrary == null || luaLibrary.isBlank()
                 ? ServerConfig.ScriptConfig.defaults()
                 : new ServerConfig.ScriptConfig(128, 16, Path.of(luaLibrary));
-        world = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        world = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), scripting);
     }
 
@@ -89,7 +89,7 @@ public class ExperimentalWorldIntegrationTest {
         assertTrue(world.findPersona("Explorer").isEmpty());
         loadFixture();
         world.verify();
-        ExperimentalAuthorization authorization = new ExperimentalAuthorization();
+        DatabaseAuthorization authorization = new DatabaseAuthorization();
         UUID id = UUID.randomUUID();
         assertTrue(authorization.allows(id, id, "move"));
         assertFalse(authorization.allows(id, id, "delete"));
@@ -157,30 +157,30 @@ public class ExperimentalWorldIntegrationTest {
         UUID north = objectId("north", "Start/Limbo");
         UUID south = objectId("south", "Garden");
         assertEquals(List.of("Property set."), world.registrationCommand(wizard, "#prop @ #" + south + "=alias"));
-        assertEquals(south, ExperimentalExamine.resolve(admin, explorer, "$alias").id());
+        assertEquals(south, ObjectExamination.resolve(admin, explorer, "$alias").id());
         assertEquals(List.of("Property set."),
                 world.registrationCommand(wizard, "#prop :/scratch #" + south + "=entry"));
         assertTrue(world.examine(wizard, "me", "/scratch/entry").getFirst().contains("#"));
         assertEquals(List.of("Property set."), world.registrationCommand(wizard, "#" + south + "=choice"));
-        assertEquals(south, ExperimentalExamine.resolve(admin, explorer, "$choice").id());
+        assertEquals(south, ObjectExamination.resolve(admin, explorer, "$choice").id());
         assertEquals("Permission denied.",
                 world.changeProperty(explorer, PropertyCommand.parse("$choice=example:value", false)));
         assertEquals(List.of("Property set."),
                 world.registrationCommand(wizard, "#prop here #" + north + "=choice"));
-        assertEquals(south, ExperimentalExamine.resolve(admin, explorer, "$choice").id());
+        assertEquals(south, ObjectExamination.resolve(admin, explorer, "$choice").id());
         world.capabilityCommand(wizard, "objectgrant", "#" + room, "registration.environment *");
-        assertEquals(north, ExperimentalExamine.resolve(admin, explorer, "$choice").id());
+        assertEquals(north, ObjectExamination.resolve(admin, explorer, "$choice").id());
         assertEquals(List.of("Property set."), world.registrationCommand(explorer, "#me #" + south + "=choice"));
-        assertEquals(south, ExperimentalExamine.resolve(admin, explorer, "$choice").id());
+        assertEquals(south, ObjectExamination.resolve(admin, explorer, "$choice").id());
         execute(admin, "UPDATE object_properties SET prop_type='STRING', prop_reference_id=NULL, prop_text='bad' "
                 + "WHERE object_id='" + explorer + "' AND prop_path='/_reg/choice'");
-        assertTrue(ExperimentalExamine.resolve(admin, explorer, "$choice").error().contains("invalid"));
+        assertTrue(ObjectExamination.resolve(admin, explorer, "$choice").error().contains("invalid"));
         world.build(wizard, "@create", "Disposable Registration Target");
         UUID disposable = objectId("Disposable Registration Target");
         world.registrationCommand(wizard, "#" + south + "=deleted");
         world.registrationCommand(explorer, "#me #" + disposable + "=deleted");
         execute(admin, "DELETE FROM objects WHERE id='" + disposable + "'");
-        assertTrue(ExperimentalExamine.resolve(admin, explorer, "$deleted").error().contains("missing"));
+        assertTrue(ObjectExamination.resolve(admin, explorer, "$deleted").error().contains("missing"));
         execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE id='" + room + "'");
         try (PreparedStatement query = admin.prepareStatement(
                 "SELECT count(*) FROM object_capability_policies WHERE object_id=? AND capability='registration.environment'")) {
@@ -197,11 +197,11 @@ public class ExperimentalWorldIntegrationTest {
         loadFixture();
         UUID wizard = objectId("Wizard");
         UUID explorer = actor();
-        assertEquals(explorer, ExperimentalExamine.resolve(admin, wizard, "*Explorer").id());
-        assertEquals("I don't see that here.", ExperimentalExamine.resolve(admin, explorer, "*Wizard").error());
+        assertEquals(explorer, ObjectExamination.resolve(admin, wizard, "*Explorer").id());
+        assertEquals("I don't see that here.", ObjectExamination.resolve(admin, explorer, "*Wizard").error());
         world.build(wizard, "@action", "inherited-test=#0");
         UUID exit = objectId("inherited-test");
-        assertEquals(exit, ExperimentalExamine.resolve(admin, explorer, "inherited-test").id());
+        assertEquals(exit, ObjectExamination.resolve(admin, explorer, "inherited-test").id());
         execute(admin, """
                 INSERT INTO objects (dbref, object_type, name, owner_id)
                   SELECT 50, 'GROUP', 'Matching Group', id FROM objects WHERE id='%s';
@@ -210,10 +210,10 @@ public class ExperimentalWorldIntegrationTest {
                   SELECT (SELECT id FROM objects WHERE dbref=50), '%s', 'member';
                 """.formatted(wizard, explorer));
         assertEquals(List.of("Property set."), world.registrationCommand(wizard, "#prop #50 #" + exit + "=item"));
-        assertEquals(exit, ExperimentalExamine.resolve(admin, explorer, "$#50:item").id());
-        assertEquals("I don't see that here.", ExperimentalExamine.resolve(admin, explorer, "$item").error());
+        assertEquals(exit, ObjectExamination.resolve(admin, explorer, "$#50:item").id());
+        assertEquals("I don't see that here.", ObjectExamination.resolve(admin, explorer, "$item").error());
         execute(admin, "DELETE FROM group_members WHERE group_id=(SELECT id FROM objects WHERE dbref=50)");
-        assertEquals("Group registration unavailable.", ExperimentalExamine.resolve(admin, explorer, "$#50:item").error());
+        assertEquals("Group registration unavailable.", ObjectExamination.resolve(admin, explorer, "$#50:item").error());
     }
 
     @Test
@@ -225,11 +225,11 @@ public class ExperimentalWorldIntegrationTest {
         world.build(wizard, "@action", "matching-exit=here");
         UUID local = objectId("matching-exit", "Start/Limbo");
         UUID global = objectId("matching-exit", "Global Environment");
-        assertEquals(local, ExperimentalExamine.resolve(admin, explorer, "matching-exit").id());
+        assertEquals(local, ObjectExamination.resolve(admin, explorer, "matching-exit").id());
         world.capabilityCommand(wizard, "grant", "#" + global, "exit.dispatch_priority global");
-        assertEquals(global, ExperimentalExamine.resolve(admin, explorer, "matching-exit").id());
+        assertEquals(global, ObjectExamination.resolve(admin, explorer, "matching-exit").id());
         world.build(wizard, "@create", "Test Orange");
-        assertEquals(objectId("Test Orange"), ExperimentalExamine.resolve(admin, wizard, "oran").id());
+        assertEquals(objectId("Test Orange"), ObjectExamination.resolve(admin, wizard, "oran").id());
     }
 
     @Test
@@ -246,26 +246,26 @@ public class ExperimentalWorldIntegrationTest {
         UUID library = objectId("lib-lineedit.lua");
         UUID dated = objectId("muf-test-2020.muf");
         for (String selector : List.of("cmd-lineedit-", "lineedit-", "LINEEDIT-T", "test.lua", "cmd-lineedit-test.l")) {
-            assertEquals(selector, command, ExperimentalExamine.resolve(admin, wizard, selector).id());
+            assertEquals(selector, command, ObjectExamination.resolve(admin, wizard, selector).id());
         }
-        assertEquals(library, ExperimentalExamine.resolve(admin, wizard, "lineedit.lua").id());
+        assertEquals(library, ObjectExamination.resolve(admin, wizard, "lineedit.lua").id());
         for (String selector : List.of("linee", "lineedit")) {
             assertEquals(selector, "I don't know which one you mean.",
-                    ExperimentalExamine.resolve(admin, wizard, selector).error());
+                    ObjectExamination.resolve(admin, wizard, selector).error());
         }
         for (String selector : List.of("2020", "2020.m", "test-2020.")) {
-            assertEquals(selector, dated, ExperimentalExamine.resolve(admin, wizard, selector).id());
+            assertEquals(selector, dated, ObjectExamination.resolve(admin, wizard, selector).id());
         }
-        assertEquals(objectId("Test Orange"), ExperimentalExamine.resolve(admin, wizard, "test oran").id());
+        assertEquals(objectId("Test Orange"), ObjectExamination.resolve(admin, wizard, "test oran").id());
         for (String selector : List.of("run", "ineedit", "edit-test", "test_2020", "ex 2020", ".lua")) {
             assertEquals(selector, "I don't see that here.",
-                    ExperimentalExamine.resolve(admin, wizard, selector).error());
+                    ObjectExamination.resolve(admin, wizard, selector).error());
         }
         UUID exit = objectId("lineedit-test;le");
-        assertEquals(exit, ExperimentalExamine.resolve(admin, wizard, "lineedit-test").id());
-        assertEquals(exit, ExperimentalExamine.resolve(admin, wizard, "le").id());
+        assertEquals(exit, ObjectExamination.resolve(admin, wizard, "lineedit-test").id());
+        assertEquals(exit, ObjectExamination.resolve(admin, wizard, "le").id());
         world.build(wizard, "@create", "lineedit-");
-        assertEquals(objectId("lineedit-"), ExperimentalExamine.resolve(admin, wizard, "lineedit-").id());
+        assertEquals(objectId("lineedit-"), ObjectExamination.resolve(admin, wizard, "lineedit-").id());
     }
 
     @Test
@@ -277,40 +277,40 @@ public class ExperimentalWorldIntegrationTest {
         UUID script = objectId("Filter Script");
         world.build(wizard, "@create", "Filter Script");
         assertEquals("I don't know which one you mean.",
-                ExperimentalExamine.resolve(admin, wizard, "Filter Script").error());
-        assertEquals(script, ExperimentalExamine.resolve(admin, wizard, "Filter Script", scripts).id());
+                ObjectExamination.resolve(admin, wizard, "Filter Script").error());
+        assertEquals(script, ObjectExamination.resolve(admin, wizard, "Filter Script", scripts).id());
         world.build(wizard, "@create", "Filter");
         UUID thing = objectId("Filter");
-        assertEquals(thing, ExperimentalExamine.resolve(admin, wizard, "Filter").id());
-        assertEquals(script, ExperimentalExamine.resolve(admin, wizard, "Filter", scripts).id());
+        assertEquals(thing, ObjectExamination.resolve(admin, wizard, "Filter").id());
+        assertEquals(script, ObjectExamination.resolve(admin, wizard, "Filter", scripts).id());
         world.build(wizard, "@action", "Filter;flt=here");
         UUID exit = objectId("Filter;flt");
-        assertEquals(exit, ExperimentalExamine.resolve(admin, wizard, "flt", Set.of(World.ObjectType.EXIT)).id());
-        assertEquals(script, ExperimentalExamine.resolve(admin, wizard, "Filter", scripts).id());
+        assertEquals(exit, ObjectExamination.resolve(admin, wizard, "flt", Set.of(World.ObjectType.EXIT)).id());
+        assertEquals(script, ObjectExamination.resolve(admin, wizard, "Filter", scripts).id());
         assertEquals("I don't see that here.",
-                ExperimentalExamine.resolve(admin, wizard, "flt", scripts).error());
+                ObjectExamination.resolve(admin, wizard, "flt", scripts).error());
         assertEquals(List.of("Property set."),
                 world.registrationCommand(wizard, "#me #" + thing + "=filtered"));
         assertEquals(List.of("Property set."),
                 world.registrationCommand(wizard, "#prop here #" + script + "=filtered"));
         for (String selector : List.of("#" + thing, "#2PW", "$filtered", "me", "here", "*Wizard")) {
             assertEquals(selector, "I don't see that here.",
-                    ExperimentalExamine.resolve(admin, wizard, selector, scripts).error());
+                    ObjectExamination.resolve(admin, wizard, selector, scripts).error());
         }
-        assertEquals(script, ExperimentalExamine.resolve(admin, wizard, "#" + script, scripts).id());
-        assertEquals(wizard, ExperimentalExamine.resolve(admin, wizard, "*Wizard",
+        assertEquals(script, ObjectExamination.resolve(admin, wizard, "#" + script, scripts).id());
+        assertEquals(wizard, ObjectExamination.resolve(admin, wizard, "*Wizard",
                 Set.of(World.ObjectType.PERSONA)).id());
-        assertEquals(wizard, ExperimentalExamine.resolve(admin, wizard, "#2PW",
+        assertEquals(wizard, ObjectExamination.resolve(admin, wizard, "#2PW",
                 Set.of(World.ObjectType.PERSONA)).id());
-        assertEquals(objectId("Start/Limbo"), ExperimentalExamine.resolve(admin, wizard, "here",
+        assertEquals(objectId("Start/Limbo"), ObjectExamination.resolve(admin, wizard, "here",
                 Set.of(World.ObjectType.ROOM)).id());
-        assertEquals("I don't know which one you mean.", ExperimentalExamine.resolve(admin, wizard, "Filter Script",
+        assertEquals("I don't know which one you mean.", ObjectExamination.resolve(admin, wizard, "Filter Script",
                 Set.of(World.ObjectType.SCRIPT, World.ObjectType.THING)).error());
         assertThrows(IllegalArgumentException.class,
-                () -> ExperimentalExamine.resolve(admin, wizard, "Filter", Set.of()));
+                () -> ObjectExamination.resolve(admin, wizard, "Filter", Set.of()));
         world.scriptCommand(wizard, "create", "Filter Second", "LUA");
         assertEquals("I don't know which one you mean.",
-                ExperimentalExamine.resolve(admin, wizard, "Filter", scripts).error());
+                ObjectExamination.resolve(admin, wizard, "Filter", scripts).error());
     }
 
     @Test
@@ -410,7 +410,7 @@ public class ExperimentalWorldIntegrationTest {
         world.scriptCommand(explorer, "publish", "#" + script, "");
         ExecutionContext context = world.startScript(wizard, script, null);
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(nativeLibrary));
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(nativeLibrary));
         assertEquals("matched\n", runtime.execute(context).standard());
@@ -770,7 +770,7 @@ public class ExperimentalWorldIntegrationTest {
         UUID wizard = objectId("Wizard");
         UUID explorer = actor();
         UUID room = objectId("Garden");
-        ExperimentalAuthorization auth = new ExperimentalAuthorization();
+        DatabaseAuthorization auth = new DatabaseAuthorization();
         assertFalse(auth.hasCapability(admin, explorer, "build.create", null));
         assertFalse(auth.hasCapability(admin, explorer, "room.parent", room));
         assertThrowsScriptError(() -> world.capabilityCommand(explorer, "typegrant", "PERSONA",
@@ -842,7 +842,7 @@ public class ExperimentalWorldIntegrationTest {
         assertEquals("visitor", world.readScriptProperty(context, visitor, "/@record").orElseThrow().value());
         assertEquals("original", world.readScriptProperty(world.startScript(wizard, other, null),
                 wizard, "/@record").orElseThrow().value());
-        assertFalse(new ExperimentalAuthorization().allowsProperty(admin, explorer, wizard, "/@record", "read_property"));
+        assertFalse(new DatabaseAuthorization().allowsProperty(admin, explorer, wizard, "/@record", "read_property"));
         assertThrows(ScriptPermissionException.class,
                 () -> world.readScriptProperty(context, objectId("Garden"), "/@record"));
         assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, wizard, "/@record/child"));
@@ -887,7 +887,7 @@ public class ExperimentalWorldIntegrationTest {
             INSERT INTO scripts (object_id) SELECT id FROM objects WHERE dbref=51;
             """);
         UUID script = objectId("TeamScript");
-        ExperimentalAuthorization auth = new ExperimentalAuthorization();
+        DatabaseAuthorization auth = new DatabaseAuthorization();
         world.capabilityCommand(wizard, "typegrant", "PERSONA", "script.publish_delegated group:#50");
         assertTrue(auth.hasCapability(admin, explorer, "script.publish_delegated", script));
         execute(admin, "UPDATE objects SET owner_id='" + wizard + "' WHERE id='" + script + "'");
@@ -915,7 +915,7 @@ public class ExperimentalWorldIntegrationTest {
                 "read Visitor tree /_script_data").getFirst().split(": ")[1];
         assertThrows(SQLException.class, () -> execute(admin,
                 "UPDATE property_access_grants SET restricted=true WHERE id='" + grant + "'"));
-        ExperimentalAuthorization auth = new ExperimentalAuthorization();
+        DatabaseAuthorization auth = new DatabaseAuthorization();
         assertTrue(auth.allowsProperty(admin, visitor, wizard, "/_SCRIPT_DATA/value", "read_property"));
         assertFalse(auth.allowsProperty(admin, visitor, wizard, "/_script_data/@hidden", "read_property"));
         assertFalse(auth.allowsProperty(admin, visitor, wizard, "/_script_database/value", "read_property"));
@@ -953,7 +953,7 @@ public class ExperimentalWorldIntegrationTest {
                 "read #" + script + " exact /@record").getFirst().split(": ")[1];
         assertEquals("original", world.readScriptProperty(context, wizard, "/@record").orElseThrow().value());
         assertEquals("original\n", new JavaScriptRuntime(world).execute(context).standard());
-        assertFalse(new ExperimentalAuthorization().allowsProperty(admin, explorer, wizard, "/@record", "read_property"));
+        assertFalse(new DatabaseAuthorization().allowsProperty(admin, explorer, wizard, "/@record", "read_property"));
         assertThrows(ScriptPermissionException.class, () -> world.mutateScriptProperty(context, wizard, "/@record",
                 PropertyCommand.Operation.SET, PropertyCommand.Type.STRING, "changed"));
         world.capabilityCommand(wizard, "propgrant", wizardRef,
@@ -964,10 +964,10 @@ public class ExperimentalWorldIntegrationTest {
         world.capabilityCommand(wizard, "propgrant", wizardRef, "read #" + script + " tree /@workspace");
         world.capabilityCommand(wizard, "propgrant", wizardRef, "write #" + script + " tree /@workspace");
         assertEquals("1", world.updateScriptProperty(context, wizard, "/@workspace/count",
-                ExperimentalWorld.AtomicPropertyOperation.INCREMENT, PropertyCommand.Type.INTEGER, "1").value());
+                DatabaseWorld.AtomicPropertyOperation.INCREMENT, PropertyCommand.Type.INTEGER, "1").value());
         assertEquals(1, world.transferScriptProperties(context, wizard, wizard, "/@workspace/count",
                 "/@workspace/copy", false, false));
-        assertTrue(world.queryScriptPropertyDirectory(context, wizard, ExperimentalPropertyDirectories.Operation.FIND,
+        assertTrue(world.queryScriptPropertyDirectory(context, wizard, PropertyDirectories.Operation.FIND,
                 "/@workspace/**", "").paths().contains("/@workspace/copy"));
         world.capabilityCommand(wizard, "proprevoke", read, "");
         assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, wizard, "/@record"));
@@ -1005,18 +1005,18 @@ public class ExperimentalWorldIntegrationTest {
         assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(otherInvoker, wizard, "/@record"));
         assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(otherScript, wizard, "/@record"));
         assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, wizard, "/@record/child"));
-        assertFalse(new ExperimentalAuthorization().allowsProperty(admin, explorer, wizard, "/@record", "read_property"));
+        assertFalse(new DatabaseAuthorization().allowsProperty(admin, explorer, wizard, "/@record", "read_property"));
         UUID room = objectId("Start/Limbo");
-        assertFalse(new ExperimentalAuthorization().allowsScriptProperty(admin, explorer, script, room, room,
+        assertFalse(new DatabaseAuthorization().allowsScriptProperty(admin, explorer, script, room, room,
                 "/@record", "read_property"));
         assertThrows(ScriptPermissionException.class, () -> world.mutateScriptProperty(context, wizard, "/@record",
                 PropertyCommand.Operation.SET, PropertyCommand.Type.STRING, "changed"));
         world.capabilityCommand(wizard, "propgrant", "invoker", "write #" + script + " tree /@workspace");
         world.capabilityCommand(wizard, "propgrant", "invoker", "read #" + script + " tree /@workspace");
         assertEquals("1", world.updateScriptProperty(context, wizard, "/@workspace/count",
-                ExperimentalWorld.AtomicPropertyOperation.INCREMENT, PropertyCommand.Type.INTEGER, "1").value());
+                DatabaseWorld.AtomicPropertyOperation.INCREMENT, PropertyCommand.Type.INTEGER, "1").value());
         assertThrows(ScriptPermissionException.class, () -> world.updateScriptProperty(context, visitor,
-                "/@workspace/count", ExperimentalWorld.AtomicPropertyOperation.INCREMENT,
+                "/@workspace/count", DatabaseWorld.AtomicPropertyOperation.INCREMENT,
                 PropertyCommand.Type.INTEGER, "1"));
         assertTrue(world.capabilityCommand(wizard, "proplist", "invoker", "").stream()
                 .anyMatch(line -> line.contains(read) && line.contains("target=invoker")));
@@ -1130,7 +1130,7 @@ public class ExperimentalWorldIntegrationTest {
         execute(admin, "SELECT remove_persona('" + explorer + "', 'RECYCLE')");
         assertTrue(world.capabilityCommand(wizard, "propaudit", explorer.toString(), "").stream()
                 .anyMatch(line -> line.contains(grant) && line.contains("GRANT")));
-        assertTrue(new ExperimentalAuthorization().allowsProperty(admin, visitor, wizard, "/_audit/state", "read_property"));
+        assertTrue(new DatabaseAuthorization().allowsProperty(admin, visitor, wizard, "/_audit/state", "read_property"));
         assertTrue(world.capabilityCommand(wizard, "proplist", "#" + wizard, "").stream()
                 .anyMatch(line -> line.contains(grant) && line.contains(explorer.toString())));
     }
@@ -1164,10 +1164,10 @@ public class ExperimentalWorldIntegrationTest {
                 "read * exact /@coordination").getFirst().split(": ")[1];
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        ExperimentalWorld blocked = new ExperimentalWorld(database, blockingPropertyAuthorization(entered, release));
+        DatabaseWorld blocked = new DatabaseWorld(database, blockingPropertyAuthorization(entered, release));
         try (var workers = Executors.newFixedThreadPool(2)) {
             try {
-                Future<Optional<ExperimentalWorld.ScriptProperty>> read = workers.submit(
+                Future<Optional<DatabaseWorld.ScriptProperty>> read = workers.submit(
                         () -> blocked.readScriptProperty(context, wizard, "/@coordination"));
                 assertTrue(entered.await(5, TimeUnit.SECONDS));
                 Future<List<String>> revoke = workers.submit(
@@ -1197,7 +1197,7 @@ public class ExperimentalWorldIntegrationTest {
         UUID visitor = objectId("Visitor");
         String grant = world.capabilityCommand(explorer, "propgrant", "me",
                 "write * tree /_data").getFirst().split(": ")[1];
-        ExperimentalAuthorization auth = new ExperimentalAuthorization();
+        DatabaseAuthorization auth = new DatabaseAuthorization();
         assertTrue(auth.allowsProperty(admin, visitor, explorer, "/_data/item", "set_property"));
         assertFalse(auth.allowsProperty(admin, visitor, explorer, "/_data/@private", "set_property"));
         assertFalse(auth.allowsProperty(admin, visitor, explorer, "/_data/~protected", "set_property"));
@@ -1255,7 +1255,7 @@ public class ExperimentalWorldIntegrationTest {
         assertTrue(missingAudit.getMessage().contains("Missing capability audit"));
         execute(admin, resource("/db/legacy/capability-audit-migration.sql"));
         world.verify();
-        assertTrue(new ExperimentalAuthorization().allowsProperty(admin, actor(), objectId("Wizard"),
+        assertTrue(new DatabaseAuthorization().allowsProperty(admin, actor(), objectId("Wizard"),
                 "/@old", "read_property"));
         assertTrue(world.capabilityCommand(objectId("Wizard"), "propdelegations", "Wizard", "").stream()
                 .anyMatch(line -> line.contains("/_old")));
@@ -1304,7 +1304,7 @@ public class ExperimentalWorldIntegrationTest {
         world.scriptCommand(explorer, "publish", "#" + script, "");
         ExecutionContext context = world.startScript(wizard, script, null);
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(nativeLibrary));
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(nativeLibrary));
         assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context));
@@ -1374,7 +1374,7 @@ public class ExperimentalWorldIntegrationTest {
             group = rows.getObject(1, UUID.class);
             thing = rows.getObject(2, UUID.class);
         }
-        ExperimentalAuthorization authorization = new ExperimentalAuthorization();
+        DatabaseAuthorization authorization = new DatabaseAuthorization();
         assertTrue(authorization.allowsProperty(admin, group, thing, "/.private", "read_property"));
         assertTrue(authorization.allowsProperty(admin, group, thing, "/.private", "set_property"));
         assertFalse(authorization.allowsProperty(admin, member, thing, "/.private", "read_property"));
@@ -1509,19 +1509,19 @@ public class ExperimentalWorldIntegrationTest {
         ExecutionContext context = world.startScript(wizard, script, target);
         assertEquals(target, context.process().trigger());
         assertEquals(groupA, context.frame().principal());
-        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.STRING, "group secret"),
+        assertEquals(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.STRING, "group secret"),
                 world.readScriptProperty(context, target, "//_secret/").orElseThrow());
-        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.INTEGER, "9223372036854775807"),
+        assertEquals(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.INTEGER, "9223372036854775807"),
                 world.readScriptProperty(context, target, "/integer").orElseThrow());
-        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.FLOAT, "1.5"),
+        assertEquals(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.FLOAT, "1.5"),
                 world.readScriptProperty(context, target, "/float").orElseThrow());
-        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.BOOLEAN, "false"),
+        assertEquals(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.BOOLEAN, "false"),
                 world.readScriptProperty(context, target, "/bool").orElseThrow());
-        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.REFERENCE, wizard.toString()),
+        assertEquals(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.REFERENCE, wizard.toString()),
                 world.readScriptProperty(context, target, "/ref").orElseThrow());
-        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.ARRAY, "[1, 2]"),
+        assertEquals(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.ARRAY, "[1, 2]"),
                 world.readScriptProperty(context, target, "/array").orElseThrow());
-        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.DICTIONARY, "{\"a\": 1}"),
+        assertEquals(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.DICTIONARY, "{\"a\": 1}"),
                 world.readScriptProperty(context, target, "/dict").orElseThrow());
         assertTrue(world.readScriptProperty(context, target, "/missing").isEmpty());
         assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(context, wizard, "/_secret"));
@@ -1665,10 +1665,10 @@ public class ExperimentalWorldIntegrationTest {
         ExecutionContext pinned = world.startScript(wizard, script, null);
         world.build(wizard, "@open", "lua-run=" + reference("LuaExit"));
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(library));
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         enabled.verify();
-        ExperimentalWorld disabled = new ExperimentalWorld(database, new ExperimentalAuthorization());
+        DatabaseWorld disabled = new DatabaseWorld(database, new DatabaseAuthorization());
         assertEquals(World.MoveResult.UNAVAILABLE, disabled.move(wizard, "lua-run").result());
         assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "owner value\n", ""),
                 enabled.move(explorer, "lua-run"));
@@ -1735,7 +1735,7 @@ public class ExperimentalWorldIntegrationTest {
         world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
         world.scriptCommand(explorer, "publish", "#" + script, "");
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(library));
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
         ExecutionContext context = world.startScript(wizard, script, null);
@@ -1747,7 +1747,7 @@ public class ExperimentalWorldIntegrationTest {
                 INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
                   VALUES ('%s', '/_weather', 'STRING', '');
                 """.formatted(start));
-        ExperimentalWorld.EnvironmentProperty nearest = enabled.readScriptEnvironmentProperty(context,
+        DatabaseWorld.EnvironmentProperty nearest = enabled.readScriptEnvironmentProperty(context,
                 start, "/_weather").orElseThrow();
         assertEquals(start, nearest.source());
         assertEquals("", nearest.property().value());
@@ -1828,12 +1828,12 @@ public class ExperimentalWorldIntegrationTest {
         world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
         world.scriptCommand(explorer, "publish", "#" + script, "");
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 30, Path.of(library));
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         ExecutionContext context = enabled.startScript(wizard, script, null);
         LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
         assertEquals("ok\n", runtime.execute(context).standard());
-        assertEquals(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.STRING, "child"),
+        assertEquals(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.STRING, "child"),
                 world.readScriptProperty(context, explorer, "/tree/child").orElseThrow());
     }
 
@@ -1901,7 +1901,7 @@ public class ExperimentalWorldIntegrationTest {
         world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
         world.scriptCommand(explorer, "publish", "#" + script, "");
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 30, Path.of(library));
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         ExecutionContext context = enabled.startScript(wizard, script, null);
         LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
@@ -1913,11 +1913,11 @@ public class ExperimentalWorldIntegrationTest {
                 return !action.equals("read_property");
             }
         };
-        ExperimentalWorld denied = new ExperimentalWorld(database, writeOnly);
+        DatabaseWorld denied = new DatabaseWorld(database, writeOnly);
         assertThrows(ScriptPermissionException.class, () -> denied.updateScriptProperty(context, explorer, "/counter",
-                ExperimentalWorld.AtomicPropertyOperation.INCREMENT, PropertyCommand.Type.INTEGER, "1"));
+                DatabaseWorld.AtomicPropertyOperation.INCREMENT, PropertyCommand.Type.INTEGER, "1"));
         assertThrows(ScriptPermissionException.class, () -> denied.updateScriptProperty(context, explorer, "/array",
-                ExperimentalWorld.AtomicPropertyOperation.ARRAY_APPEND, PropertyCommand.Type.ARRAY, "[1]"));
+                DatabaseWorld.AtomicPropertyOperation.ARRAY_APPEND, PropertyCommand.Type.ARRAY, "[1]"));
         assertEquals("-2", world.readScriptProperty(context, explorer, "/counter").orElseThrow().value());
         WorldAuthorization readOnly = new WorldAuthorization() {
             public boolean allows(UUID actor, UUID target, String action) { return true; }
@@ -1925,11 +1925,11 @@ public class ExperimentalWorldIntegrationTest {
                 return action.equals("read_property");
             }
         };
-        ExperimentalWorld noWrite = new ExperimentalWorld(database, readOnly);
+        DatabaseWorld noWrite = new DatabaseWorld(database, readOnly);
         assertThrows(ScriptPermissionException.class, () -> noWrite.updateScriptProperty(context, explorer, "/absent",
-                ExperimentalWorld.AtomicPropertyOperation.INCREMENT, PropertyCommand.Type.INTEGER, "1"));
+                DatabaseWorld.AtomicPropertyOperation.INCREMENT, PropertyCommand.Type.INTEGER, "1"));
         assertThrows(ScriptPermissionException.class, () -> noWrite.updateScriptProperty(context, explorer, "/absent",
-                ExperimentalWorld.AtomicPropertyOperation.ARRAY_APPEND, PropertyCommand.Type.ARRAY, "[1]"));
+                DatabaseWorld.AtomicPropertyOperation.ARRAY_APPEND, PropertyCommand.Type.ARRAY, "[1]"));
         assertTrue(world.readScriptProperty(context, explorer, "/absent").isEmpty());
     }
 
@@ -1947,10 +1947,10 @@ public class ExperimentalWorldIntegrationTest {
             insert.executeUpdate();
         }
         assertEquals("2", world.updateScriptProperty(context, explorer, "/large-array",
-                ExperimentalWorld.AtomicPropertyOperation.ARRAY_APPEND, PropertyCommand.Type.ARRAY, "[1]").value());
-        assertThrows(ExperimentalWorld.PropertySizeException.class,
+                DatabaseWorld.AtomicPropertyOperation.ARRAY_APPEND, PropertyCommand.Type.ARRAY, "[1]").value());
+        assertThrows(DatabaseWorld.PropertySizeException.class,
                 () -> world.updateScriptProperty(context, explorer, "/large-array",
-                        ExperimentalWorld.AtomicPropertyOperation.ARRAY_APPEND, PropertyCommand.Type.ARRAY, "[2]"));
+                        DatabaseWorld.AtomicPropertyOperation.ARRAY_APPEND, PropertyCommand.Type.ARRAY, "[2]"));
         try (PreparedStatement query = admin.prepareStatement("""
                 SELECT octet_length(prop_json::text), jsonb_array_length(prop_json)
                 FROM object_properties WHERE object_id=? AND prop_path='/large-array'
@@ -1978,9 +1978,9 @@ public class ExperimentalWorldIntegrationTest {
                     start.await();
                     for (int n = 0; n < 10; n++) {
                         world.updateScriptProperty(context, explorer, "/counter-concurrent",
-                                ExperimentalWorld.AtomicPropertyOperation.INCREMENT, PropertyCommand.Type.INTEGER, "1");
+                                DatabaseWorld.AtomicPropertyOperation.INCREMENT, PropertyCommand.Type.INTEGER, "1");
                         world.updateScriptProperty(context, explorer, "/array-concurrent",
-                                ExperimentalWorld.AtomicPropertyOperation.ARRAY_APPEND, PropertyCommand.Type.ARRAY, "[1]");
+                                DatabaseWorld.AtomicPropertyOperation.ARRAY_APPEND, PropertyCommand.Type.ARRAY, "[1]");
                     }
                     return null;
                 }));
@@ -2041,7 +2041,7 @@ public class ExperimentalWorldIntegrationTest {
         world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
         world.scriptCommand(explorer, "publish", "#" + script, "");
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 30, Path.of(library));
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         ExecutionContext context = enabled.startScript(wizard, script, null);
         LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
@@ -2086,7 +2086,7 @@ public class ExperimentalWorldIntegrationTest {
                         gender.executeUpdate();
                         for (int i = 0; i < forms.length; i++) {
                             assertEquals(alias + " " + "sopar".charAt(i), forms[i],
-                                    ExperimentalPronouns.resolve(admin, wizard, false, "sopar".substring(i, i + 1)));
+                                    PronounService.resolve(admin, wizard, false, "sopar".substring(i, i + 1)));
                         }
                     }
                 }
@@ -2143,7 +2143,7 @@ public class ExperimentalWorldIntegrationTest {
                     65537 - octet_length(jsonb_build_array('*::a,b,c,d,')::text)))
                 WHERE prop_path='/_pronoun_defaults'
                 """);
-        assertThrows(ExperimentalPronouns.Limit.class, () -> world.scriptPronoun(context, explorer, false, "s"));
+        assertThrows(PronounService.Limit.class, () -> world.scriptPronoun(context, explorer, false, "s"));
         execute(admin, """
                 UPDATE object_properties SET prop_json=(
                   SELECT jsonb_agg('alias' || n || '::a,b,c,d,e')
@@ -2155,7 +2155,7 @@ public class ExperimentalWorldIntegrationTest {
                 UPDATE object_properties SET prop_json=prop_json || '["extra::a,b,c,d,e"]'::jsonb
                 WHERE prop_path='/_pronoun_defaults'
                 """);
-        assertThrows(ExperimentalPronouns.Limit.class, () -> world.scriptPronoun(context, explorer, false, "s"));
+        assertThrows(PronounService.Limit.class, () -> world.scriptPronoun(context, explorer, false, "s"));
         execute(admin, """
                 UPDATE object_properties SET prop_type='STRING', prop_json=NULL, prop_text='invalid'
                 WHERE prop_path='/_pronoun_defaults'
@@ -2169,14 +2169,14 @@ public class ExperimentalWorldIntegrationTest {
         }
         world.changeProperty(explorer, PropertyCommand.parse("me=%s:" + "é".repeat(32768), false));
         assertEquals(65536, world.scriptPronoun(context, explorer, false, "s").getBytes(StandardCharsets.UTF_8).length);
-        assertThrows(ExperimentalPronouns.Limit.class,
+        assertThrows(PronounService.Limit.class,
                 () -> world.scriptPronoun(context, explorer, true, "%sx"));
         world.changeProperty(explorer, PropertyCommand.parse("me=%s:" + "x".repeat(40000), false));
         assertEquals(40000, world.scriptPronoun(context, explorer, false, "s").length());
-        assertThrows(ExperimentalPronouns.Limit.class,
+        assertThrows(PronounService.Limit.class,
                 () -> world.scriptPronoun(context, explorer, true, "%s%s"));
         assertEquals(65536, world.scriptPronoun(context, explorer, true, "x".repeat(65536)).length());
-        assertThrows(ExperimentalPronouns.Limit.class,
+        assertThrows(PronounService.Limit.class,
                 () -> world.scriptPronoun(context, explorer, true, "x".repeat(65537)));
     }
 
@@ -2271,7 +2271,7 @@ public class ExperimentalWorldIntegrationTest {
         world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
         world.scriptCommand(explorer, "publish", "#" + script, "");
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 30, Path.of(library));
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         ExecutionContext context = enabled.startScript(wizard, script, null);
         LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
@@ -2361,7 +2361,7 @@ public class ExperimentalWorldIntegrationTest {
                     try {
                         world.transferScriptProperties(context, explorer, explorer, "/race", "/race-copy", false, false);
                         return true;
-                    } catch (ExperimentalPropertyTransfers.Conflict expected) {
+                    } catch (PropertyTransfers.Conflict expected) {
                         return false;
                     }
                 }));
@@ -2432,7 +2432,7 @@ public class ExperimentalWorldIntegrationTest {
         world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
         world.scriptCommand(explorer, "publish", "#" + script, "");
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 30, Path.of(library));
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
         ExecutionContext context = enabled.startScript(wizard, script, null);
@@ -2461,8 +2461,8 @@ public class ExperimentalWorldIntegrationTest {
                 return (path.equals("/bulk") || path.startsWith("/bulk/")) && !path.contains("/_");
             }
         };
-        ExperimentalWorld limited = new ExperimentalWorld(database, filtering);
-        var operation = ExperimentalPropertyDirectories.Operation.LIST_DIR;
+        DatabaseWorld limited = new DatabaseWorld(database, filtering);
+        var operation = PropertyDirectories.Operation.LIST_DIR;
         assertEquals(4096, limited.queryScriptPropertyDirectory(context, explorer, operation, "/bulk", "*").paths().size());
         execute(admin, """
                 INSERT INTO object_properties(object_id, prop_path, prop_type, prop_text)
@@ -2489,8 +2489,8 @@ public class ExperimentalWorldIntegrationTest {
                 return path.startsWith("/long/");
             }
         };
-        ExperimentalWorld longLimited = new ExperimentalWorld(database, longOnly);
-        var find = ExperimentalPropertyDirectories.Operation.FIND;
+        DatabaseWorld longLimited = new DatabaseWorld(database, longOnly);
+        var find = PropertyDirectories.Operation.FIND;
         assertTrue(longLimited.queryScriptPropertyDirectory(context, explorer, find, "/absent", "").paths().isEmpty());
         execute(admin, """
                 INSERT INTO object_properties(object_id, prop_path, prop_type, prop_text)
@@ -2522,7 +2522,7 @@ public class ExperimentalWorldIntegrationTest {
         world.scriptCommand(explorer, "publish", "#" + script, "");
         ExecutionContext context = world.startScript(wizard, script, null);
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(nativeLibrary));
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(nativeLibrary));
         assertEquals("parsed\n", runtime.execute(context).standard());
@@ -2570,7 +2570,7 @@ public class ExperimentalWorldIntegrationTest {
         world.scriptCommand(explorer, "publish", "#" + script, "");
         ExecutionContext context = world.startScript(wizard, script, null);
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(nativeLibrary));
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(nativeLibrary));
         assertTrue(assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context))
@@ -2595,7 +2595,7 @@ public class ExperimentalWorldIntegrationTest {
         world.capabilityCommand(wizard, "grant", "Explorer", "script.approve_library global");
         world.capabilityCommand(explorer, "objectgrant", "#" + inner, "script.approved_library *");
         assertEquals("first\n", runtime.execute(context).standard());
-        ExperimentalWorld deniedApproval = new ExperimentalWorld(database, (subject, target, action) -> true);
+        DatabaseWorld deniedApproval = new DatabaseWorld(database, (subject, target, action) -> true);
         assertTrue(deniedApproval.readLuaLibrary(context, inner).isEmpty());
         assertTrue(deniedApproval.readLuaLibrary(context, script).isPresent());
         world.saveScript(wizard, inner, World.ScriptLanguage.LUA, "return 'second'");
@@ -2650,7 +2650,7 @@ public class ExperimentalWorldIntegrationTest {
                 DELETE FROM capability_definitions
                   WHERE name IN ('script.approve_library', 'script.approved_library');
                 """);
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(),
                 new ServerConfig.ScriptConfig(1, 10, Path.of(nativeLibrary)));
         assertTrue(assertThrows(SQLException.class, enabled::verify).getMessage()
@@ -2695,7 +2695,7 @@ public class ExperimentalWorldIntegrationTest {
         String source = world.openScript(explorer, "#" + script).source().replace("TRIGGER", trigger.toString());
         world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
         world.scriptCommand(explorer, "publish", "#" + script, "");
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(2, 10, Path.of(library)));
         assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "  CoNtExT extra\tCoNtExT\textra\tfalse\tfalse\n", ""),
                 enabled.move(wizard, "CoNtExT extra", false, new World.CommandInput("  CoNtExT extra", false, false)));
@@ -2721,7 +2721,7 @@ public class ExperimentalWorldIntegrationTest {
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(1, 2, Path.of(library));
-        ExperimentalWorld enabled = new ExperimentalWorld(database, blockingPropertyAuthorization(entered, release),
+        DatabaseWorld enabled = new DatabaseWorld(database, blockingPropertyAuthorization(entered, release),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         ScriptExecutionCoordinator coordinator = new ScriptExecutionCoordinator(config);
         LuaRuntime luaRuntime = new LuaRuntime(enabled, coordinator, Path.of(library));
@@ -2761,7 +2761,7 @@ public class ExperimentalWorldIntegrationTest {
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         UUID script = publishJavaScript("LuaLimits", wizard, wizard, "").frame().revision().script();
         world.build(wizard, "@open", "lua-limits=" + reference("LuaLimits"));
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(2, 10, Path.of(library)));
         for (String source : List.of("while true do end", "print(string.rep('x', 16384))",
                 "string.find(string.rep('a', 20000), '(.-)%$')")) {
@@ -2784,7 +2784,7 @@ public class ExperimentalWorldIntegrationTest {
         assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
         execute(admin, "ALTER TYPE script_language_enum RENAME TO original_script_language_enum");
         execute(admin, "CREATE TYPE script_language_enum AS ENUM ('JS', 'MUF', 'MPI')");
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(1, 10, Path.of(library)));
         SQLException failure = assertThrows(SQLException.class, enabled::verify);
         assertTrue(failure.getMessage().contains("Missing Lua language"));
@@ -2803,7 +2803,7 @@ public class ExperimentalWorldIntegrationTest {
         String library = System.getProperty("tinymire.lua.testLibrary");
         assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
         loadFixture();
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(2, 10, Path.of(library)));
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), enabled);
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -2876,7 +2876,7 @@ public class ExperimentalWorldIntegrationTest {
                 """);
         world.scriptCommand(wizard, "publish", "#" + script, "");
         world.build(wizard, "@open", "interactive=" + reference("InteractiveLua"));
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(1, 1, Path.of(library)));
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), enabled);
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -3017,7 +3017,7 @@ public class ExperimentalWorldIntegrationTest {
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(1, 2);
-        ExperimentalWorld isolated = new ExperimentalWorld(database, blockingPropertyAuthorization(entered, release),
+        DatabaseWorld isolated = new DatabaseWorld(database, blockingPropertyAuthorization(entered, release),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         JavaScriptRuntime runtime = new JavaScriptRuntime(isolated, config);
         try (var workers = Executors.newSingleThreadExecutor()) {
@@ -3060,7 +3060,7 @@ public class ExperimentalWorldIntegrationTest {
         world.build(wizard, "@open", "timeout=" + reference("TimeoutExit"));
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        ExperimentalWorld isolated = new ExperimentalWorld(database, blockingPropertyAuthorization(entered, release),
+        DatabaseWorld isolated = new DatabaseWorld(database, blockingPropertyAuthorization(entered, release),
                 ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(1, 2));
         try (var workers = Executors.newSingleThreadExecutor()) {
             try {
@@ -3096,7 +3096,7 @@ public class ExperimentalWorldIntegrationTest {
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(1, 10);
-        ExperimentalWorld isolated = new ExperimentalWorld(database, blockingPropertyAuthorization(entered, release),
+        DatabaseWorld isolated = new DatabaseWorld(database, blockingPropertyAuthorization(entered, release),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         JavaScriptRuntime runtime = new JavaScriptRuntime(isolated, config);
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -3142,7 +3142,7 @@ public class ExperimentalWorldIntegrationTest {
         loadFixture();
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         ExecutionContext context = publishJavaScript("LockScript", wizard, wizard, "");
-        ExperimentalWorld limited = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld limited = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(1, 2));
         admin.setAutoCommit(false);
         try (var workers = Executors.newSingleThreadExecutor()) {
@@ -3172,7 +3172,7 @@ public class ExperimentalWorldIntegrationTest {
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         world.changeProperty(wizard, PropertyCommand.parse("me=/public:value", false));
         ExecutionContext context = publishJavaScript("StatementTimeoutScript", wizard, wizard, "");
-        ExperimentalWorld limited = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld limited = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), new ServerConfig.ScriptConfig(1, 6));
         execute(admin, """
             ALTER TABLE object_properties RENAME TO timeout_test_properties;
@@ -3326,7 +3326,7 @@ public class ExperimentalWorldIntegrationTest {
         UUID exit = objectId("lua-delegated");
         world.scriptCommand(wizard, "authority", "#" + exit, "exit-owner");
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(nativeLibrary));
-        ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "denied\n", ""),
                 enabled.move(explorer, "lua-delegated"));
@@ -3698,7 +3698,7 @@ public class ExperimentalWorldIntegrationTest {
     public void ipBlockRejectsNewAndExistingLoginAttemptsButKeepsAuthenticatedSessions() throws Exception {
         loadFixture();
         ServerConfig.AuthenticationConfig auth = new ServerConfig.AuthenticationConfig(2, 600, 900, 2, false);
-        ExperimentalWorld authenticatedWorld = new ExperimentalWorld(database, new ExperimentalAuthorization(), auth);
+        DatabaseWorld authenticatedWorld = new DatabaseWorld(database, new DatabaseAuthorization(), auth);
         MudServer server = new MudServer(new ServerConfig(List.of(
                 new ServerConfig.ListenerConfig("local", "127.0.0.1", 0, null)), 4, auth), authenticatedWorld);
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -3875,8 +3875,8 @@ public class ExperimentalWorldIntegrationTest {
             [matchers]
             m = r.act == p.act
             """));
-        ExperimentalAuthorization authorization = new ExperimentalAuthorization(enforcer);
-        ExperimentalWorld policyWorld = new ExperimentalWorld(database, authorization);
+        DatabaseAuthorization authorization = new DatabaseAuthorization(enforcer);
+        DatabaseWorld policyWorld = new DatabaseWorld(database, authorization);
         for (String action : List.of("catalog", "grant", "revoke", "list", "check")) {
             String subject = action.equals("catalog") ? "" : "me";
             assertThrowsScriptError(() -> policyWorld.capabilityCommand(wizard, action, subject,
@@ -3997,7 +3997,7 @@ public class ExperimentalWorldIntegrationTest {
                 world.scriptCommand(actor, "show", "demo", reference));
         assertThrowsScriptError(() -> world.scriptCommand(actor, "drop", "demo", reference), "currently published");
         world.scriptCommand(actor, "drop", "demo", "v2");
-        ExperimentalWorld denied = new ExperimentalWorld(database, (a, t, action) -> false);
+        DatabaseWorld denied = new DatabaseWorld(database, (a, t, action) -> false);
         assertThrowsScriptError(() -> denied.openScript(actor, "demo"), "Permission denied");
     }
 
@@ -4060,7 +4060,7 @@ public class ExperimentalWorldIntegrationTest {
     public void luaPublicationRequiresEnabledCompiler() throws Exception {
         loadFixture();
         grantFixtureWizard();
-        ExperimentalWorld disabled = new ExperimentalWorld(database, new ExperimentalAuthorization());
+        DatabaseWorld disabled = new DatabaseWorld(database, new DatabaseAuthorization());
         UUID actor = actor();
         disabled.scriptCommand(actor, "create", "demo", "JS");
         World.ScriptDraft draft = disabled.openScript(actor, "demo");
@@ -4192,28 +4192,28 @@ public class ExperimentalWorldIntegrationTest {
     @Test
     public void refusesInvalidAmbiguousAndDeniedMovesWithoutChangingLocation() throws Exception {
         loadFixture();
-        assertEquals(ExperimentalWorld.MoveResult.NOT_FOUND, world.move(actor(), "unknown").result());
-        ExperimentalWorld denied = new ExperimentalWorld(database, (actor, target, action) -> false);
-        assertEquals(ExperimentalWorld.MoveResult.DENIED, denied.move(actor(), "north").result());
+        assertEquals(DatabaseWorld.MoveResult.NOT_FOUND, world.move(actor(), "unknown").result());
+        DatabaseWorld denied = new DatabaseWorld(database, (actor, target, action) -> false);
+        assertEquals(DatabaseWorld.MoveResult.DENIED, denied.move(actor(), "north").result());
         assertEquals("Start/Limbo", world.look(actor()).name());
         execute(admin, "DELETE FROM exit_links WHERE exit_id=(SELECT id FROM objects WHERE name='north')");
-        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor(), "north").result());
+        assertEquals(DatabaseWorld.MoveResult.UNAVAILABLE, world.move(actor(), "north").result());
         execute(admin, """
             INSERT INTO exit_links (exit_id, destination_kind, link_order)
             SELECT id, 'HOME', 0 FROM objects WHERE name='north';
             INSERT INTO exit_links (exit_id, destination_kind, link_order)
             SELECT id, 'HOME', 1 FROM objects WHERE name='north';
             """);
-        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor(), "north").result());
+        assertEquals(DatabaseWorld.MoveResult.UNAVAILABLE, world.move(actor(), "north").result());
         execute(admin, "DELETE FROM exit_links WHERE link_order=1");
-        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(actor(), "north").result());
+        assertEquals(DatabaseWorld.MoveResult.MOVED, world.move(actor(), "north").result());
         assertEquals("Start/Limbo", world.look(actor()).name());
         execute(admin, """
             UPDATE exit_links SET destination_kind='OBJECT',
                 destination_id=(SELECT id FROM objects WHERE name='Wizard')
             WHERE exit_id=(SELECT id FROM objects WHERE name='north');
             """);
-        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor(), "north").result());
+        assertEquals(DatabaseWorld.MoveResult.UNAVAILABLE, world.move(actor(), "north").result());
         assertEquals("Start/Limbo", world.look(actor()).name());
         execute(admin, """
             BEGIN;
@@ -4223,7 +4223,7 @@ public class ExperimentalWorldIntegrationTest {
             SELECT id FROM objects WHERE name='north' AND id NOT IN (SELECT object_id FROM exits);
             COMMIT;
             """);
-        assertEquals(ExperimentalWorld.MoveResult.AMBIGUOUS, world.move(actor(), "north").result());
+        assertEquals(DatabaseWorld.MoveResult.AMBIGUOUS, world.move(actor(), "north").result());
         assertEquals(List.of("I don't know which one you mean."), world.examine(actor(), "north", ""));
         assertEquals("Start/Limbo", world.look(actor()).name());
     }
@@ -4331,17 +4331,17 @@ public class ExperimentalWorldIntegrationTest {
             INSERT INTO exit_links (exit_id, destination_kind, destination_id, link_order)
             SELECT id, 'OBJECT', '%s', 0 FROM objects WHERE name='north' AND location_id='%s';
             """.formatted(wizard, global, global, lost, global));
-        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(explorer, "north").result());
+        assertEquals(DatabaseWorld.MoveResult.MOVED, world.move(explorer, "north").result());
         assertEquals("Garden", world.look(explorer).name());
 
         execute(admin, "UPDATE objects SET location_id='" + start + "' WHERE id='" + explorer + "'");
         grantCapability(objectId("north", "Global Environment"), "exit.dispatch_priority");
-        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(explorer, "north").result());
+        assertEquals(DatabaseWorld.MoveResult.MOVED, world.move(explorer, "north").result());
         assertEquals("Lost and Found", world.look(explorer).name());
 
         execute(admin, "UPDATE objects SET location_id='" + start + "' WHERE id='" + explorer + "'");
         grantCapability(objectId("north", "Start/Limbo"), "exit.dispatch_priority");
-        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(explorer, "north").result());
+        assertEquals(DatabaseWorld.MoveResult.MOVED, world.move(explorer, "north").result());
         assertEquals("Garden", world.look(explorer).name());
 
         execute(admin, """
@@ -4358,10 +4358,10 @@ public class ExperimentalWorldIntegrationTest {
             INSERT INTO exit_links (exit_id, destination_kind, destination_id, link_order)
             SELECT id, 'OBJECT', '%s', 0 FROM objects WHERE name='world' AND location_id='%s';
             """.formatted(wizard, start, start, lost, start, wizard, global, global, lost, global));
-        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(explorer, "inherited").result());
+        assertEquals(DatabaseWorld.MoveResult.MOVED, world.move(explorer, "inherited").result());
         assertEquals("Lost and Found", world.look(explorer).name());
         execute(admin, "UPDATE objects SET location_id='" + start + "' WHERE id='" + explorer + "'");
-        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(explorer, "world").result());
+        assertEquals(DatabaseWorld.MoveResult.MOVED, world.move(explorer, "world").result());
         assertEquals("Lost and Found", world.look(explorer).name());
 
         execute(admin, "UPDATE objects SET location_id='" + start + "' WHERE id='" + explorer + "'");
@@ -4384,9 +4384,9 @@ public class ExperimentalWorldIntegrationTest {
                 SELECT 1 FROM exit_links link WHERE link.exit_id=objects.id);
             """.formatted(wizard, start, start, garden, start,
                     wizard, start, start, lost, start));
-        assertEquals(ExperimentalWorld.MoveResult.AMBIGUOUS, world.move(explorer, "twist").result());
+        assertEquals(DatabaseWorld.MoveResult.AMBIGUOUS, world.move(explorer, "twist").result());
         grantCapability(start, "room.randomize_exit_ambiguity");
-        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(explorer, "twist").result());
+        assertEquals(DatabaseWorld.MoveResult.MOVED, world.move(explorer, "twist").result());
         assertTrue(List.of("Garden", "Lost and Found").contains(world.look(explorer).name()));
     }
 
@@ -4645,7 +4645,7 @@ public class ExperimentalWorldIntegrationTest {
         service.notify(actor, wizard, "Offline notification");
         assertEquals(2, other.size());
 
-        ExperimentalWorld restricted = new ExperimentalWorld(database, (subject, target, action) ->
+        DatabaseWorld restricted = new DatabaseWorld(database, (subject, target, action) ->
                 !action.equals("notify") && (!action.equals("receive_room_message") || !target.equals(wizard)));
         MessagingService filtered = new MessagingService(restricted);
         filtered.register(actor, senderSession);
@@ -4660,7 +4660,7 @@ public class ExperimentalWorldIntegrationTest {
             assertEquals("Permission denied.", expected.getMessage());
         }
         assertEquals(2, other.size());
-        ExperimentalWorld receiveDenied = new ExperimentalWorld(database,
+        DatabaseWorld receiveDenied = new DatabaseWorld(database,
                 (subject, target, action) -> !action.equals("receive_notification"));
         try {
             new MessagingService(receiveDenied).notify(actor, wizard, "Denied");
@@ -4668,7 +4668,7 @@ public class ExperimentalWorldIntegrationTest {
         } catch (IllegalArgumentException expected) {
             assertEquals("Permission denied.", expected.getMessage());
         }
-        ExperimentalWorld denied = new ExperimentalWorld(database,
+        DatabaseWorld denied = new DatabaseWorld(database,
                 (subject, target, action) -> !action.equals("send_room_message"));
         try {
             new MessagingService(denied).room(actor, new MessagingService.Text("You wave.", "Explorer waves."));
@@ -4695,7 +4695,7 @@ public class ExperimentalWorldIntegrationTest {
                 return false;
             }
         };
-        ExperimentalWorld denied = new ExperimentalWorld(database, policy);
+        DatabaseWorld denied = new DatabaseWorld(database, policy);
         for (String input : List.of("here=foo:value", "here=foo:", "here=:clear")) {
             assertEquals("Permission denied.", denied.changeProperty(actor, PropertyCommand.parse(input, false)));
         }
@@ -4724,7 +4724,7 @@ public class ExperimentalWorldIntegrationTest {
         assertEquals(world.examine(actor, action, ""), world.examine(actor, "p", ""));
 
         assertTrue(world.build(actor, "@open", "workshop;ws=" + room).contains("Exit created:"));
-        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(actor, "ws").result());
+        assertEquals(DatabaseWorld.MoveResult.MOVED, world.move(actor, "ws").result());
         assertEquals("Workshop", world.look(actor).name());
         assertEquals("Teleported.", world.build(actor, "@teleport", "HOME"));
         assertEquals("Start/Limbo", world.look(actor).name());
@@ -4757,10 +4757,10 @@ public class ExperimentalWorldIntegrationTest {
         assertTrue(details.stream().anyMatch(line -> line.contains("Start/Limbo(#1RAL)")));
         assertTrue(details.stream().anyMatch(line -> line.contains("Container(")));
         assertTrue(details.stream().anyMatch(line -> line.contains("HOME")));
-        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor, "multi").result());
+        assertEquals(DatabaseWorld.MoveResult.UNAVAILABLE, world.move(actor, "multi").result());
         assertEquals("Exit unlinked.", world.build(actor, "@unlink", multi));
         assertEquals("Exit linked.", world.build(actor, "@link", multi + "=" + box));
-        assertEquals(ExperimentalWorld.MoveResult.UNAVAILABLE, world.move(actor, "multi").result());
+        assertEquals(DatabaseWorld.MoveResult.UNAVAILABLE, world.move(actor, "multi").result());
         world.build(actor, "@open", "first");
         world.build(actor, "@open", "second");
         String first = reference("first");
@@ -4788,7 +4788,7 @@ public class ExperimentalWorldIntegrationTest {
         world.build(actor, "@dig", "Sibling");
         assertTrue(world.examine(actor, reference("Sibling"), "").get(0).contains("Parent: Garden(#5RA)"));
         world.build(actor, "@open", "return;r=HOME");
-        assertEquals(ExperimentalWorld.MoveResult.MOVED, world.move(actor, "r").result());
+        assertEquals(DatabaseWorld.MoveResult.MOVED, world.move(actor, "r").result());
         assertEquals("Start/Limbo", world.look(actor).name());
         world.build(actor, "@teleport", inside + "=HOME");
         assertTrue(world.examine(actor, inside, "").get(0).contains("Parent: Global Environment(#0R)"));
@@ -4798,7 +4798,7 @@ public class ExperimentalWorldIntegrationTest {
     public void buildingChecksAuthorizationAndRollsBackNewExit() throws Exception {
         loadFixture();
         UUID actor = actor();
-        ExperimentalWorld denied = new ExperimentalWorld(database,
+        DatabaseWorld denied = new DatabaseWorld(database,
                 (subject, target, action) -> !action.equals("link"));
         try {
             denied.build(actor, "@open", "denied=here");
@@ -5031,7 +5031,7 @@ public class ExperimentalWorldIntegrationTest {
         assertEquals(List.of("str /both/:parent value", "1 property listed."),
                 world.examine(actor(), "#1", "/both"));
         assertEquals(List.of("0 properties listed."), world.examine(actor(), "#1", "/nope/**"));
-        ExperimentalWorld denied = new ExperimentalWorld(database, (actor, target, action) -> false);
+        DatabaseWorld denied = new DatabaseWorld(database, (actor, target, action) -> false);
         assertEquals(List.of("Permission denied."), denied.examine(actor(), "#1", "/**"));
     }
 
@@ -5128,7 +5128,7 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     private static WorldAuthorization blockingPropertyAuthorization(CountDownLatch entered, CountDownLatch release) {
-        ExperimentalAuthorization delegate = new ExperimentalAuthorization();
+        DatabaseAuthorization delegate = new DatabaseAuthorization();
         return new WorldAuthorization() {
             @Override
             public boolean allows(UUID actor, UUID target, String action) {
@@ -5270,7 +5270,7 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     private static String resource(String name) throws IOException {
-        try (InputStream input = ExperimentalWorldIntegrationTest.class.getResourceAsStream(name)) {
+        try (InputStream input = DatabaseWorldIntegrationTest.class.getResourceAsStream(name)) {
             if (input == null) {
                 throw new IOException("Missing resource " + name);
             }

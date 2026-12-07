@@ -6,12 +6,12 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.UUID;
 
-final class ExperimentalProperties {
-    private ExperimentalProperties() { }
+final class PropertyOperations {
+    private PropertyOperations() { }
 
     static String apply(Connection connection, UUID actor, PropertyCommand command,
             WorldAuthorization authorization) throws SQLException {
-        ExperimentalExamine.Target target = ExperimentalExamine.resolve(connection, actor, command.target());
+        ObjectExamination.Target target = ObjectExamination.resolve(connection, actor, command.target());
         if (target.error() != null) {
             return target.error();
         }
@@ -171,7 +171,7 @@ final class ExperimentalProperties {
         if (value.trim().isEmpty()) {
             throw new IllegalArgumentException("Specify an object reference.");
         }
-        ExperimentalExamine.Target target = ExperimentalExamine.resolve(connection, actor, value.trim());
+        ObjectExamination.Target target = ObjectExamination.resolve(connection, actor, value.trim());
         if (target.error() != null) {
             throw new IllegalArgumentException("Invalid reference: " + target.error());
         }

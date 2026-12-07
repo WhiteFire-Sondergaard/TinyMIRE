@@ -468,7 +468,7 @@ world and existing server tests:
 
 ```sh
 TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG="$PWD/database.test.properties" \
-  mvn -Dtest=ExperimentalWorldIntegrationTest,ServerConfigTest,MudServerTest test
+  mvn -Dtest=DatabaseWorldIntegrationTest,ServerConfigTest,MudServerTest test
 ```
 
 See [database](database.md) before applying the experimental schema or seed.

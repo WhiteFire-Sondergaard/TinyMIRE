@@ -16,13 +16,13 @@ public class ObjectNameTest {
         for (String name : List.of("north;!south", "north;room !trap", "north;;south")) {
             reject(name, true);
         }
-        assertEquals("box!trap", ExperimentalBuilding.validName("box!trap", false));
-        assertEquals("north;n", ExperimentalBuilding.validName("north;n", true));
+        assertEquals("box!trap", Building.validName("box!trap", false));
+        assertEquals("north;n", Building.validName("north;n", true));
     }
 
     private static void reject(String name, boolean aliases) {
         try {
-            ExperimentalBuilding.validName(name, aliases);
+            Building.validName(name, aliases);
             fail("Expected name to be rejected: " + name);
         } catch (IllegalArgumentException expected) {
             assertEquals("Invalid object name or exit alias.", expected.getMessage());

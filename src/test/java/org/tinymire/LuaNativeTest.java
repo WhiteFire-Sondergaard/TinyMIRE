@@ -328,8 +328,8 @@ public class LuaNativeTest {
         LuaNative.Result result = lua.execute(script, (id, path) -> {
             assertEquals(target, id);
             return switch (path) {
-                case "/first" -> Optional.of(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.STRING, "first"));
-                case "/unicode" -> Optional.of(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.STRING, "caf\u00e9"));
+                case "/first" -> Optional.of(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.STRING, "first"));
+                case "/unicode" -> Optional.of(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.STRING, "caf\u00e9"));
                 case "/missing" -> Optional.empty();
                 case "/denied" -> throw new ScriptPermissionException("denied");
                 case "/sql" -> throw new SQLException("synthetic database failure");
@@ -347,16 +347,16 @@ public class LuaNativeTest {
         AtomicInteger failures = new AtomicInteger();
         LuaNative.PropertyReader reader = new LuaNative.PropertyReader() {
             @Override
-            public Optional<ExperimentalWorld.ScriptProperty> read(UUID target, String path) {
+            public Optional<DatabaseWorld.ScriptProperty> read(UUID target, String path) {
                 return Optional.empty();
             }
 
             @Override
-            public Optional<ExperimentalWorld.EnvironmentProperty> readEnvironment(UUID target, String path)
+            public Optional<DatabaseWorld.EnvironmentProperty> readEnvironment(UUID target, String path)
                     throws SQLException {
                 return switch (path) {
-                    case "/found" -> Optional.of(new ExperimentalWorld.EnvironmentProperty(source,
-                            new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.BOOLEAN, "false")));
+                    case "/found" -> Optional.of(new DatabaseWorld.EnvironmentProperty(source,
+                            new DatabaseWorld.ScriptProperty(PropertyCommand.Type.BOOLEAN, "false")));
                     case "/missing" -> Optional.empty();
                     case "/denied" -> throw new ScriptPermissionException("denied");
                     default -> throw new SQLException("synthetic environment failure");
@@ -438,9 +438,9 @@ public class LuaNativeTest {
                     }
                     assertEquals(name.equals("library"), library);
                     return switch (name) {
-                        case "missing" -> new ExperimentalExamine.Target(null, "I don't see that here.");
-                        case "ambiguous" -> new ExperimentalExamine.Target(null, "I don't know which one you mean.");
-                        default -> new ExperimentalExamine.Target(id, null);
+                        case "missing" -> new ObjectExamination.Target(null, "I don't see that here.");
+                        case "ambiguous" -> new ObjectExamination.Target(null, "I don't know which one you mean.");
+                        default -> new ObjectExamination.Target(id, null);
                     };
                 });
         assertEquals(result.message(), LuaNative.OK, result.status());
@@ -461,12 +461,12 @@ public class LuaNativeTest {
                 assert(h:prop_read('/missing', false)==false)
                 """;
         LuaNative.Result result = lua.execute(script, (id, path) -> switch (path) {
-            case "/json" -> Optional.of(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.DICTIONARY,
+            case "/json" -> Optional.of(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.DICTIONARY,
                     "{\"emoji\":\"\\ud83d\\ude00\",\"ref\":\"#01234567-89AB-CDEF-0123-456789ABCDEF\","
                     + "\"nil_value\":null,\"integer\":-9223372036854775808,\"array\":[],\"object\":{}}"));
-            case "/overflow" -> Optional.of(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.ARRAY,
+            case "/overflow" -> Optional.of(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.ARRAY,
                     "[9223372036854775808]"));
-            case "/invalid_json" -> Optional.of(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.ARRAY,
+            case "/invalid_json" -> Optional.of(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.ARRAY,
                     "[\"\\ud800\"]"));
             default -> Optional.empty();
         }, lua.new Cancellation());
@@ -477,19 +477,19 @@ public class LuaNativeTest {
     public void directoryCallbacksPreservePathsAndSurfaceLimits() {
         LuaNative.PropertyReader reader = new LuaNative.PropertyReader() {
             @Override
-            public Optional<ExperimentalWorld.ScriptProperty> read(UUID target, String path) {
+            public Optional<DatabaseWorld.ScriptProperty> read(UUID target, String path) {
                 return Optional.empty();
             }
 
             @Override
-            public ExperimentalPropertyDirectories.Result directory(UUID target,
-                    ExperimentalPropertyDirectories.Operation operation, String path, String pattern) {
+            public PropertyDirectories.Result directory(UUID target,
+                    PropertyDirectories.Operation operation, String path, String pattern) {
                 if (path.equals("/limit")) throw new PropertyTree.LimitException();
                 if (path.equals("/invalid")) throw new IllegalArgumentException("Invalid path");
-                if (operation == ExperimentalPropertyDirectories.Operation.IS_DIR) {
-                    return new ExperimentalPropertyDirectories.Result(false, List.of());
+                if (operation == PropertyDirectories.Operation.IS_DIR) {
+                    return new PropertyDirectories.Result(false, List.of());
                 }
-                return new ExperimentalPropertyDirectories.Result(false, List.of("/a\nb", "/\u00e9"));
+                return new PropertyDirectories.Result(false, List.of("/a\nb", "/\u00e9"));
             }
         };
         LuaNative.Result result = lua.execute("""
@@ -540,7 +540,7 @@ public class LuaNativeTest {
                 """, (target, path) -> {
             assertEquals(UUID.fromString(id), target);
             assertEquals("/ok", path);
-            return Optional.of(new ExperimentalWorld.ScriptProperty(PropertyCommand.Type.STRING, "read"));
+            return Optional.of(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.STRING, "read"));
         }, lua.new Cancellation(), fields);
         assertEquals(result.message(), LuaNative.OK, result.status());
         assertEquals("ok\n", result.output());

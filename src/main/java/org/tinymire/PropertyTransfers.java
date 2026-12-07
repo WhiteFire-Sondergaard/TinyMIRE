@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-final class ExperimentalPropertyTransfers {
+final class PropertyTransfers {
     static final class Missing extends IllegalArgumentException { }
     static final class Conflict extends IllegalArgumentException { }
     private static final int MAX_VALUE_BYTES = 8 * 1024 * 1024;
@@ -20,7 +20,7 @@ final class ExperimentalPropertyTransfers {
 
     private record Mapping(String source, String destination) { }
 
-    private ExperimentalPropertyTransfers() { }
+    private PropertyTransfers() { }
 
     static int transfer(Connection connection, UUID principal, UUID source, UUID destination,
             String sourcePath, String destinationPath, boolean pattern, boolean move,
@@ -31,7 +31,7 @@ final class ExperimentalPropertyTransfers {
                 ? "/" : PropertyCommand.path(destinationPath);
         List<String> paths;
         if (pattern) {
-            paths = ExperimentalPropertyDirectories.findValues(connection, principal, source, sourcePath, authorization);
+            paths = PropertyDirectories.findValues(connection, principal, source, sourcePath, authorization);
         } else {
             String normalized = PropertyCommand.path(sourcePath);
             requirePermission(connection, principal, source, normalized, "read_property", authorization);
@@ -55,8 +55,8 @@ final class ExperimentalPropertyTransfers {
             checkPathLength(dest);
             sourceBytes += bytes(path);
             destinationBytes += bytes(dest);
-            if (sourceBytes > ExperimentalPropertyDirectories.MAX_PATH_BYTES
-                    || destinationBytes > ExperimentalPropertyDirectories.MAX_PATH_BYTES) {
+            if (sourceBytes > PropertyDirectories.MAX_PATH_BYTES
+                    || destinationBytes > PropertyDirectories.MAX_PATH_BYTES) {
                 throw new PropertyTree.LimitException();
             }
             if (move) requirePermission(connection, principal, source, path, "delete_property_value", authorization);

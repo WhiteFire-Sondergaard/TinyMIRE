@@ -11,17 +11,17 @@ import java.util.UUID;
 import org.casbin.jcasbin.main.Enforcer;
 import org.casbin.jcasbin.model.Model;
 
-final class ExperimentalAuthorization implements WorldAuthorization {
+final class DatabaseAuthorization implements WorldAuthorization {
     private final Enforcer enforcer;
 
     private record Facts(boolean active, boolean targetValid, boolean wizard, boolean manager,
             boolean owner, boolean member, boolean granted, boolean ownerManageable, boolean selfWizard) { }
 
-    ExperimentalAuthorization() {
+    DatabaseAuthorization() {
         this(createEnforcer());
     }
 
-    ExperimentalAuthorization(Enforcer enforcer) {
+    DatabaseAuthorization(Enforcer enforcer) {
         this.enforcer = Objects.requireNonNull(enforcer);
     }
 

@@ -456,7 +456,7 @@ final class PropertyGrants {
     private static UUID resolve(Connection connection, UUID actor, String text, Set<World.ObjectType> types)
             throws SQLException {
         if (text.isBlank()) throw new IllegalArgumentException("Specify an object.");
-        ExperimentalExamine.Target result = ExperimentalExamine.resolve(connection, actor, text, types);
+        ObjectExamination.Target result = ObjectExamination.resolve(connection, actor, text, types);
         if (result.error() != null) throw new IllegalArgumentException(result.error());
         return result.id();
     }

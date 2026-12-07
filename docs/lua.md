@@ -530,7 +530,7 @@ They are not comprehensive differential, fuzz, or data-race testing.
 ### Server touchpoints
 
 * `World.ScriptLanguage` and `script_language_enum` include `LUA`.
-  `ExperimentalWorld.move` dispatches on the pinned revision's language,
+  `DatabaseWorld.move` dispatches on the pinned revision's language,
   retaining the existing transaction-lock and authorization order.
 * `ScriptExecutionCoordinator` owns admission, the wall deadline and the
   busy/deadline exceptions; JavaScript retains its runtime-specific
@@ -549,7 +549,7 @@ They are not comprehensive differential, fuzz, or data-race testing.
   the shared execution coordinator; JavaScript publication does no syntax
   validation ([built-in commands](builtin-commands.md)).
 * `ScriptExecutionCoordinatorTest` tests admission, deadlines and cleanup
-  without PostgreSQL. Tests in `ExperimentalWorldIntegrationTest` (including
+  without PostgreSQL. Tests in `DatabaseWorldIntegrationTest` (including
   the `javaScript...` tests) need a disposable database through
   `TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG`; `MudServerTest` has a stub `World`.
   Native tests should run without PostgreSQL where possible. The repository

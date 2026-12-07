@@ -103,14 +103,14 @@ final class LuaNative {
 
     @FunctionalInterface
     interface PropertyReader {
-        Optional<ExperimentalWorld.ScriptProperty> read(UUID target, String path) throws SQLException;
+        Optional<DatabaseWorld.ScriptProperty> read(UUID target, String path) throws SQLException;
 
-        default Optional<ExperimentalWorld.EnvironmentProperty> readEnvironment(UUID target, String path)
+        default Optional<DatabaseWorld.EnvironmentProperty> readEnvironment(UUID target, String path)
                 throws SQLException {
             throw new SQLException("Environment lookup unavailable.");
         }
 
-        default Optional<ExperimentalWorld.ScriptProperty> inspect(UUID target, String path) throws SQLException {
+        default Optional<DatabaseWorld.ScriptProperty> inspect(UUID target, String path) throws SQLException {
             return read(target, path);
         }
 
@@ -123,8 +123,8 @@ final class LuaNative {
             throw new SQLException("Property writes unavailable.");
         }
 
-        default ExperimentalWorld.ScriptProperty update(UUID target, String path,
-                ExperimentalWorld.AtomicPropertyOperation operation, PropertyCommand.Type type, String value)
+        default DatabaseWorld.ScriptProperty update(UUID target, String path,
+                DatabaseWorld.AtomicPropertyOperation operation, PropertyCommand.Type type, String value)
                 throws SQLException {
             throw new SQLException("Atomic property updates unavailable.");
         }
@@ -138,8 +138,8 @@ final class LuaNative {
             throw new SQLException("Pronoun service unavailable.");
         }
 
-        default ExperimentalPropertyDirectories.Result directory(UUID target,
-                ExperimentalPropertyDirectories.Operation operation, String path, String pattern) throws SQLException {
+        default PropertyDirectories.Result directory(UUID target,
+                PropertyDirectories.Operation operation, String path, String pattern) throws SQLException {
             throw new SQLException("Property directory queries unavailable.");
         }
     }
@@ -156,7 +156,7 @@ final class LuaNative {
 
     @FunctionalInterface
     interface Matcher {
-        ExperimentalExamine.Target match(boolean library, String name, UUID origin, Set<World.ObjectType> types)
+        ObjectExamination.Target match(boolean library, String name, UUID origin, Set<World.ObjectType> types)
                 throws SQLException;
     }
 
@@ -520,7 +520,7 @@ final class LuaNative {
                     remaining &= ~type.matchMask;
                 }
                 if (remaining != 0) throw new IllegalArgumentException("Invalid Lua match type mask.");
-                ExperimentalExamine.Target result = matcher.match(library != 0, Callback.decode(name, length), subject,
+                ObjectExamination.Target result = matcher.match(library != 0, Callback.decode(name, length), subject,
                         Set.copyOf(types));
                 if (result.error() != null) {
                     if (result.error().equals("I don't see that here.")) return 1;
@@ -773,7 +773,7 @@ final class LuaNative {
                 String resolved = reader.pronoun(UUID.fromString(decode(uuid, uuidLength)),
                         substitution != 0, decode(input, inputLength));
                 byte[] bytes = resolved.getBytes(StandardCharsets.UTF_8);
-                if (bytes.length > ExperimentalPronouns.MAX_BYTES) return PROPERTY_LIMIT;
+                if (bytes.length > PronounService.MAX_BYTES) return PROPERTY_LIMIT;
                 resultArena = Arena.ofConfined();
                 MemorySegment fields = result.reinterpret(MODULE.byteSize());
                 fields.set(ValueLayout.ADDRESS, MODULE_SOURCE, copy(resultArena, bytes));
@@ -781,7 +781,7 @@ final class LuaNative {
                 return PROPERTY_FOUND;
             } catch (ScriptPermissionException e) {
                 return PROPERTY_DENIED;
-            } catch (ExperimentalPronouns.Limit e) {
+            } catch (PronounService.Limit e) {
                 return PROPERTY_LIMIT;
             } catch (IllegalArgumentException | CharacterCodingException e) {
                 return PROPERTY_INVALID;
@@ -819,9 +819,9 @@ final class LuaNative {
                 return PROPERTY_FOUND;
             } catch (ScriptPermissionException e) {
                 return PROPERTY_DENIED;
-            } catch (ExperimentalPropertyTransfers.Missing e) {
+            } catch (PropertyTransfers.Missing e) {
                 return PROPERTY_MISSING;
-            } catch (ExperimentalPropertyTransfers.Conflict e) {
+            } catch (PropertyTransfers.Conflict e) {
                 return PROPERTY_CONFLICT;
             } catch (PropertyTree.LimitException e) {
                 return PROPERTY_LIMIT;
@@ -842,12 +842,12 @@ final class LuaNative {
                     resultArena.close();
                     resultArena = null;
                 }
-                ExperimentalWorld.AtomicPropertyOperation action = switch (operation) {
-                    case 0 -> ExperimentalWorld.AtomicPropertyOperation.INCREMENT;
-                    case 1 -> ExperimentalWorld.AtomicPropertyOperation.ARRAY_APPEND;
+                DatabaseWorld.AtomicPropertyOperation action = switch (operation) {
+                    case 0 -> DatabaseWorld.AtomicPropertyOperation.INCREMENT;
+                    case 1 -> DatabaseWorld.AtomicPropertyOperation.ARRAY_APPEND;
                     default -> throw new IllegalArgumentException("Invalid atomic property operation.");
                 };
-                ExperimentalWorld.ScriptProperty updated = reader.update(UUID.fromString(decode(uuid, uuidLength)),
+                DatabaseWorld.ScriptProperty updated = reader.update(UUID.fromString(decode(uuid, uuidLength)),
                         decode(path, pathLength), action, PropertyCommand.Type.valueOf(decode(type, typeLength)),
                         decodeValue(value, valueLength));
                 byte[] resultType = updated.type().name().getBytes(StandardCharsets.UTF_8);
@@ -861,7 +861,7 @@ final class LuaNative {
                 return PROPERTY_FOUND;
             } catch (ScriptPermissionException e) {
                 return PROPERTY_DENIED;
-            } catch (ExperimentalWorld.PropertySizeException e) {
+            } catch (DatabaseWorld.PropertySizeException e) {
                 return PROPERTY_LIMIT;
             } catch (IllegalArgumentException | CharacterCodingException e) {
                 return PROPERTY_INVALID;
@@ -879,15 +879,15 @@ final class LuaNative {
                     resultArena.close();
                     resultArena = null;
                 }
-                ExperimentalPropertyDirectories.Operation query = switch (operation) {
-                    case 0 -> ExperimentalPropertyDirectories.Operation.IS_DIR;
-                    case 1 -> ExperimentalPropertyDirectories.Operation.FIND;
-                    case 2 -> ExperimentalPropertyDirectories.Operation.LIST_DIR;
+                PropertyDirectories.Operation query = switch (operation) {
+                    case 0 -> PropertyDirectories.Operation.IS_DIR;
+                    case 1 -> PropertyDirectories.Operation.FIND;
+                    case 2 -> PropertyDirectories.Operation.LIST_DIR;
                     default -> throw new IllegalArgumentException("Invalid directory operation.");
                 };
-                ExperimentalPropertyDirectories.Result value = reader.directory(UUID.fromString(decode(uuid, uuidLength)),
+                PropertyDirectories.Result value = reader.directory(UUID.fromString(decode(uuid, uuidLength)),
                         query, decode(path, pathLength), decode(pattern, patternLength));
-                if (query == ExperimentalPropertyDirectories.Operation.IS_DIR) {
+                if (query == PropertyDirectories.Operation.IS_DIR) {
                     return value.directory() ? PROPERTY_FOUND : PROPERTY_MISSING;
                 }
                 List<byte[]> paths = new ArrayList<>();
@@ -896,8 +896,8 @@ final class LuaNative {
                 for (String entry : value.paths()) {
                     byte[] bytes = entry.getBytes(StandardCharsets.UTF_8);
                     pathBytes += bytes.length;
-                    if (paths.size() >= ExperimentalPropertyDirectories.MAX_VALUES ||
-                            pathBytes > ExperimentalPropertyDirectories.MAX_PATH_BYTES) {
+                    if (paths.size() >= PropertyDirectories.MAX_VALUES ||
+                            pathBytes > PropertyDirectories.MAX_PATH_BYTES) {
                         throw new PropertyTree.LimitException();
                     }
                     size += 4 + bytes.length;
@@ -962,7 +962,7 @@ final class LuaNative {
                 String target = decode(uuid, uuidLength);
                 String propertyPath = decode(path, pathLength);
                 UUID id = UUID.fromString(target);
-                Optional<ExperimentalWorld.ScriptProperty> property = metadataOnly != 0
+                Optional<DatabaseWorld.ScriptProperty> property = metadataOnly != 0
                         ? reader.inspect(id, propertyPath) : reader.read(id, propertyPath);
                 if (property.isEmpty()) return PROPERTY_MISSING;
                 String value = property.get().value();
@@ -997,10 +997,10 @@ final class LuaNative {
                     resultArena.close();
                     resultArena = null;
                 }
-                Optional<ExperimentalWorld.EnvironmentProperty> found = reader.readEnvironment(
+                Optional<DatabaseWorld.EnvironmentProperty> found = reader.readEnvironment(
                         UUID.fromString(decode(uuid, uuidLength)), decode(path, pathLength));
                 if (found.isEmpty()) return PROPERTY_MISSING;
-                ExperimentalWorld.EnvironmentProperty entry = found.get();
+                DatabaseWorld.EnvironmentProperty entry = found.get();
                 String value = entry.property().value();
                 if (value.length() > MEMORY_LIMIT) return PROPERTY_FAILED;
                 byte[] bytes = value.getBytes(StandardCharsets.UTF_8);

@@ -18,11 +18,11 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.graalvm.polyglot.PolyglotException;
 
-final class ExperimentalWorld implements World {
+final class DatabaseWorld implements World {
     private record ExitCandidate(UUID exit, UUID room, int distance, int length, boolean scriptLinked) { }
     private record ExitMatch(UUID exit, int distance, int length, boolean priority, boolean randomizeAmbiguity) { }
 
-    private static final Logger LOG = Logger.getLogger(ExperimentalWorld.class.getName());
+    private static final Logger LOG = Logger.getLogger(DatabaseWorld.class.getName());
     private final Database database;
     private final WorldAuthorization authorization;
     private final LoginService login;
@@ -30,15 +30,15 @@ final class ExperimentalWorld implements World {
     private final JavaScriptRuntime javaScript;
     private final LuaRuntime lua;
 
-    ExperimentalWorld(Database database, WorldAuthorization authorization) {
+    DatabaseWorld(Database database, WorldAuthorization authorization) {
         this(database, authorization, ServerConfig.AuthenticationConfig.defaults());
     }
 
-    ExperimentalWorld(Database database, WorldAuthorization authorization, ServerConfig.AuthenticationConfig config) {
+    DatabaseWorld(Database database, WorldAuthorization authorization, ServerConfig.AuthenticationConfig config) {
         this(database, authorization, config, ServerConfig.ScriptConfig.defaults());
     }
 
-    ExperimentalWorld(Database database, WorldAuthorization authorization, ServerConfig.AuthenticationConfig config,
+    DatabaseWorld(Database database, WorldAuthorization authorization, ServerConfig.AuthenticationConfig config,
             ServerConfig.ScriptConfig scripting) {
         this.database = database;
         this.authorization = authorization;
@@ -282,7 +282,7 @@ final class ExperimentalWorld implements World {
             try {
                 lockAuthorization(connection);
                 requirePersona(connection, actor, false);
-                List<String> result = ExperimentalExamine.examine(connection, actor, target, pattern, authorization);
+                List<String> result = ObjectExamination.examine(connection, actor, target, pattern, authorization);
                 connection.commit();
                 return result;
             } catch (SQLException | RuntimeException e) {
@@ -303,7 +303,7 @@ final class ExperimentalWorld implements World {
             try {
                 lockAuthorization(connection);
                 requirePersona(connection, actor, false);
-                String result = ExperimentalProperties.apply(connection, actor, command, authorization);
+                String result = PropertyOperations.apply(connection, actor, command, authorization);
                 connection.commit();
                 return result;
             } catch (SQLException | RuntimeException e) {
@@ -324,7 +324,7 @@ final class ExperimentalWorld implements World {
             try {
                 lockAuthorization(connection);
                 requirePersona(connection, actor, false);
-                ExperimentalExamine.Target target = ExperimentalExamine.resolve(connection, actor, command.target());
+                ObjectExamination.Target target = ObjectExamination.resolve(connection, actor, command.target());
                 if (target.error() != null) {
                     connection.commit();
                     return target.error();
@@ -384,7 +384,7 @@ final class ExperimentalWorld implements World {
     }
 
     private static void lockAuthorization(Connection connection) throws SQLException {
-        ExperimentalBuilding.lockStructure(connection);
+        Building.lockStructure(connection);
         try (PreparedStatement lock = connection.prepareStatement("SELECT pg_advisory_xact_lock(1414348114, 3)")) {
             lock.execute();
         }
@@ -619,7 +619,7 @@ final class ExperimentalWorld implements World {
                         if (!rows.next()) throw new ScriptPermissionException("Property access denied.");
                     }
                 }
-                String result = ExperimentalProperties.applyToTarget(connection, principal, target, command,
+                String result = PropertyOperations.applyToTarget(connection, principal, target, command,
                         scriptPropertyAuthorization(context));
                 if (result.equals("Permission denied.") || result.equals("I don't see that here.")) {
                     throw new ScriptPermissionException("Property access denied.");
@@ -726,7 +726,7 @@ final class ExperimentalWorld implements World {
                 }
                 PropertyCommand command = new PropertyCommand("", normalized, PropertyCommand.Operation.SET,
                         value.type(), value.value());
-                String outcome = ExperimentalProperties.applyToTarget(connection, principal, target, command,
+                String outcome = PropertyOperations.applyToTarget(connection, principal, target, command,
                         scriptAuthorization);
                 if (!outcome.equals("Property set.")) throw new ScriptPermissionException("Property access denied.");
                 connection.commit();
@@ -764,7 +764,7 @@ final class ExperimentalWorld implements World {
                         }
                     }
                 }
-                int count = ExperimentalPropertyTransfers.transfer(connection, principal, source, destination,
+                int count = PropertyTransfers.transfer(connection, principal, source, destination,
                         sourcePath, destinationPath, pattern, move, scriptPropertyAuthorization(context));
                 connection.commit();
                 return count;
@@ -785,7 +785,7 @@ final class ExperimentalWorld implements World {
             try {
                 lockAuthorization(connection);
                 ExecutionContext.requirePrincipal(connection, context.frame().principal());
-                String result = ExperimentalPronouns.resolve(connection, target, substitution, input);
+                String result = PronounService.resolve(connection, target, substitution, input);
                 connection.commit();
                 return result;
             } catch (SQLException | RuntimeException e) {
@@ -799,8 +799,8 @@ final class ExperimentalWorld implements World {
         }
     }
 
-    ExperimentalPropertyDirectories.Result queryScriptPropertyDirectory(ExecutionContext context, UUID target,
-            ExperimentalPropertyDirectories.Operation operation, String path, String pattern) throws SQLException {
+    PropertyDirectories.Result queryScriptPropertyDirectory(ExecutionContext context, UUID target,
+            PropertyDirectories.Operation operation, String path, String pattern) throws SQLException {
         try (Connection connection = database.connect()) {
             configureScriptConnection(connection);
             try {
@@ -814,7 +814,7 @@ final class ExperimentalWorld implements World {
                         if (!rows.next()) throw new ScriptPermissionException("Property access denied.");
                     }
                 }
-                ExperimentalPropertyDirectories.Result result = ExperimentalPropertyDirectories.query(
+                PropertyDirectories.Result result = PropertyDirectories.query(
                         connection, principal, target, operation, path, pattern, scriptPropertyAuthorization(context));
                 connection.commit();
                 return result;
@@ -875,12 +875,12 @@ final class ExperimentalWorld implements World {
         }
     }
 
-    ExperimentalExamine.Target matchScriptObject(ExecutionContext context, boolean library, String name, UUID origin)
+    ObjectExamination.Target matchScriptObject(ExecutionContext context, boolean library, String name, UUID origin)
             throws SQLException {
         return matchScriptObject(context, library, name, origin, Set.of(World.ObjectType.values()));
     }
 
-    ExperimentalExamine.Target matchScriptObject(ExecutionContext context, boolean library, String name, UUID origin,
+    ObjectExamination.Target matchScriptObject(ExecutionContext context, boolean library, String name, UUID origin,
             Set<World.ObjectType> types) throws SQLException {
         try (Connection connection = database.connect()) {
             configureScriptConnection(connection);
@@ -893,10 +893,10 @@ final class ExperimentalWorld implements World {
                                 subject, "/_reg", "read_property")) {
                     throw new ScriptPermissionException("Match origin access denied.");
                 }
-                ExperimentalExamine.Target result = library
+                ObjectExamination.Target result = library
                         ? RegistrationLookup.library(connection, context.frame().revision().script(),
                                 context.frame().revision().owner(), name)
-                        : ExperimentalExamine.resolve(connection, subject, context.frame().principal(), name, types);
+                        : ObjectExamination.resolve(connection, subject, context.frame().principal(), name, types);
                 connection.commit();
                 return result;
             } catch (SQLException | RuntimeException e) {
@@ -917,7 +917,7 @@ final class ExperimentalWorld implements World {
             try {
                 lockAuthorization(connection);
                 requirePersona(connection, actor, false);
-                String result = ExperimentalBuilding.apply(connection, actor, command, argument, authorization);
+                String result = Building.apply(connection, actor, command, argument, authorization);
                 connection.commit();
                 return result;
             } catch (SQLException | RuntimeException e) {
@@ -938,7 +938,7 @@ final class ExperimentalWorld implements World {
             try {
                 lockAuthorization(connection);
                 requirePersona(connection, actor, false);
-                List<String> result = ExperimentalScripts.command(connection, actor, option, target, argument,
+                List<String> result = ScriptCommands.command(connection, actor, option, target, argument,
                         authorization, lua);
                 connection.commit();
                 return result;
@@ -960,7 +960,7 @@ final class ExperimentalWorld implements World {
             try {
                 lockAuthorization(connection);
                 requirePersona(connection, actor, false);
-                ScriptDraft draft = ExperimentalScripts.open(connection, actor, target, authorization);
+                ScriptDraft draft = ScriptCommands.open(connection, actor, target, authorization);
                 connection.commit();
                 return draft;
             } catch (SQLException | RuntimeException e) {
@@ -981,7 +981,7 @@ final class ExperimentalWorld implements World {
             try {
                 lockAuthorization(connection);
                 requirePersona(connection, actor, false);
-                ExperimentalScripts.save(connection, actor, script, language, source, authorization);
+                ScriptCommands.save(connection, actor, script, language, source, authorization);
                 connection.commit();
             } catch (SQLException | RuntimeException e) {
                 try {
@@ -1188,11 +1188,11 @@ final class ExperimentalWorld implements World {
                 statement.setObject(1, actor);
                 try (ResultSet result = statement.executeQuery()) {
                     if (!result.next()) {
-                        throw new SQLException("Experimental persona is not in a room");
+                        throw new SQLException("Persona is not in a room");
                     }
                     UUID roomId = result.getObject(1, UUID.class);
                     if (!authorization.allows(actor, roomId, "look")) {
-                        throw new SQLException("Experimental policy denied looking at the room");
+                        throw new SQLException("Policy denied looking at the room");
                     }
                     String name = result.getString(2);
                     String descriptionType = result.getString(4);
@@ -1240,7 +1240,7 @@ final class ExperimentalWorld implements World {
         try (Connection connection = database.connect()) {
             connection.setAutoCommit(false);
             try {
-                ExperimentalBuilding.lockStructure(connection);
+                Building.lockStructure(connection);
                 lockAuthorization(connection);
                 requirePersona(connection, actor, true);
                 List<ExitCandidate> candidates = new ArrayList<>();

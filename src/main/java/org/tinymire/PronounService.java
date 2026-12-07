@@ -12,7 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
-final class ExperimentalPronouns {
+final class PronounService {
     static final int MAX_BYTES = 64 * 1024;
     private static final int MAX_ENTRIES = 512;
     private static final List<String> BUILTIN_DEFAULTS = List.of(
@@ -35,7 +35,7 @@ final class ExperimentalPronouns {
     private record Defaults(Map<String, List<String>> aliases, List<String> fallback) { }
     private record Snapshot(String name, Map<String, Value> properties, Defaults defaults) { }
 
-    private ExperimentalPronouns() { }
+    private PronounService() { }
 
     static String resolve(Connection connection, UUID target, boolean substitution, String input) throws SQLException {
         checkSize(input);

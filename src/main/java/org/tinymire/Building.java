@@ -9,17 +9,17 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-final class ExperimentalBuilding {
+final class Building {
     private record ObjectInfo(UUID id, String type, String name, long dbref, String flags,
             UUID location, UUID owner) {
         String display() {
-            return ExperimentalExamine.unparse(name, dbref, type, flags);
+            return ObjectExamination.unparse(name, dbref, type, flags);
         }
     }
 
     private record Destination(boolean home, UUID id) { }
 
-    private ExperimentalBuilding() { }
+    private Building() { }
 
     static void lockStructure(Connection connection) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("SELECT pg_advisory_xact_lock(1414348114, 2)")) {
@@ -424,7 +424,7 @@ final class ExperimentalBuilding {
 
     private static ObjectInfo resolve(Connection connection, UUID actor, String name, World.ObjectType... types)
             throws SQLException {
-        ExperimentalExamine.Target target = ExperimentalExamine.resolve(connection, actor, name, Set.of(types));
+        ObjectExamination.Target target = ObjectExamination.resolve(connection, actor, name, Set.of(types));
         if (target.error() != null) {
             throw new IllegalArgumentException(target.error());
         }
