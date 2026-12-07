@@ -839,7 +839,7 @@ static int world_match_impl(lua_State *L, int types, int origin_index) {
   if (status == 4) return luaL_error(L, "Match origin access denied.");
   if (status != 0 || !valid_uuid(uuid, UUID_LENGTH))
     return luaL_error(L, "Unable to match object.");
-  lua_pushlstring(L, uuid, UUID_LENGTH);
+  tinymire_property_push(L, "REFERENCE", 9, uuid, UUID_LENGTH);
   return 1;
 }
 
@@ -1277,7 +1277,7 @@ int tinymire_lua_set_module_reader(tinymire_lua *state,
   return TINYMIRE_LUA_OK;
 }
 
-int tinymire_lua_set_matcher_v2(tinymire_lua *state,
+int tinymire_lua_set_matcher_v3(tinymire_lua *state,
     tinymire_lua_matcher matcher, void *userdata) {
   if (state == NULL || state->ran || matcher == NULL) return TINYMIRE_LUA_INVALID;
   state->matcher = matcher;

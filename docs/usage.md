@@ -293,7 +293,7 @@ make -C native/lua shim
 ```
 
 Rebuild the shim when updating the server: typed matching requires the
-`tinymire_lua_set_matcher_v2` callback ABI. Older shims are rejected when loaded.
+`tinymire_lua_set_matcher_v3` callback ABI. Older shims are rejected when loaded.
 
 Set `script.luaLibrary` in the **server configuration used to launch the
 server**, not the database configuration. For a server configuration in the

@@ -229,7 +229,7 @@ final class LuaNative {
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setModuleReader = downcall(library, "tinymire_lua_set_module_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
-            setMatcher = downcall(library, "tinymire_lua_set_matcher_v2", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            setMatcher = downcall(library, "tinymire_lua_set_matcher_v3", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setInputReader = downcall(library, "tinymire_lua_set_input_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));

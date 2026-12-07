@@ -325,7 +325,7 @@ function world:dictionary(value) end
 ---Non-exits allow word-boundary prefixes preserving punctuation; exits need exact names or aliases.
 ---@param name string Object selector.
 ---@param origin? string Optional controlled origin object's canonical UUID.
----@return string? id Canonical UUID, or nil if not found or ambiguous.
+---@return TinyMIRE.Object? object Handle, or nil if not found or ambiguous.
 ---@return "notFound"|"ambiguous"|nil reason
 function world:match(name, origin) end
 
@@ -335,6 +335,6 @@ function world:match(name, origin) end
 ---@param name string Object selector.
 ---@param types TinyMIRE.ObjectType[] Nonempty dense array of allowed types.
 ---@param origin? string Optional controlled origin object's canonical UUID.
----@return string? id Canonical UUID, or nil if not found or ambiguous.
+---@return TinyMIRE.Object? object Handle, or nil if not found or ambiguous.
 ---@return "notFound"|"ambiguous"|nil reason
 function world:match_filtered(name, types, origin) end

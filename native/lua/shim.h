@@ -198,7 +198,7 @@ TINYMIRE_LUA_API int tinymire_lua_set_pronoun(tinymire_lua *state,
     tinymire_lua_pronoun pronoun, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_module_reader(tinymire_lua *state,
     tinymire_lua_module_reader reader, void *userdata);
-TINYMIRE_LUA_API int tinymire_lua_set_matcher_v2(tinymire_lua *state,
+TINYMIRE_LUA_API int tinymire_lua_set_matcher_v3(tinymire_lua *state,
     tinymire_lua_matcher matcher, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_input_reader(tinymire_lua *state,
     tinymire_lua_input_reader reader, void *userdata);

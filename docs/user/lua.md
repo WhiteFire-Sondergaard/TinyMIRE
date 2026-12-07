@@ -188,11 +188,12 @@ does not enforce all of the runtime's immutability or library restrictions.
 
 ## World objects and matching
 
-The world API uses canonical UUID strings for handles:
+The world API uses object handles, which can be constructed from canonical UUID
+strings or obtained by matching:
 
 ```lua
 local object = world:object("01234567-89ab-cdef-0123-456789abcdef")
-local id, reason = world:match("$example")
+local matched, reason = world:match("$example")
 local value = object:prop_read("/example", "not set")
 print(value)
 if object:prop_can_read("/example") and object:prop_exists("/example") then
@@ -202,7 +203,7 @@ object:prop_write("/example", "hello")
 ```
 
 `world:match(text)` uses the invoking persona's object-selection context and
-returns a UUID, or `nil, "notFound"` / `nil, "ambiguous"`. Invalid
+returns an object handle, or `nil, "notFound"` / `nil, "ambiguous"`. Invalid
 registrations and lookup failures raise an error. It identifies an object
 without granting any permission on it. Local non-exits accept case-insensitive
 prefixes of the remaining name at word boundaries, retaining punctuation and
@@ -222,7 +223,7 @@ nonempty dense array of uppercase names: `ROOM`, `PERSONA`, `EXIT`, `THING`,
 `SCRIPT`, or `GROUP`. For example:
 
 ```lua
-local id, reason = world:match_filtered(context.command.arguments, {"SCRIPT"})
+local script, reason = world:match_filtered(context.command.arguments, {"SCRIPT"})
 local target = world:match_filtered("box", {"THING", "SCRIPT"})
 ```
 
@@ -233,10 +234,11 @@ resolve to an excluded type return `nil, "notFound"`; a registration does not
 fall through to another source on a type mismatch. Invalid, empty, sparse, or
 non-string type lists raise an error; duplicate types are harmless. A filter
 does not broaden lookup scope or grant authority, and `USER` is not selectable.
-`world:match` remains unchanged.
+`world:match` uses the same result format without a type filter.
 
 Handles are protected userdata; their `id` is a canonical UUID string.
-Possessing one does not grant access. Compare IDs rather than handle identity.
+Possessing one does not grant access. Compare IDs rather than handle identity;
+use `matched.id` when a UUID string is needed.
 
 ### Object information
 

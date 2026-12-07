@@ -443,11 +443,18 @@ public class LuaNativeTest {
         AtomicInteger calls = new AtomicInteger();
         LuaNative.Result result = lua.execute("""
                 local id='01234567-89ab-cdef-0123-456789abcdef'
-                assert(world:match('plain',id)==id)
-                assert(world:match_filtered('script',{'SCRIPT'})==id)
-                assert(world:match_filtered('multiple',{'THING','SCRIPT','THING'},id)==id)
-                assert(world:match_filtered('all',{'ROOM','PERSONA','EXIT','THING','SCRIPT','GROUP'})==id)
-                local missing,reason=world:match_filtered('missing',{'SCRIPT'})
+                local matched,reason=world:match('plain',id)
+                assert(type(matched)=='userdata' and matched.id==id and reason==nil)
+                assert(matched:prop_read('/missing','fallback')=='fallback')
+                assert(world:match_filtered('script',{'SCRIPT'}).id==id)
+                assert(world:match_filtered('multiple',{'THING','SCRIPT','THING'},id).id==id)
+                assert(world:match_filtered('all',{'ROOM','PERSONA','EXIT','THING','SCRIPT','GROUP'}).id==id)
+                local missing
+                missing,reason=world:match('plain-missing')
+                assert(missing==nil and reason=='notFound')
+                missing,reason=world:match('plain-ambiguous')
+                assert(missing==nil and reason=='ambiguous')
+                missing,reason=world:match_filtered('missing',{'SCRIPT'})
                 assert(missing==nil and reason=='notFound')
                 missing,reason=world:match_filtered('ambiguous',{'SCRIPT'})
                 assert(missing==nil and reason=='ambiguous')
@@ -477,18 +484,21 @@ public class LuaNativeTest {
                             assertEquals(id, origin);
                             assertEquals(Set.of(World.ObjectType.THING, World.ObjectType.SCRIPT), types);
                         }
-                        case "all", "library" -> assertEquals(Set.of(World.ObjectType.values()), types);
+                        case "all", "library", "plain-missing", "plain-ambiguous" ->
+                                assertEquals(Set.of(World.ObjectType.values()), types);
                         default -> fail("Unexpected matcher call: " + name);
                     }
                     assertEquals(name.equals("library"), library);
                     return switch (name) {
-                        case "missing" -> new ObjectExamination.Target(null, "I don't see that here.");
-                        case "ambiguous" -> new ObjectExamination.Target(null, "I don't know which one you mean.");
+                        case "missing", "plain-missing" ->
+                                new ObjectExamination.Target(null, "I don't see that here.");
+                        case "ambiguous", "plain-ambiguous" ->
+                                new ObjectExamination.Target(null, "I don't know which one you mean.");
                         default -> new ObjectExamination.Target(id, null);
                     };
                 });
         assertEquals(result.message(), LuaNative.OK, result.status());
-        assertEquals(7, calls.get());
+        assertEquals(9, calls.get());
     }
 
     @Test
