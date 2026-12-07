@@ -57,7 +57,8 @@ are for display and legacy-facing interaction. Reuse must not cause old
 internal references to point at a different object. Locations and explicit
 ordering replace the legacy intrusive linked lists for contents and exits.
 The [database document](database.md) describes the present implementation and
-its limits; the domain object APIs are not implemented.
+its limits; Lua exposes selected read-only object information, while broader
+domain object APIs remain incomplete.
 
 **Direction:** USERs have no owner; PERSONAs are owned by USERs; GROUPs by
 PERSONAs; and ordinary world objects by PERSONAs or GROUPs. Group membership

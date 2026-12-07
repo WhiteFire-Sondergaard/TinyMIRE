@@ -138,6 +138,11 @@ final class LuaNative {
             throw new SQLException("Pronoun service unavailable.");
         }
 
+        default Optional<DatabaseWorld.ScriptProperty> objectInformation(UUID target,
+                ObjectInformation.Operation operation) throws SQLException {
+            throw new SQLException("Object information unavailable.");
+        }
+
         default PropertyDirectories.Result directory(UUID target,
                 PropertyDirectories.Operation operation, String path, String pattern) throws SQLException {
             throw new SQLException("Property directory queries unavailable.");
@@ -176,6 +181,7 @@ final class LuaNative {
     private final Linker linker;
     private final MethodHandle create;
     private final MethodHandle setReader;
+    private final MethodHandle setObjectReader;
     private final MethodHandle setEnvironmentReader;
     private final MethodHandle setWriter;
     private final MethodHandle setAtomic;
@@ -205,6 +211,8 @@ final class LuaNative {
             create = downcall(library, "tinymire_lua_create", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
             setReader = downcall(library, "tinymire_lua_set_property_reader_v2", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+            setObjectReader = downcall(library, "tinymire_lua_set_object_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setEnvironmentReader = downcall(library, "tinymire_lua_set_environment_reader",
                     FunctionDescriptor.of(ValueLayout.JAVA_INT,
@@ -342,6 +350,16 @@ final class LuaNative {
                     }
                     if (readerStatus != OK) {
                         throw new IllegalStateException("Unable to install Lua property callback: " + readerStatus);
+                    }
+                    MemorySegment objectStub = linker.upcallStub(callback.objectHandle(), READER, arena);
+                    int objectStatus;
+                    try {
+                        objectStatus = (int) setObjectReader.invokeExact(state, objectStub, MemorySegment.NULL);
+                    } catch (Throwable e) {
+                        throw nativeFailure(e);
+                    }
+                    if (objectStatus != OK) {
+                        throw new IllegalStateException("Unable to install Lua object callback: " + objectStatus);
                     }
                     MemorySegment environmentStub = linker.upcallStub(callback.environmentHandle(), READER, arena);
                     int environmentStatus;
@@ -590,6 +608,10 @@ final class LuaNative {
     }
 
     static List<ContextField> contextFields(ExecutionContext execution) {
+        return contextFields(execution, true);
+    }
+
+    static List<ContextField> contextFields(ExecutionContext execution, boolean locationVisible) {
         List<ContextField> fields = new ArrayList<>();
         ExecutionContext.Command command = execution.command();
         add(fields, "origin.kind", command == null ? null : "command", ContextType.STRING,
@@ -602,8 +624,9 @@ final class LuaNative {
         object(fields, "invocation.caller", null,
                 execution.exitInvocation() ? ContextStatus.NOT_APPLICABLE : ContextStatus.UNAVAILABLE);
         object(fields, "initiator", execution.process().invoker(), ContextStatus.AVAILABLE);
-        object(fields, "location", execution.process().location(),
-                execution.process().location() == null ? ContextStatus.NOT_APPLICABLE : ContextStatus.AVAILABLE);
+        object(fields, "location", locationVisible ? execution.process().location() : null,
+                execution.process().location() == null ? ContextStatus.NOT_APPLICABLE
+                        : locationVisible ? ContextStatus.AVAILABLE : ContextStatus.WITHHELD);
         object(fields, "script", execution.frame().revision().script(), ContextStatus.AVAILABLE);
         add(fields, "script.revisionId", execution.frame().revision().id().toString(),
                 ContextType.STRING, ContextStatus.AVAILABLE);
@@ -692,6 +715,53 @@ final class LuaNative {
         Callback(PropertyReader reader, Runnable databaseFailure) {
             this.reader = reader;
             this.databaseFailure = databaseFailure;
+        }
+
+        MethodHandle objectHandle() {
+            try {
+                return MethodHandles.lookup().findVirtual(Callback.class, "objectInformation",
+                        MethodType.methodType(int.class, MemorySegment.class, int.class, MemorySegment.class, long.class,
+                                MemorySegment.class, long.class, MemorySegment.class)).bindTo(this);
+            } catch (NoSuchMethodException | IllegalAccessException e) {
+                throw new IllegalStateException("Unable to create Lua object callback.", e);
+            }
+        }
+
+        private int objectInformation(MemorySegment userdata, int operation, MemorySegment uuid, long uuidLength,
+                MemorySegment reserved, long reservedLength, MemorySegment result) {
+            try {
+                if (resultArena != null) {
+                    resultArena.close();
+                    resultArena = null;
+                }
+                ObjectInformation.Operation[] operations = ObjectInformation.Operation.values();
+                if (operation < 0 || operation >= operations.length || reservedLength != 0) {
+                    throw new IllegalArgumentException("Invalid object information operation.");
+                }
+                Optional<DatabaseWorld.ScriptProperty> found = reader.objectInformation(
+                        UUID.fromString(decode(uuid, uuidLength)), operations[operation]);
+                if (found.isEmpty()) return PROPERTY_MISSING;
+                byte[] type = found.get().type().name().getBytes(StandardCharsets.UTF_8);
+                byte[] bytes = found.get().value().getBytes(StandardCharsets.UTF_8);
+                if (bytes.length > ObjectInformation.MAX_BYTES) return PROPERTY_LIMIT;
+                resultArena = Arena.ofConfined();
+                MemorySegment fields = result.reinterpret(PROPERTY.byteSize());
+                fields.set(ValueLayout.ADDRESS, TYPE_OFFSET, copy(resultArena, type));
+                fields.set(ValueLayout.JAVA_LONG, TYPE_LENGTH_OFFSET, type.length);
+                fields.set(ValueLayout.ADDRESS, VALUE_OFFSET, copy(resultArena, bytes));
+                fields.set(ValueLayout.JAVA_LONG, VALUE_LENGTH_OFFSET, bytes.length);
+                return PROPERTY_FOUND;
+            } catch (ScriptPermissionException e) {
+                return PROPERTY_DENIED;
+            } catch (ObjectInformation.Limit e) {
+                return PROPERTY_LIMIT;
+            } catch (IllegalArgumentException | CharacterCodingException e) {
+                return PROPERTY_INVALID;
+            } catch (Throwable e) {
+                LOG.log(Level.WARNING, "Unable to read Lua object information", e);
+                reportDatabaseFailure(e, databaseFailure);
+                return PROPERTY_FAILED;
+            }
         }
 
         MethodHandle handle() {

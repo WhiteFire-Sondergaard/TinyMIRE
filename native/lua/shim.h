@@ -92,6 +92,17 @@ typedef int (*tinymire_lua_property_reader)(void *userdata, int metadata_only,
     const char *uuid, size_t uuid_length, const char *path, size_t path_length,
     struct tinymire_lua_property *result);
 
+enum tinymire_lua_object_operation {
+  TINYMIRE_OBJECT_NAME, TINYMIRE_OBJECT_TYPE, TINYMIRE_OBJECT_DBREF,
+  TINYMIRE_OBJECT_OWNER, TINYMIRE_OBJECT_LOCATION, TINYMIRE_OBJECT_CONTENTS,
+  TINYMIRE_OBJECT_EXITS, TINYMIRE_OBJECT_FLAGS, TINYMIRE_OBJECT_DESTINATIONS,
+  TINYMIRE_OBJECT_HOME, TINYMIRE_OBJECT_DROP_TO, TINYMIRE_OBJECT_UNPARSE
+};
+
+typedef int (*tinymire_lua_object_reader)(void *userdata, int operation,
+    const char *uuid, size_t uuid_length, const char *reserved, size_t reserved_length,
+    struct tinymire_lua_property *result);
+
 typedef int (*tinymire_lua_environment_reader)(void *userdata, int reserved,
     const char *uuid, size_t uuid_length, const char *path, size_t path_length,
     struct tinymire_lua_environment_property *result);
@@ -171,6 +182,8 @@ TINYMIRE_LUA_API int tinymire_lua_create(size_t memory_limit, size_t work_budget
                                          tinymire_lua **result);
 TINYMIRE_LUA_API int tinymire_lua_set_property_reader_v2(tinymire_lua *state,
     tinymire_lua_property_reader reader, void *userdata);
+TINYMIRE_LUA_API int tinymire_lua_set_object_reader(tinymire_lua *state,
+    tinymire_lua_object_reader reader, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_environment_reader(tinymire_lua *state,
     tinymire_lua_environment_reader reader, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_property_writer(tinymire_lua *state,

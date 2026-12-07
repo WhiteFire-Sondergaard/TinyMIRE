@@ -238,6 +238,45 @@ does not broaden lookup scope or grant authority, and `USER` is not selectable.
 Handles are protected userdata; their `id` is a canonical UUID string.
 Possessing one does not grant access. Compare IDs rather than handle identity.
 
+### Object information
+
+Object handles have read-only methods:
+
+| Method | Result |
+| --- | --- |
+| `object:name()`, `object:type()` | Actual name and uppercase object type, with identity permission. |
+| `object:dbref()` | Integer display dbref for a valid non-USER object. |
+| `object:owner()` | Owner handle, or `nil` for a USER owner or no owner. |
+| `object:location()` | Location handle, or `nil` if absent or a USER. |
+| `object:contents()`, `object:exits()` | Direct non-USER contents (excluding rooms and exits), or direct exits, as arrays of handles. |
+| `object:flags()` | Array of uppercase flag names. |
+| `object:destinations()` | Ordered array of destination handles and the literal `"HOME"`; empty for an unlinked or non-exit object. |
+| `object:home()`, `object:drop_to()` | Home or drop-to handle, or `nil` if absent, inapplicable, or a USER. |
+| `object:unparse()` | Name and, when permitted, `(#dbref<type><flags>)`; without identity access, `#dbref` alone. |
+
+These are live reads using the effective principal's current permissions.
+Locality is relative to the script object in script-owner mode or the exit
+in exit-owner mode, not the invoking persona. Controllers and unquelled
+WIZARDs can read their controlled objects. Additional identity, relationship,
+and flag grants are separate; an object's non-USER owner and dbref are
+readable without those grants. Related USER objects are never returned.
+Access denial, including a missing target, raises `Object access denied.`
+An allowed contents listing does not filter entries by identity permission.
+
+Local room contents and exits and local objects' locations are readable by
+default. Hidden containers and DARK rooms restrict contents and locations;
+control or a relationship grant on the container bypasses hiding. Controlling
+an object also bypasses hiding for its own location. These rules and the
+identity exceptions for controlled links are summarized in the
+[visibility matrix](../security.md#object-information-visibility).
+DARK is not a privacy screen.
+
+Contents and exits use descending location order, then UUID; destinations use
+link order. Collections are tagged array tables, including when empty.
+Each query returns at most 4,096 entries and at most 256 KiB of UTF-8 encoded
+data; exceeding either limit raises an error instead of returning a partial
+result. Separate calls are not a single world snapshot.
+
 ## Properties
 
 `object:prop_read(path, default)` returns the native value or the supplied
@@ -382,7 +421,8 @@ see [security](../security.md#property-access).
 
 `object:pronoun_sub(text)` substitutes `%s`, `%o`, `%p`, `%a`, `%r`, and
 their uppercase variants. `%n` and `%N` use the actual object name (the
-uppercase form capitalizes its initial); `/%n` is never consulted. `%%`
+uppercase form capitalizes its initial) and require identity permission;
+`/%n` is never consulted. `%%`
 produces `%`, and unknown codes and a trailing `%` remain unchanged. Inserted
 values are not substituted recursively. One call observes a single coordinated
 snapshot; separate calls observe subsequent edits.
@@ -484,7 +524,7 @@ print(context:status("command.arguments")) -- available
 | `invocation.trigger` | The triggering exit. |
 | `invocation.caller` | Not applicable to a direct exit invocation. |
 | `initiator` | The invoking persona. |
-| `location` | The invoking persona's location captured when the execution starts. |
+| `location` | The invoking persona's location captured when execution starts; withheld if hidden from the principal. |
 | `script` | The script object; `script.revisionId` is the pinned revision UUID and `script.owner` is its owner at invocation. |
 | `authority.principal`, `authority.mode` | The selected principal and `"scriptOwner"` or `"exitOwner"`. Property operations check current principal permissions and applicable script grants. |
 | `process.id` | The generated execution UUID, not a world object. |

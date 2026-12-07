@@ -129,14 +129,15 @@ permissions. Queries must not leak hidden names, location, alternate personas,
 counts or membership through errors, iteration or metadata, except for
 deliberate disclosure such as the local identity behavior described below.
 
-#### Object information: proposed read policy
+#### Object information: read policy
 
-**Direction, not implemented:** Add read-only Lua object information for
-name, type, dbref, owner, location, contents, exits, flags, exit
-destinations, home, drop-to, and unparse formatting. Return object handles
-for object relationships. Collections should be bounded and fail explicitly
-when the limit is exceeded, rather than silently truncating. Preserve the
-distinction between an unlinked exit, an object destination, and HOME.
+**Current experimental behavior:** Lua exposes read-only object information
+for name, type, dbref, owner, location, contents, exits, flags, exit
+destinations, home, drop-to, and unparse formatting. Object relationships
+return handles. Bounded collections fail explicitly when the limit is
+exceeded. Exit destinations distinguish an unlinked exit, object
+destinations, and HOME. See the [Lua guide](user/lua.md#object-information)
+for exact result shapes and limits.
 
 - UUIDs and dbrefs are not secrets. A script with a non-USER object handle
   can obtain its dbref, but a handle does not itself grant other reads.
@@ -168,7 +169,7 @@ distinction between an unlinked exit, an object destination, and HOME.
   container; checking whether identity is available can therefore reveal
   proximity despite location and contents being hidden. DARK rooms are
   intended for roleplay and presentation, not as a privacy screen; see the
-  [visibility matrix](security.md#proposed-object-information-visibility).
+  [visibility matrix](security.md#object-information-visibility).
 - Unparse returns a dbref-only representation without identity permission.
   With identity permission, it returns a name alone unless the principal
   controls the object, has flag-read permission, or has link-destination,
@@ -176,21 +177,17 @@ distinction between an unlinked exit, an object destination, and HOME.
   conditions holds, it includes the dbref and flags. Link permission alone
   does not grant identity. This display rule does not restrict direct
   dbref reads.
-- Apply the shared policy to commands as well as Lua. Examining an
-  uncontrolled object should reveal only its non-USER owner, not properties
-  or other details. Looking from inside a DARK room still shows the room
-  name, description, and exits.
-- Apply DARK-room visibility to the invocation-location context snapshot,
-  marking it withheld when denied. Require identity-read permission for
-  `%n` and `%N` in Lua pronoun substitution.
+- Examining an uncontrolled object reveals only its non-USER owner, not
+  properties or other details. Looking from inside a DARK room still shows
+  the room name, description, and exits.
+- DARK-room visibility applies to the invocation-location context snapshot,
+  which is marked withheld when denied. Lua pronoun substitution requires
+  identity-read permission for `%n` and `%N`.
 
-The existing capability system is additive; a hide policy is a restriction,
-not another ordinary positive grant. Its precedence, management and audit
-must be explicit. Define exact limits, ordering, and error and
-withheld-result shapes before implementation. Coordinate the checks with
-changes to ownership, grants, flags and location. The existing matcher,
-pronoun service, context snapshot, `look`, and `examine` do not yet implement
-this policy.
+The capability system is additive; a hide policy is a restriction, not
+another ordinary positive grant. Object-information reads coordinate with
+ownership, grants, flags and location changes. Matching remains a separate
+operation and does not itself enforce the identity-read policy.
 
 ### Properties, locks, and MPI
 

@@ -79,19 +79,57 @@ public class SchemaIntegrationTest {
 
     @Test
     public void migrationVersionChecksAreOrderedAndTransactional() throws Exception {
-        assertEquals(1, scalar("SELECT version FROM tinymire_schema_version"));
+        assertEquals(2, scalar("SELECT version FROM tinymire_schema_version"));
         assertTransactionFails("INSERT INTO tinymire_schema_version (version) VALUES (1)");
-        assertTransactionFails("SELECT advance_schema_version(2)");
-        assertEquals(1, scalar("SELECT version FROM tinymire_schema_version"));
-        assertTransactionFails("SELECT advance_schema_version(1); CREATE TABLE migration_probe (id INTEGER); SELECT 1/0");
-        assertEquals(1, scalar("SELECT version FROM tinymire_schema_version"));
+        assertTransactionFails("SELECT advance_schema_version(3)");
+        assertEquals(2, scalar("SELECT version FROM tinymire_schema_version"));
+        assertTransactionFails("SELECT advance_schema_version(2); CREATE TABLE migration_probe (id INTEGER); SELECT 1/0");
+        assertEquals(2, scalar("SELECT version FROM tinymire_schema_version"));
         assertEquals(0, scalar("SELECT count(*) FROM pg_class WHERE oid=to_regclass('migration_probe')"));
-        execute("BEGIN; SELECT advance_schema_version(1); CREATE TABLE migration_probe (id INTEGER); COMMIT");
-        assertEquals(2, scalar("SELECT version FROM tinymire_schema_version"));
-        assertTransactionFails("SELECT advance_schema_version(1)");
-        assertEquals(2, scalar("SELECT version FROM tinymire_schema_version"));
-        execute("DELETE FROM tinymire_schema_version");
+        execute("BEGIN; SELECT advance_schema_version(2); CREATE TABLE migration_probe (id INTEGER); COMMIT");
+        assertEquals(3, scalar("SELECT version FROM tinymire_schema_version"));
         assertTransactionFails("SELECT advance_schema_version(2)");
+        assertEquals(3, scalar("SELECT version FROM tinymire_schema_version"));
+        execute("DELETE FROM tinymire_schema_version");
+        assertTransactionFails("SELECT advance_schema_version(3)");
+    }
+
+    @Test
+    public void objectInformationMigrationAddsPoliciesAndAuditsExistingDarkRooms() throws Exception {
+        execute("""
+                DROP TRIGGER before_change_hide_policy ON object_capability_policies;
+                DROP TRIGGER before_change_hide_grant ON capability_grants;
+                DROP TRIGGER before_change_hide_principal_default ON principal_capability_type_defaults;
+                DROP TRIGGER before_change_hide_object_default ON object_capability_type_defaults;
+                DROP FUNCTION check_hide_contents_policy();
+                DELETE FROM capability_flag_effects WHERE capability='object.hide_contents';
+                DELETE FROM capability_allowed_scopes WHERE capability LIKE 'object.read_%'
+                    OR capability='object.hide_contents';
+                DELETE FROM capability_definitions WHERE name LIKE 'object.read_%' OR name='object.hide_contents';
+                UPDATE tinymire_schema_version SET version=1;
+                """);
+        execute(resource("/db/seed-new-world.sql"));
+        execute("UPDATE objects SET flags=array_append(flags, 'DARK'::object_flag_enum) WHERE dbref=1");
+        execute(resource("/db/migrate-1-to-2.sql"));
+        assertEquals(2, scalar("SELECT version FROM tinymire_schema_version"));
+        assertEquals(4, scalar("SELECT count(*) FROM capability_definitions WHERE name LIKE 'object.read_%' "
+                + "OR name='object.hide_contents'"));
+        assertEquals(1, scalar("""
+                SELECT count(*) FROM capability_grant_history
+                WHERE source_kind='FLAG' AND event='BASELINE' AND capability='object.hide_contents'
+                  AND details->>'flag'='DARK'
+                """));
+        assertTransactionFails("""
+                INSERT INTO capability_grants (principal_id, capability, scope_kind, scope_object_id)
+                SELECT w.id, 'object.hide_contents', 'OBJECT', r.id FROM objects w, objects r
+                WHERE w.dbref=2 AND r.dbref=1
+                """);
+        assertTransactionFails("""
+                INSERT INTO object_capability_policies (object_id, capability, principal_id)
+                SELECT r.id, 'object.hide_contents', w.id FROM objects r, objects w
+                WHERE r.dbref=1 AND w.dbref=2
+                """);
+        assertTransactionFails("SELECT advance_schema_version(1)");
     }
 
     @Test(timeout = 15000)
@@ -100,16 +138,16 @@ public class SchemaIntegrationTest {
         CountDownLatch attemptingMigration = new CountDownLatch(1);
         connection.setAutoCommit(false);
         try {
-            execute("SELECT advance_schema_version(1)");
+            execute("SELECT advance_schema_version(2)");
             Future<Boolean> second = executor.submit(() -> {
                 try (Connection other = database.connect(); Statement statement = other.createStatement()) {
                     statement.execute("SET search_path TO " + schema + ", public");
                     attemptingMigration.countDown();
                     try {
-                        statement.execute("SELECT advance_schema_version(1)");
+                        statement.execute("SELECT advance_schema_version(2)");
                         return false;
                     } catch (SQLException expected) {
-                        return expected.getMessage().contains("expected 1, found 2");
+                        return expected.getMessage().contains("expected 2, found 3");
                     }
                 }
             });
@@ -122,7 +160,7 @@ public class SchemaIntegrationTest {
             }
             connection.commit();
             assertTrue(second.get(5, TimeUnit.SECONDS));
-            assertEquals(2, scalar("SELECT version FROM tinymire_schema_version"));
+            assertEquals(3, scalar("SELECT version FROM tinymire_schema_version"));
         } finally {
             connection.rollback();
             connection.setAutoCommit(true);

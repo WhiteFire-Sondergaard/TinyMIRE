@@ -37,7 +37,7 @@ if (prop !== null) print(prop.type + ": " + prop.value);
 ```
 
 The first argument is a canonical object UUID string, **not** a `#dbref`;
-`examine` displays UUIDs. The second is a property path. Lookup is
+`examine` of a controlled object displays its UUID. The second is a property path. Lookup is
 case-insensitive, repeated slashes are collapsed, and a leading slash is
 optional. A missing property returns `null`. Otherwise `type` and `value`
 are read-only strings. Types are `STRING`, `INTEGER`, `FLOAT`, `BOOLEAN`,

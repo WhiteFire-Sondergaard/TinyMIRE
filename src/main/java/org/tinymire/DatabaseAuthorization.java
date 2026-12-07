@@ -96,6 +96,10 @@ final class DatabaseAuthorization implements WorldAuthorization {
             enforcer.addPolicy("capability.has", capability, "grant");
         }
         enforcer.addPolicy("capability.has", "exit.accept_arguments", "grant");
+        for (String capability : List.of("object.read_identity", "object.read_relationships",
+                "object.read_flags", "object.hide_contents")) {
+            enforcer.addPolicy("capability.has", capability, "grant");
+        }
         enforcer.addPolicy("capability.manage_object", "*", "wizard");
         enforcer.addPolicy("capability.manage_object", "*", "manager");
         enforcer.addPolicy("capability.manage_object", "*", "owner_manageable");

@@ -77,6 +77,56 @@ function read() end
 ---@field id string Canonical UUID.
 local Object = {}
 
+---Read the actual object name, subject to identity permission.
+---@return string name
+function Object:name() end
+
+---Read the object type, subject to identity permission.
+---@return TinyMIRE.ObjectType type
+function Object:type() end
+
+---Read the display dbref of a valid non-USER object.
+---@return integer dbref
+function Object:dbref() end
+
+---Read the owner; USER owners are withheld and return nil.
+---@return TinyMIRE.Object? owner
+function Object:owner() end
+
+---Read the current location, subject to relationship and hiding rules.
+---@return TinyMIRE.Object? location
+function Object:location() end
+
+---Read direct contents except rooms and exits, ordered by movement order.
+---Requires relationship access and fails if the result exceeds the limit.
+---@return TinyMIRE.Object[] contents
+function Object:contents() end
+
+---Read direct exits in movement order, subject to relationship permission.
+---@return TinyMIRE.Object[] exits
+function Object:exits() end
+
+---Read the object's flag names, subject to flag-read permission.
+---@return string[] flags
+function Object:flags() end
+
+---Read ordered exit destinations as object handles or the string "HOME".
+---Returns an empty array for an unlinked or non-exit object.
+---@return (TinyMIRE.Object|"HOME")[] destinations
+function Object:destinations() end
+
+---Read a persona or thing's home; nil for other types or a withheld USER.
+---@return TinyMIRE.Object? home
+function Object:home() end
+
+---Read a room's drop-to; nil if absent, inapplicable, or a withheld USER.
+---@return TinyMIRE.Object? destination
+function Object:drop_to() end
+
+---Format an object according to identity, flag and link permissions.
+---@return string display
+function Object:unparse() end
+
 ---Read a native property value using the script owner's current permissions.
 ---Returns the supplied default, or nil, when absent. Access denial raises an error.
 ---@param path string Property path, at most 64 KiB of UTF-8.

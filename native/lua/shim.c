@@ -52,6 +52,8 @@ struct tinymire_lua {
   atomic_int cancelled;
   tinymire_lua_property_reader property_reader;
   void *property_userdata;
+  tinymire_lua_object_reader object_reader;
+  void *object_userdata;
   tinymire_lua_environment_reader environment_reader;
   void *environment_userdata;
   tinymire_lua_property_writer property_writer;
@@ -603,12 +605,64 @@ static int pronoun_operation(lua_State *L, int substitution) {
 static int object_pronoun(lua_State *L) { return pronoun_operation(L, 0); }
 static int object_pronoun_sub(lua_State *L) { return pronoun_operation(L, 1); }
 
+static int object_information(lua_State *L) {
+  ObjectHandle *handle = luaL_checkudata(L, 1, HANDLE_METATABLE);
+  tinymire_lua *state = get_state(L);
+  if (state->object_reader == NULL) return luaL_error(L, "Object information is unavailable.");
+  struct tinymire_lua_property result = {0};
+  consume_budget(L, 1);
+  int status = state->object_reader(state->object_userdata, (int)lua_tointeger(L, lua_upvalueindex(1)),
+      handle->uuid, UUID_LENGTH, "", 0, &result);
+  consume_budget(L, 1);
+  if (status == TINYMIRE_PROPERTY_MISSING) {
+    lua_pushnil(L);
+    return 1;
+  }
+  if (status == TINYMIRE_PROPERTY_DENIED) return luaL_error(L, "Object access denied.");
+  if (status == TINYMIRE_PROPERTY_LIMIT) return luaL_error(L, "Object information limit exceeded.");
+  if (status != TINYMIRE_PROPERTY_FOUND || result.type == NULL || result.value == NULL ||
+      result.type_length > TYPE_LIMIT || result.value_length > 256 * 1024)
+    return luaL_error(L, "Unable to read object information.");
+  consume_budget(L, result.value_length);
+  tinymire_property_push(L, result.type, result.type_length, result.value, result.value_length);
+  return 1;
+}
+
+static void push_object_operation(lua_State *L, int operation) {
+  lua_pushinteger(L, operation);
+  lua_pushcclosure(L, object_information, 1);
+}
+
 static int handle_index(lua_State *L) {
   ObjectHandle *handle = luaL_checkudata(L, 1, HANDLE_METATABLE);
   size_t length;
   const char *key = luaL_checklstring(L, 2, &length);
   if (length == 2 && memcmp(key, "id", 2) == 0)
     lua_pushlstring(L, handle->uuid, UUID_LENGTH);
+  else if (length == 4 && memcmp(key, "name", 4) == 0)
+    push_object_operation(L, TINYMIRE_OBJECT_NAME);
+  else if (length == 4 && memcmp(key, "type", 4) == 0)
+    push_object_operation(L, TINYMIRE_OBJECT_TYPE);
+  else if (length == 5 && memcmp(key, "dbref", 5) == 0)
+    push_object_operation(L, TINYMIRE_OBJECT_DBREF);
+  else if (length == 5 && memcmp(key, "owner", 5) == 0)
+    push_object_operation(L, TINYMIRE_OBJECT_OWNER);
+  else if (length == 8 && memcmp(key, "location", 8) == 0)
+    push_object_operation(L, TINYMIRE_OBJECT_LOCATION);
+  else if (length == 8 && memcmp(key, "contents", 8) == 0)
+    push_object_operation(L, TINYMIRE_OBJECT_CONTENTS);
+  else if (length == 5 && memcmp(key, "exits", 5) == 0)
+    push_object_operation(L, TINYMIRE_OBJECT_EXITS);
+  else if (length == 5 && memcmp(key, "flags", 5) == 0)
+    push_object_operation(L, TINYMIRE_OBJECT_FLAGS);
+  else if (length == 12 && memcmp(key, "destinations", 12) == 0)
+    push_object_operation(L, TINYMIRE_OBJECT_DESTINATIONS);
+  else if (length == 4 && memcmp(key, "home", 4) == 0)
+    push_object_operation(L, TINYMIRE_OBJECT_HOME);
+  else if (length == 7 && memcmp(key, "drop_to", 7) == 0)
+    push_object_operation(L, TINYMIRE_OBJECT_DROP_TO);
+  else if (length == 7 && memcmp(key, "unparse", 7) == 0)
+    push_object_operation(L, TINYMIRE_OBJECT_UNPARSE);
   else if (length == 9 && memcmp(key, "prop_read", 9) == 0)
     lua_pushcfunction(L, read_property);
   else if (length == 8 && memcmp(key, "prop_env", 8) == 0)
@@ -1156,6 +1210,14 @@ int tinymire_lua_set_property_reader_v2(tinymire_lua *state,
   if (state == NULL || state->ran || reader == NULL) return TINYMIRE_LUA_INVALID;
   state->property_reader = reader;
   state->property_userdata = userdata;
+  return TINYMIRE_LUA_OK;
+}
+
+int tinymire_lua_set_object_reader(tinymire_lua *state,
+    tinymire_lua_object_reader reader, void *userdata) {
+  if (state == NULL || state->ran || reader == NULL) return TINYMIRE_LUA_INVALID;
+  state->object_reader = reader;
+  state->object_userdata = userdata;
   return TINYMIRE_LUA_OK;
 }
 

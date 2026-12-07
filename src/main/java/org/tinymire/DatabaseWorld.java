@@ -67,18 +67,18 @@ final class DatabaseWorld implements World {
                     """);
                     ResultSet rows = versionTable.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing schema version; expected version 1");
+                    throw new SQLException("Missing schema version; expected version 2");
                 }
             }
             try (PreparedStatement version = connection.prepareStatement(
                     "SELECT version FROM tinymire_schema_version WHERE singleton");
                     ResultSet rows = version.executeQuery()) {
                 if (!rows.next()) {
-                    throw new SQLException("Missing schema version row; expected version 1");
+                    throw new SQLException("Missing schema version row; expected version 2");
                 }
                 int actual = rows.getInt(1);
-                if (actual != 1) {
-                    throw new SQLException("Unsupported schema version " + actual + "; expected version 1");
+                if (actual != 2) {
+                    throw new SQLException("Unsupported schema version " + actual + "; expected version 2");
                 }
             }
             try (PreparedStatement auth = connection.prepareStatement("""
@@ -218,6 +218,28 @@ final class DatabaseWorld implements World {
                     """); ResultSet rows = argumentsCapability.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
                     throw new SQLException("Missing exit argument capability; schema does not match the current version");
+                }
+            }
+            try (PreparedStatement objectCapabilities = connection.prepareStatement("""
+                    SELECT (SELECT count(*) FROM capability_definitions d
+                            JOIN capability_allowed_scopes s ON s.capability=d.name AND s.scope_kind='OBJECT'
+                            WHERE d.name IN ('object.read_identity', 'object.read_relationships',
+                                             'object.read_flags', 'object.hide_contents')
+                              AND d.owner_manageable AND d.target_type IS NULL AND d.principal_type IS NULL) = 4
+                      AND EXISTS (SELECT 1 FROM capability_flag_effects
+                                  WHERE flag='DARK' AND object_type='ROOM'
+                                    AND capability='object.hide_contents' AND effect='PUBLIC_OBJECT')
+                      AND (SELECT count(*) FROM pg_trigger
+                           WHERE NOT tgisinternal AND
+                             ((tgrelid='object_capability_policies'::regclass AND tgname='before_change_hide_policy')
+                               OR (tgrelid='capability_grants'::regclass AND tgname='before_change_hide_grant')
+                               OR (tgrelid='principal_capability_type_defaults'::regclass
+                                   AND tgname='before_change_hide_principal_default')
+                               OR (tgrelid='object_capability_type_defaults'::regclass
+                                   AND tgname='before_change_hide_object_default'))) = 4
+                    """); ResultSet rows = objectCapabilities.executeQuery()) {
+                if (!rows.next() || !rows.getBoolean(1)) {
+                    throw new SQLException("Missing object information policies; schema does not match the current version");
                 }
             }
             try (PreparedStatement registrations = connection.prepareStatement("""
@@ -431,6 +453,67 @@ final class DatabaseWorld implements World {
     enum AtomicPropertyOperation { INCREMENT, ARRAY_APPEND }
 
     static final class PropertySizeException extends IllegalArgumentException { }
+
+    private ObjectInformation objectInformation(Connection connection, ExecutionContext context) {
+        UUID origin = context.frame().authorityMode() == ExecutionContext.AuthorityMode.EXIT_OWNER
+                ? context.process().trigger() : context.frame().revision().script();
+        return new ObjectInformation(connection, authorization, context.frame().principal(), origin);
+    }
+
+    Optional<ScriptProperty> readScriptObjectInformation(ExecutionContext context, UUID target,
+            ObjectInformation.Operation operation) throws SQLException {
+        try (Connection connection = database.connect()) {
+            configureScriptConnection(connection);
+            try {
+                lockAuthorization(connection);
+                ExecutionContext.requirePrincipal(connection, context.frame().principal());
+                Optional<ScriptProperty> value = objectInformation(connection, context).read(target, operation);
+                connection.commit();
+                return value;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
+    boolean scriptContextLocationVisible(ExecutionContext context) throws SQLException {
+        UUID location = context.process().location();
+        try (Connection connection = database.connect()) {
+            configureScriptConnection(connection);
+            try {
+                lockAuthorization(connection);
+                ExecutionContext.requirePrincipal(connection, context.frame().principal());
+                if (location == null) {
+                    connection.commit();
+                    return true;
+                }
+                boolean exists;
+                try (PreparedStatement query = connection.prepareStatement(
+                        "SELECT 1 FROM objects WHERE id=? AND object_type <> 'USER'")) {
+                    query.setObject(1, location);
+                    try (ResultSet rows = query.executeQuery()) {
+                        exists = rows.next();
+                    }
+                }
+                boolean visible = exists && objectInformation(connection, context)
+                        .locationVisible(context.process().invoker(), location);
+                connection.commit();
+                return visible;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
 
     private void configureScriptConnection(Connection connection) throws SQLException {
         int wallMillis = scripting.wallSeconds() * 1000;
@@ -785,6 +868,10 @@ final class DatabaseWorld implements World {
             try {
                 lockAuthorization(connection);
                 ExecutionContext.requirePrincipal(connection, context.frame().principal());
+                if (substitution && PronounService.usesObjectName(input)
+                        && !objectInformation(connection, context).canIdentity(target)) {
+                    throw new ScriptPermissionException("Pronoun access denied.");
+                }
                 String result = PronounService.resolve(connection, target, substitution, input);
                 connection.commit();
                 return result;

@@ -45,6 +45,16 @@ final class PronounService {
         return result;
     }
 
+    static boolean usesObjectName(String text) {
+        for (int i = 0; i + 1 < text.length(); i++) {
+            if (text.charAt(i) == '%') {
+                char code = text.charAt(++i);
+                if (code == 'n' || code == 'N') return true;
+            }
+        }
+        return false;
+    }
+
     private static Snapshot snapshot(Connection connection, UUID target) throws SQLException {
         String name;
         try (PreparedStatement query = connection.prepareStatement(

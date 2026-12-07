@@ -342,6 +342,50 @@ public class LuaNativeTest {
     }
 
     @Test
+    public void objectCallbacksDecodeResultsAndSurfaceFailures() {
+        UUID target = UUID.fromString("01234567-89ab-cdef-0123-456789abcdef");
+        AtomicInteger failures = new AtomicInteger();
+        LuaNative.PropertyReader reader = new LuaNative.PropertyReader() {
+            public Optional<DatabaseWorld.ScriptProperty> read(UUID id, String path) {
+                return Optional.empty();
+            }
+
+            public Optional<DatabaseWorld.ScriptProperty> objectInformation(UUID id,
+                    ObjectInformation.Operation operation) throws SQLException {
+                assertEquals(target, id);
+                return switch (operation) {
+                    case NAME -> Optional.of(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.STRING, "Example"));
+                    case DBREF -> Optional.of(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.INTEGER, "42"));
+                    case OWNER -> Optional.empty();
+                    case CONTENTS -> Optional.of(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.ARRAY,
+                            "[\"#" + target + "\"]"));
+                    case DESTINATIONS -> Optional.of(new DatabaseWorld.ScriptProperty(PropertyCommand.Type.ARRAY,
+                            "[\"HOME\",\"#" + target + "\"]"));
+                    case FLAGS -> throw new ScriptPermissionException("denied");
+                    case EXITS -> throw new ObjectInformation.Limit();
+                    case LOCATION -> throw new SQLException("synthetic object information failure");
+                    default -> throw new IllegalArgumentException("Unexpected operation.");
+                };
+            }
+        };
+        LuaNative.Result result = lua.execute("""
+                local h=world:object('01234567-89ab-cdef-0123-456789abcdef')
+                assert(h:name() == 'Example' and h:dbref() == 42 and h:owner() == nil)
+                assert(h:contents()[1].id == h.id)
+                local links=h:destinations()
+                assert(links[1] == 'HOME' and links[2].id == h.id)
+                local ok,e=pcall(h.flags,h)
+                assert(not ok and e:find('Object access denied.',1,true))
+                ok,e=pcall(h.exits,h)
+                assert(not ok and e:find('Object information limit exceeded.',1,true))
+                ok,e=pcall(h.location,h)
+                assert(not ok and e:find('Unable to read object information.',1,true))
+                """, reader, lua.new Cancellation(), List.of(), null, null, null, failures::incrementAndGet);
+        assertEquals(result.message(), LuaNative.OK, result.status());
+        assertEquals(1, failures.get());
+    }
+
+    @Test
     public void environmentCallbackReturnsValueAndSourceAndSurfacesFailures() {
         UUID source = UUID.fromString("01234567-89ab-cdef-0123-456789abcdef");
         AtomicInteger failures = new AtomicInteger();

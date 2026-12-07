@@ -107,15 +107,180 @@ public class DatabaseWorldIntegrationTest {
 
     @Test
     public void startupRejectsMissingAndUnsupportedSchemaVersions() throws Exception {
-        execute(admin, "UPDATE tinymire_schema_version SET version=2");
+        execute(admin, "UPDATE tinymire_schema_version SET version=3");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("Unsupported schema version 2"));
+                .contains("Unsupported schema version 3"));
         execute(admin, "DELETE FROM tinymire_schema_version");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
                 .contains("Missing schema version row"));
         execute(admin, "DROP TABLE tinymire_schema_version");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("Missing schema version; expected version 1"));
+                .contains("Missing schema version; expected version 2"));
+    }
+
+    @Test
+    public void objectInformationSeparatesIdentityRelationshipsAndHiding() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        UUID garden = objectId("Garden");
+        UUID north = objectId("north", "Start/Limbo");
+        UUID south = objectId("south", "Garden");
+        ObjectInformation info = new ObjectInformation(admin, new DatabaseAuthorization(), explorer, explorer);
+
+        assertEquals("north", info.read(north, ObjectInformation.Operation.NAME).orElseThrow().value());
+        assertEquals(wizard.toString(), info.read(south, ObjectInformation.Operation.OWNER).orElseThrow().value());
+        assertTrue(info.read(wizard, ObjectInformation.Operation.OWNER).isEmpty());
+        assertThrows(ScriptPermissionException.class,
+                () -> info.read(objectId("root"), ObjectInformation.Operation.DBREF));
+        assertThrows(ScriptPermissionException.class, () -> info.read(south, ObjectInformation.Operation.NAME));
+        assertThrows(ScriptPermissionException.class, () -> info.read(south, ObjectInformation.Operation.FLAGS));
+        String remoteDbref = info.read(south, ObjectInformation.Operation.DBREF).orElseThrow().value();
+        assertEquals("#" + remoteDbref, info.read(south, ObjectInformation.Operation.UNPARSE).orElseThrow().value());
+        assertEquals(List.of("Owner: Wizard"), world.examine(explorer, "#" + south, ""));
+        assertEquals(List.of("Owner: Wizard"), world.examine(explorer, "#" + south, "/**"));
+
+        execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE id='" + north + "'");
+        assertEquals("Garden", info.read(garden, ObjectInformation.Operation.NAME).orElseThrow().value());
+        assertEquals("[\"#" + garden + "\"]",
+                info.read(north, ObjectInformation.Operation.DESTINATIONS).orElseThrow().value());
+        assertEquals(room.toString(), info.read(explorer, ObjectInformation.Operation.HOME).orElseThrow().value());
+        assertTrue(info.read(explorer, ObjectInformation.Operation.DROP_TO).isEmpty());
+        execute(admin, "INSERT INTO exit_links (exit_id, destination_kind, link_order) VALUES ('"
+                + north + "', 'HOME', 1)");
+        assertEquals("[\"#" + garden + "\", \"HOME\"]",
+                info.read(north, ObjectInformation.Operation.DESTINATIONS).orElseThrow().value());
+        world.changeFlag(wizard, FlagCommand.parse("#" + garden + "=LINK_OK"));
+        assertTrue(info.read(garden, ObjectInformation.Operation.UNPARSE).orElseThrow().value().startsWith("Garden(#"));
+        assertThrows(ScriptPermissionException.class, () -> info.read(garden, ObjectInformation.Operation.FLAGS));
+        world.capabilityCommand(wizard, "objectgrant", "#" + south, "object.read_identity #" + explorer);
+        assertEquals("south", info.read(south, ObjectInformation.Operation.NAME).orElseThrow().value());
+        assertEquals("south", info.read(south, ObjectInformation.Operation.UNPARSE).orElseThrow().value());
+        world.capabilityCommand(wizard, "objectgrant", "#" + south, "object.read_flags #" + explorer);
+        assertTrue(info.read(south, ObjectInformation.Operation.UNPARSE).orElseThrow().value().startsWith("south(#"));
+
+        world.changeFlag(wizard, FlagCommand.parse("#" + room + "=DARK"));
+        assertThrows(ScriptPermissionException.class, () -> info.read(room, ObjectInformation.Operation.CONTENTS));
+        assertThrows(ScriptPermissionException.class, () -> info.read(wizard, ObjectInformation.Operation.LOCATION));
+        assertEquals(room.toString(), info.read(explorer, ObjectInformation.Operation.LOCATION).orElseThrow().value());
+        assertEquals("Wizard", info.read(wizard, ObjectInformation.Operation.NAME).orElseThrow().value());
+        assertTrue(info.read(room, ObjectInformation.Operation.EXITS).orElseThrow().value().contains(north.toString()));
+        assertEquals("Start/Limbo", world.look(explorer).name());
+        world.capabilityCommand(wizard, "objectgrant", "#" + room, "object.read_relationships #" + explorer);
+        assertTrue(info.read(room, ObjectInformation.Operation.CONTENTS).orElseThrow().value().contains(wizard.toString()));
+        assertEquals(room.toString(), info.read(wizard, ObjectInformation.Operation.LOCATION).orElseThrow().value());
+        world.capabilityCommand(wizard, "objectrevoke", "#" + room, "object.read_relationships #" + explorer);
+
+        world.build(wizard, "@create", "Hidden test box");
+        UUID box = objectId("Hidden test box");
+        execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE id='" + box + "'");
+        world.build(wizard, "@create", "Hidden test item");
+        UUID item = objectId("Hidden test item");
+        execute(admin, "UPDATE objects SET location_id='" + box + "', owner_id='" + explorer + "' WHERE id='" + item + "'");
+        world.capabilityCommand(explorer, "objectgrant", "#" + box, "object.hide_contents *");
+        assertEquals(box.toString(), info.read(item, ObjectInformation.Operation.LOCATION).orElseThrow().value());
+        assertTrue(info.read(box, ObjectInformation.Operation.CONTENTS).orElseThrow().value().contains(item.toString()));
+        world.capabilityCommand(explorer, "objectgrant", "#" + item, "object.read_relationships #" + wizard);
+        world.changeFlag(wizard, FlagCommand.parse("me=QUELL"));
+        ObjectInformation other = new ObjectInformation(admin, new DatabaseAuthorization(), wizard, wizard);
+        assertThrows(ScriptPermissionException.class, () -> other.read(item, ObjectInformation.Operation.LOCATION));
+        world.capabilityCommand(explorer, "objectgrant", "#" + box, "object.read_relationships #" + wizard);
+        assertEquals(box.toString(), other.read(item, ObjectInformation.Operation.LOCATION).orElseThrow().value());
+        world.changeFlag(wizard, FlagCommand.parse("me=!QUELL"));
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(wizard, "objectgrant", "#" + north, "object.hide_contents *"));
+    }
+
+    @Test(timeout = 60000)
+    public void objectInformationCollectionsEnforceTheExactLimit() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        world.build(wizard, "@dig", "Limit Room");
+        UUID room = objectId("Limit Room");
+        execute(admin, """
+                WITH new_objects AS (
+                  INSERT INTO objects (object_type, name, owner_id, location_id)
+                  SELECT 'THING', 'Limit item ' || i, '%s', '%s' FROM generate_series(1, 4096) i
+                  RETURNING id
+                )
+                INSERT INTO things (object_id, home_id) SELECT id, '%s' FROM new_objects
+                """.formatted(wizard, room, room));
+        ObjectInformation info = new ObjectInformation(admin, new DatabaseAuthorization(), wizard, wizard);
+        assertEquals(4096, info.read(room, ObjectInformation.Operation.CONTENTS).orElseThrow().value()
+                .chars().filter(character -> character == '#').count());
+        execute(admin, """
+                WITH new_object AS (
+                  INSERT INTO objects (object_type, name, owner_id, location_id)
+                  VALUES ('THING', 'One too many', '%s', '%s') RETURNING id
+                )
+                INSERT INTO things (object_id, home_id) SELECT id, '%s' FROM new_object
+                """.formatted(wizard, room, room));
+        assertThrows(ObjectInformation.Limit.class, () -> info.read(room, ObjectInformation.Operation.CONTENTS));
+    }
+
+    @Test
+    public void objectInformationUsesExitLocationForDelegatedAuthority() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID garden = objectId("Garden");
+        UUID north = objectId("north", "Start/Limbo");
+        UUID south = objectId("south", "Garden");
+        UUID script = publishJavaScript("Delegated locality", wizard, wizard, "").frame().revision().script();
+        execute(admin, "UPDATE objects SET location_id='" + garden + "' WHERE id='" + script + "'");
+        world.build(wizard, "@open", "delegated-locality=#" + script);
+        UUID exit = objectId("delegated-locality");
+        execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE id='" + exit + "'");
+        world.scriptCommand(explorer, "authority", "#" + exit, "exit-owner");
+        world.capabilityCommand(wizard, "grant", "Wizard", "script.publish_delegated object:#" + script);
+        world.scriptCommand(wizard, "publish-delegated", "#" + script, "");
+        ExecutionContext context = ExecutionContext.start(admin, explorer, script, exit, null, true);
+
+        assertEquals("north", world.readScriptObjectInformation(context, north, ObjectInformation.Operation.NAME)
+                .orElseThrow().value());
+        assertThrows(ScriptPermissionException.class,
+                () -> world.readScriptObjectInformation(context, south, ObjectInformation.Operation.NAME));
+    }
+
+    @Test(timeout = 30000)
+    public void luaObjectInformationAndContextUseThePrincipalAndScriptLocation() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        UUID remote = objectId("south", "Garden");
+        UUID north = objectId("north", "Start/Limbo");
+        ExecutionContext initial = publishJavaScript("Object API", explorer, wizard, "");
+        UUID script = initial.frame().revision().script();
+        execute(admin, "UPDATE objects SET location_id='" + room + "' WHERE id='" + script + "'");
+        world.scriptCommand(explorer, "language", "#" + script, "LUA");
+        String source = """
+                local local_exit = world:object('%s')
+                local remote = world:object('%s')
+                local room = world:object('%s')
+                assert(local_exit:name() == 'north' and local_exit:type() == 'EXIT')
+                assert(remote:dbref() >= 0 and remote:unparse() == '#' .. remote:dbref())
+                assert(remote:owner().id == '%s')
+                assert(not pcall(remote.name, remote))
+                assert(not pcall(remote.flags, remote))
+                assert(not pcall(remote.pronoun_sub, remote, '%%n'))
+                assert(remote:pronoun_sub('%%%%n') == '%%n')
+                assert(not pcall(room.contents, room))
+                assert(#room:exits() > 0)
+                assert(context.location == nil and context:status('location') == 'withheld')
+                assert(world:object('%s'):owner() == nil)
+                assert(not pcall(world:object('%s').dbref, world:object('%s')))
+                print('ok')
+                """.formatted(north, remote, room, wizard, wizard, objectId("root"), objectId("root"));
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, source);
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        world.changeFlag(wizard, FlagCommand.parse("#" + room + "=DARK"));
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 20, Path.of(library));
+        LuaRuntime runtime = new LuaRuntime(world, new ScriptExecutionCoordinator(config), Path.of(library));
+        assertEquals("ok\n", runtime.execute(world.startScript(wizard, script, null)).standard());
     }
 
     @Test
@@ -513,10 +678,7 @@ public class DatabaseWorldIntegrationTest {
               CROSS JOIN unnest(ARRAY['/public', '/.private', '/_private', '/%private', '/~visible', '/@hidden']) path
               WHERE dbref=1;
             """);
-        List<String> other = world.examine(explorer, "here", "/**");
-        assertTrue(other.stream().anyMatch(line -> line.contains("/public")));
-        assertTrue(other.stream().anyMatch(line -> line.contains("/~visible")));
-        assertFalse(other.stream().anyMatch(line -> line.contains("private") || line.contains("@hidden")));
+        assertEquals(List.of("Owner: Wizard"), world.examine(explorer, "here", "/**"));
         assertFalse(world.examine(explorer, "here", "").contains("A quiet starting room with a path north."));
         assertEquals("A quiet starting room with a path north.", world.look(explorer).description());
         assertEquals("Permission denied.", world.changeProperty(explorer, PropertyCommand.parse("here=/public:no", false)));
@@ -1254,6 +1416,16 @@ public class DatabaseWorldIntegrationTest {
         SQLException missingAudit = assertThrows(SQLException.class, () -> world.verify());
         assertTrue(missingAudit.getMessage().contains("Missing capability audit"));
         execute(admin, resource("/db/legacy/capability-audit-migration.sql"));
+        SQLException missingObjectPolicies = assertThrows(SQLException.class, () -> world.verify());
+        assertTrue(missingObjectPolicies.getMessage().contains("Missing object information policies"));
+        execute(admin, """
+                CREATE TRIGGER before_change_hide_principal_default
+                    BEFORE INSERT OR UPDATE ON principal_capability_type_defaults
+                    FOR EACH ROW EXECUTE FUNCTION check_hide_contents_policy();
+                CREATE TRIGGER before_change_hide_object_default
+                    BEFORE INSERT OR UPDATE ON object_capability_type_defaults
+                    FOR EACH ROW EXECUTE FUNCTION check_hide_contents_policy();
+                """);
         world.verify();
         assertTrue(new DatabaseAuthorization().allowsProperty(admin, actor(), objectId("Wizard"),
                 "/@old", "read_property"));
@@ -1364,7 +1536,7 @@ public class DatabaseWorldIntegrationTest {
         UUID member = world.findPersona("Member").orElseThrow();
         assertEquals("Permission denied.", world.changeProperty(member, PropertyCommand.parse("#51=/.private:no", false)));
         assertEquals("Property set.", world.changeProperty(explorer, PropertyCommand.parse("#51=/.private:yes", false)));
-        assertEquals(List.of("0 properties listed."), world.examine(member, "#51", "/**"));
+        assertEquals(List.of("Owner: Team"), world.examine(member, "#51", "/**"));
         UUID group;
         UUID thing;
         try (Statement query = admin.createStatement();
@@ -1687,7 +1859,7 @@ public class DatabaseWorldIntegrationTest {
                 enabled.move(wizard, "lua-run"));
         execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
         LuaRuntime.Failure denied = assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(pinned));
-        assertTrue(denied.getMessage(), denied.getMessage().contains("Property access denied."));
+        assertTrue(denied.getMessage(), denied.getMessage().contains("Execution principal is unavailable."));
     }
 
     @Test(timeout = 30000)
@@ -2439,7 +2611,7 @@ public class DatabaseWorldIntegrationTest {
         assertEquals("ok\n", runtime.execute(context).standard());
         execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
         LuaRuntime.Failure denied = assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context));
-        assertTrue(denied.getMessage().contains("Property access denied."));
+        assertTrue(denied.getMessage().contains("Execution principal is unavailable."));
     }
 
     @Test
@@ -3205,7 +3377,7 @@ public class DatabaseWorldIntegrationTest {
         assertThrowsScriptError(() -> world.scriptCommand(explorer, "publish-delegated", "#" + script, ""),
                 "Permission denied");
         assertThrowsScriptError(() -> world.scriptCommand(explorer, "authority", "#" + script, "exit-owner"),
-                "Permission denied");
+                "I don't see that here.");
         assertEquals(List.of("Exit authority set to exit-owner."),
                 world.scriptCommand(explorer, "authority", "#" + exit, "exit-owner"));
         assertEquals(World.MoveResult.UNAVAILABLE, world.move(explorer, "delegated").result());
@@ -4430,14 +4602,14 @@ public class DatabaseWorldIntegrationTest {
                 assertTrue(command(other, "connect Explorer ignored").contains("Room: Start/Limbo"));
                 assertTrue(command(wizard, "connect Wizard ignored").contains("Persona: Wizard"));
                 assertTrue(command(client, "connect Wizard ignored").contains("Already connected"));
-                assertTrue(command(client, "examine here").contains("Start/Limbo(#1RAL)"));
-                assertTrue(command(client, "ex here").contains("Start/Limbo(#1RAL)"));
-                assertTrue(command(client, "@e here").contains("Start/Limbo(#1RAL)"));
-                assertTrue(command(client, "examine #1RAL").contains("Start/Limbo(#1RAL)"));
-                assertTrue(command(client, "examine #" + roomId).contains("Start/Limbo(#1RAL)"));
-                assertTrue(command(client, "examine north").contains("Destination: Garden(#5R)"));
-                assertTrue(command(client, "@examine #1=/_/**").contains("0 properties listed."));
-                assertTrue(command(client, "examine here=/[abc").contains("Invalid property pattern"));
+                assertTrue(command(client, "examine here").contains("Owner: Wizard"));
+                assertTrue(command(client, "ex here").contains("Owner: Wizard"));
+                assertTrue(command(client, "@e here").contains("Owner: Wizard"));
+                assertTrue(command(client, "examine #1RAL").contains("Owner: Wizard"));
+                assertTrue(command(client, "examine #" + roomId).contains("Owner: Wizard"));
+                assertTrue(command(client, "examine north").contains("Owner: Wizard"));
+                assertTrue(command(client, "@examine #1=/_/**").contains("Owner: Wizard"));
+                assertTrue(command(wizard, "examine here=/[abc").contains("Invalid property pattern"));
                 String garden = command(client, "north");
                 assertTrue(garden.contains("Room: Garden"));
                 assertTrue(garden.contains("A small garden."));
@@ -4703,7 +4875,7 @@ public class DatabaseWorldIntegrationTest {
                 denied.changeProperty(actor, PropertyCommand.parse("here=clear:foo", true)));
         assertEquals(List.of("/foo:set_property", "/foo:delete_property_tree",
                 ":clear_properties", "/foo:delete_property_value"), requests);
-        assertEquals(List.of("0 properties listed."), world.examine(actor, "here", "/foo/**"));
+        assertEquals(List.of("Owner: Wizard"), world.examine(actor, "here", "/foo/**"));
     }
 
     @Test
@@ -4993,10 +5165,10 @@ public class DatabaseWorldIntegrationTest {
             """);
         List<String> details = world.examine(actor(), "here", "");
         assertTrue(details.get(0).contains("Start/Limbo(#1RAL)"));
-        assertTrue(details.get(0).contains("Parent: Global Environment(#0R)"));
+        assertTrue(details.get(0).contains("Parent: Global Environment"));
         assertTrue(details.contains("A quiet starting room with a path north."));
         assertTrue(details.contains("Exits:"));
-        assertTrue(details.contains("north(#8EDW)"));
+        assertTrue(details.contains("north"));
         assertTrue(details.contains("Explorer(#7P)"));
         assertTrue(details.stream().anyMatch(line -> line.startsWith("UUID: ")));
         assertEquals(details, world.examine(actor(), "#1", ""));
@@ -5012,7 +5184,7 @@ public class DatabaseWorldIntegrationTest {
         assertTrue(world.examine(actor(), "me", "").contains("Home: Start/Limbo(#1RAL)"));
         assertEquals(List.of("I don't see that here."), world.examine(actor(), "#3", ""));
         assertEquals(List.of("I don't see that here."), world.examine(actor(), "#99999", ""));
-        assertTrue(world.examine(actor(), "north", "").contains("Destination: Garden(#5RAL)"));
+        assertEquals(List.of("Owner: Wizard"), world.examine(actor(), "north", ""));
 
         List<String> root = world.examine(actor(), "here", "/");
         assertTrue(root.contains("dir /_/:(no value)"));
@@ -5065,9 +5237,9 @@ public class DatabaseWorldIntegrationTest {
         assertEquals(world.examine(actor(), "#1", ""), world.examine(actor(), "#1WrongM2", ""));
         assertEquals(world.examine(actor(), "#0", ""), world.examine(actor(), "#0R", ""));
         assertEquals(List.of("I don't see that here."), world.examine(actor(), "#999999P", ""));
-        assertTrue(world.examine(actor(), exitId, "").get(0).startsWith(exitId + "(#10E)"));
-        assertTrue(world.examine(actor(), "#00000000-0000-0000-0000-000000000123", "")
-                .get(0).startsWith("numeric uuid("));
+        assertEquals(objectId(exitId), ObjectExamination.resolve(admin, actor(), exitId).id());
+        assertEquals(objectId("numeric uuid"),
+                ObjectExamination.resolve(admin, actor(), "#00000000-0000-0000-0000-000000000123").id());
         for (String invalid : List.of("#", "#not-a-reference", "#1-2-3-4-5", "#1RAL-",
                 "#1_", "#9223372036854775808P")) {
             assertEquals(List.of("Invalid object reference."), world.examine(actor(), invalid, ""));
@@ -5105,7 +5277,7 @@ public class DatabaseWorldIntegrationTest {
         assertEquals(List.of("ref /types/account:(account hidden)", "arr /types/array:[1, 2]",
                 "bool /types/boolean:false", "flt /types/float:1.5", "dict /types/map:{\"a\": 1}",
                 "ref /types/old:" + oldExit + " (missing)", "6 properties listed."),
-                world.examine(actor(), "here", "/types/**"));
+                world.examine(objectId("Wizard"), "here", "/types/**"));
     }
 
     private void loadFixture() throws Exception {

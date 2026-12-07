@@ -46,7 +46,8 @@ final class CapabilityGrants {
         if (option.equals("grant") || option.equals("revoke")) {
             String[] parts = splitArgument(argument);
             Definition definition = definition(connection, parts[0]);
-            if (List.of("exit.accept_arguments", "script.approved_library", "registration.environment")
+            if (List.of("exit.accept_arguments", "script.approved_library", "registration.environment",
+                    "object.hide_contents")
                     .contains(definition.name())) {
                 throw new IllegalArgumentException("Use an object policy for " + definition.name() + ".");
             }
@@ -123,12 +124,24 @@ final class CapabilityGrants {
         if (definition.name().equals("script.approve_library")) {
             throw new IllegalArgumentException("Use a principal grant for script.approve_library.");
         }
-        if (List.of("exit.accept_arguments", "script.approved_library", "registration.environment")
+        if (List.of("exit.accept_arguments", "script.approved_library", "registration.environment",
+                "object.hide_contents")
                 .contains(definition.name())
                 && !parts[1].equals("*")) {
             throw new IllegalArgumentException(definition.name() + " requires the public principal *.");
         }
         requireTargetType(connection, definition, target);
+        if (definition.name().equals("object.hide_contents")) {
+            try (PreparedStatement query = connection.prepareStatement(
+                    "SELECT 1 FROM objects WHERE id=? AND object_type IN ('ROOM', 'THING', 'PERSONA')")) {
+                query.setObject(1, target);
+                try (ResultSet rows = query.executeQuery()) {
+                    if (!rows.next()) {
+                        throw new IllegalArgumentException("Hide contents requires a room, thing, or persona.");
+                    }
+                }
+            }
+        }
         if (definition.name().equals("registration.environment")) {
             try (PreparedStatement query = connection.prepareStatement(
                     "SELECT 1 FROM objects WHERE id=? AND object_type IN ('ROOM', 'THING')")) {

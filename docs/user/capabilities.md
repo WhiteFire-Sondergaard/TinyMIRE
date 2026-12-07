@@ -164,6 +164,10 @@ capability must allow object scope.
 | `exit.destination` | Permit an exit link to the target. This does not make every stored destination executable. | Principal `object:<target>` or target object policy/default; individual policy is owner-manageable. |
 | `room.parent` | Permit a newly created room to use the target ROOM as an explicit parent. Automatically selected parents follow separate rules. | Principal `object:<room>` or room object policy/default; individual policy is owner-manageable. |
 | `teleport.destination` | Permit use of the target as a teleport destination, or as the source when moving a persona. Control and object-type restrictions still apply. | Principal `object:<target>` or target object policy/default; individual policy is owner-manageable. |
+| `object.read_identity` | Read a target's name and type through Lua object information. | Principal `object:<target>` or target object policy/default; individual policy is owner-manageable. |
+| `object.read_relationships` | Read a target's relationships and contents; on a container it also bypasses its hide-contents policy. | Principal `object:<target>` or target object policy/default; individual policy is owner-manageable. |
+| `object.read_flags` | Read a target's flags through Lua object information. | Principal `object:<target>` or target object policy/default; individual policy is owner-manageable. |
+| `object.hide_contents` | Hide contents and their locations from ordinary relationship reads; this is a restriction, not an ordinary read grant. | Public `*` policy on an individual ROOM, THING, or PERSONA; manager or controller. No type default or direct principal grant. |
 
 Managers may also configure applicable principal and object-policy **type
 defaults**, as described below. Capability-specific principal and target
@@ -194,6 +198,7 @@ BUILDER requires grant-management authority.
 | --- | --- |
 | BUILDER on PERSONA | `build.create` for that persona. |
 | HAVEN on EXIT | Public `exit.accept_arguments`. |
+| DARK on ROOM | Public `object.hide_contents`. |
 | LINK_OK on ROOM | Public `link.destination`, `room.parent`, and `exit.destination`. |
 | LINK_OK on THING or PERSONA | Public `link.destination` and `exit.destination`. |
 | LINK_OK on EXIT or SCRIPT | Public `exit.destination`. |
@@ -204,6 +209,9 @@ BUILDER requires grant-management authority.
 For example, removing an `exit.destination` policy does not remove LINK_OK.
 Inspect both the object's flags and its explicit policies when troubleshooting.
 WIZARD and object control also supply authority in some contexts.
+Similarly, removing a hide-contents policy does not remove a room's DARK
+effect. A controller can set or clear DARK on a controlled room. DARK on a
+persona has no new hide-contents effect.
 
 ### Script authority and library trust
 

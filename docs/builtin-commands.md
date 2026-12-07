@@ -205,10 +205,11 @@ examine here=/_/*
 examine here=/_/**
 ```
 
-Aliases: `@examine`, `@ex`. Without a property pattern, shows object details,
-including type, flags, UUID, description,
+Aliases: `@examine`, `@ex`. For an object the caller controls, without a
+property pattern this shows details including type, flags, UUID, description,
 timestamps, and applicable contents, location, home, or exit destinations.
-Omitting the object selects the current room.
+For an uncontrolled object it shows only the owner, even with a property
+pattern. Omitting the object selects the current room.
 
 An object can be selected by:
 
@@ -223,10 +224,13 @@ An object can be selected by:
   may include ignored trailing ASCII letters and digits, such as `#1RAL`.
   A bare UUID-shaped string is treated as a local name, not a reference.
 
-Displayed object identifiers include the type initial followed by
-alphabetically ordered flag initials, for example `Start/Limbo(#1RAL)`.
-Account objects and account ownership are hidden. Locks and several legacy
-fields are not implemented.
+Related-object displays follow the
+[object visibility rules](security.md#object-information-visibility):
+they may show only a name or dbref, or include the type and alphabetically
+ordered flag initials, for example `Start/Limbo(#1RAL)`. Account objects and
+account ownership are hidden. Controlled-object contents and exit-destination
+listings are bounded at 4,096 entries and fail explicitly if exceeded. Locks
+and several legacy fields are not implemented.
 
 With a nonempty pattern after `=`, lists matching properties and a count.
 An empty pattern shows object details instead. Property paths are

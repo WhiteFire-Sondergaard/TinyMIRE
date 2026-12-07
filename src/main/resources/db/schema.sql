@@ -34,7 +34,7 @@ CREATE TABLE tinymire_schema_version (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
     version INTEGER NOT NULL CHECK (version >= 1)
 );
-INSERT INTO tinymire_schema_version (version) VALUES (1);
+INSERT INTO tinymire_schema_version (version) VALUES (2);
 
 CREATE FUNCTION advance_schema_version(expected_version INTEGER) RETURNS VOID AS $$
 DECLARE
@@ -454,7 +454,11 @@ INSERT INTO capability_definitions (name, description, owner_manageable) VALUES
     ('exit.destination', 'Allow an exit link to this object', TRUE),
     ('room.parent', 'Allow a new room to use this room as its parent', TRUE),
     ('teleport.destination', 'Allow teleportation to or from this object', TRUE),
-    ('exit.accept_arguments', 'Allow an exit to match trailing arguments', TRUE);
+    ('exit.accept_arguments', 'Allow an exit to match trailing arguments', TRUE),
+    ('object.read_identity', 'Read an object identity', TRUE),
+    ('object.read_relationships', 'Read object relationships and contents', TRUE),
+    ('object.read_flags', 'Read object flags', TRUE),
+    ('object.hide_contents', 'Hide contents and their locations from ordinary reads', TRUE);
 
 UPDATE capability_definitions SET target_type='ROOM' WHERE name='room.parent';
 UPDATE capability_definitions SET target_type='EXIT' WHERE name='exit.accept_arguments';
@@ -462,7 +466,9 @@ UPDATE capability_definitions SET target_type='EXIT' WHERE name='exit.accept_arg
 INSERT INTO capability_allowed_scopes (capability, scope_kind) VALUES
     ('link.destination', 'OBJECT'), ('exit.destination', 'OBJECT'),
     ('room.parent', 'OBJECT'), ('teleport.destination', 'OBJECT'),
-    ('exit.accept_arguments', 'OBJECT');
+    ('exit.accept_arguments', 'OBJECT'),
+    ('object.read_identity', 'OBJECT'), ('object.read_relationships', 'OBJECT'),
+    ('object.read_flags', 'OBJECT'), ('object.hide_contents', 'OBJECT');
 
 CREATE TABLE capability_flag_effects (
     flag object_flag_enum NOT NULL,
@@ -475,6 +481,7 @@ CREATE TABLE capability_flag_effects (
 INSERT INTO capability_flag_effects VALUES
     ('BUILDER', 'PERSONA', 'build.create', 'PRINCIPAL'),
     ('HAVEN', 'EXIT', 'exit.accept_arguments', 'PUBLIC_OBJECT'),
+    ('DARK', 'ROOM', 'object.hide_contents', 'PUBLIC_OBJECT'),
     ('ABODE', 'ROOM', 'link.destination', 'PUBLIC_OBJECT'),
     ('ABODE', 'PERSONA', 'link.destination', 'PUBLIC_OBJECT'),
     ('ABODE', 'ROOM', 'room.parent', 'PUBLIC_OBJECT'),
@@ -700,6 +707,35 @@ CREATE TRIGGER before_change_principal_capability_type_default
 CREATE TRIGGER before_change_object_capability_type_default
     BEFORE INSERT OR UPDATE ON object_capability_type_defaults
     FOR EACH ROW EXECUTE FUNCTION check_capability_type_default();
+
+CREATE FUNCTION check_hide_contents_policy() RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.capability = 'object.hide_contents' THEN
+        IF TG_TABLE_NAME <> 'object_capability_policies' THEN
+            RAISE EXCEPTION 'Hide contents requires an individual object policy';
+        END IF;
+        IF NEW.principal_id IS NOT NULL OR NOT EXISTS (
+            SELECT 1 FROM objects WHERE id=NEW.object_id
+              AND object_type IN ('ROOM', 'THING', 'PERSONA')
+        ) THEN
+            RAISE EXCEPTION 'Hide contents requires a public room, thing, or persona policy';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER before_change_hide_policy
+    BEFORE INSERT OR UPDATE ON object_capability_policies
+    FOR EACH ROW EXECUTE FUNCTION check_hide_contents_policy();
+CREATE TRIGGER before_change_hide_grant
+    BEFORE INSERT OR UPDATE ON capability_grants
+    FOR EACH ROW EXECUTE FUNCTION check_hide_contents_policy();
+CREATE TRIGGER before_change_hide_principal_default
+    BEFORE INSERT OR UPDATE ON principal_capability_type_defaults
+    FOR EACH ROW EXECUTE FUNCTION check_hide_contents_policy();
+CREATE TRIGGER before_change_hide_object_default
+    BEFORE INSERT OR UPDATE ON object_capability_type_defaults
+    FOR EACH ROW EXECUTE FUNCTION check_hide_contents_policy();
 
 CREATE TABLE property_type_defaults (
     id UUID PRIMARY KEY DEFAULT uuidv7(),

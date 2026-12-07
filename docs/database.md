@@ -53,17 +53,20 @@ import verification and rollback remain open.
 
 ### Schema versioning
 
-The current schema is version 1. `tinymire_schema_version` stores a single
-version row, and startup rejects a missing or unsupported version. Retired
-migrations are test fixtures only; recreate older disposable databases.
+The current schema is version 2. `tinymire_schema_version` stores a single
+version row, and startup rejects a missing or unsupported version.
+[`migrate-1-to-2.sql`](../src/main/resources/db/migrate-1-to-2.sql) upgrades
+a version 1 schema transactionally, including baseline audit records for
+existing DARK rooms. Earlier retired migrations are test fixtures only;
+recreate older disposable databases.
 
 Future schema migrations must each advance exactly one version and execute
-entirely in one transaction. For example, a migration from 1 to 2 starts:
+entirely in one transaction. For example, a migration from 2 to 3 starts:
 
 ```sql
 BEGIN;
-SELECT advance_schema_version(1);
--- Apply the version 2 schema changes here.
+SELECT advance_schema_version(2);
+-- Apply the version 3 schema changes here.
 COMMIT;
 ```
 

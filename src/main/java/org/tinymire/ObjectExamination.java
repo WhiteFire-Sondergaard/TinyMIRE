@@ -32,8 +32,23 @@ final class ObjectExamination {
         if (!authorization.allows(actor, object, "examine")) {
             return List.of("Permission denied.");
         }
+        ObjectInformation information = new ObjectInformation(connection, authorization, actor, actor);
+        if (!information.controls(object)) {
+            try (PreparedStatement query = connection.prepareStatement("""
+                    SELECT owner.name, owner.object_type FROM objects o
+                    LEFT JOIN objects owner ON owner.id=o.owner_id WHERE o.id=?
+                    """)) {
+                query.setObject(1, object);
+                try (ResultSet rows = query.executeQuery()) {
+                    if (!rows.next()) throw new SQLException("Examined object no longer exists");
+                    String owner = rows.getString(1);
+                    return List.of("Owner: " + (owner == null ? "(none)"
+                            : "USER".equals(rows.getString(2)) ? "(account hidden)" : owner));
+                }
+            }
+        }
         if (!pattern.isEmpty()) {
-            PropertyTree tree = properties(connection, actor, object, authorization);
+            PropertyTree tree = properties(connection, actor, object, authorization, information);
             String canonicalPattern;
             try (PreparedStatement query = connection.prepareStatement("SELECT lower(?)")) {
                 query.setString(1, pattern);
@@ -51,7 +66,7 @@ final class ObjectExamination {
             output.add(count + (count == 1 ? " property listed." : " properties listed."));
             return output;
         }
-        return objectDetails(connection, actor, object, authorization);
+        return objectDetails(connection, actor, object, authorization, information);
     }
 
     static Target resolve(Connection connection, UUID actor, String target) throws SQLException {
@@ -269,7 +284,7 @@ final class ObjectExamination {
     }
 
     private static PropertyTree properties(Connection connection, UUID actor, UUID object,
-            WorldAuthorization authorization) throws SQLException {
+            WorldAuthorization authorization, ObjectInformation information) throws SQLException {
         PropertyTree tree = new PropertyTree();
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT p.prop_path, p.prop_type,
@@ -296,7 +311,7 @@ final class ObjectExamination {
                     String type = rows.getString(2);
                     String value = rows.getString(3);
                     if (type.equals("REFERENCE")) {
-                        value = relatedObject(rows, 4, 7);
+                        value = relatedObject(information, rows, 4, 8);
                         if (value == null) {
                             value = rows.getString(8) + " (missing)";
                         }
@@ -327,7 +342,7 @@ final class ObjectExamination {
     }
 
     private static List<String> objectDetails(Connection connection, UUID actor, UUID object,
-            WorldAuthorization authorization) throws SQLException {
+            WorldAuthorization authorization, ObjectInformation information) throws SQLException {
         List<String> output = new ArrayList<>();
         String type;
         String location;
@@ -342,7 +357,8 @@ final class ObjectExamination {
                        home.name, home.dbref, home.object_type,
                        dropto.name, dropto.dbref, dropto.object_type, location.object_type,
                        array_to_string(location.flags, ' '),
-                       array_to_string(home.flags, ' '), array_to_string(dropto.flags, ' ')
+                       array_to_string(home.flags, ' '), array_to_string(dropto.flags, ' '),
+                       location.id, home.id, dropto.id
                 FROM objects o
                 LEFT JOIN objects owner ON owner.id=o.owner_id
                 LEFT JOIN objects location ON location.id=o.location_id
@@ -361,11 +377,12 @@ final class ObjectExamination {
                 }
                 type = rows.getString(3);
                 String owner = "USER".equals(rows.getString(6)) ? "(account hidden)" : rows.getString(5);
+                UUID locationId = rows.getObject(25, UUID.class);
                 location = rows.getString(7) == null ? "(none)" : "USER".equals(rows.getString(21))
-                        ? "(account hidden)" : unparse(rows.getString(7), rows.getLong(8),
-                                rows.getString(21), rows.getString(22));
-                home = relatedObject(rows, 15, 23);
-                dropTo = relatedObject(rows, 18, 24);
+                        ? "(account hidden)" : information.read(locationId, ObjectInformation.Operation.UNPARSE)
+                                .orElseThrow().value();
+                home = relatedObject(information, rows, 15, 26);
+                dropTo = relatedObject(information, rows, 18, 27);
                 String header = unparse(rows.getString(1), rows.getLong(2), type, rows.getString(4));
                 if (owner != null) {
                     header += "  Owner: " + owner;
@@ -390,7 +407,7 @@ final class ObjectExamination {
                 output.add("[ Use 'examine <object>=/' to list root properties. ]");
             }
         }
-        appendContents(connection, object, type, output);
+        appendContents(connection, object, type, output, information);
         if (type.equals("ROOM") && dropTo != null) {
             output.add("Dropped objects go to: " + dropTo);
         }
@@ -401,12 +418,13 @@ final class ObjectExamination {
             output.add((type.equals("EXIT") ? "Source: " : "Location: ") + location);
         }
         if (type.equals("EXIT")) {
-            appendDestinations(connection, object, output);
+            appendDestinations(connection, object, output, information);
         }
         return output;
     }
 
-    private static String relatedObject(ResultSet rows, int column, int flagsColumn) throws SQLException {
+    private static String relatedObject(ObjectInformation information, ResultSet rows, int column, int idColumn)
+            throws SQLException {
         String name = rows.getString(column);
         if (name == null) {
             return null;
@@ -414,7 +432,8 @@ final class ObjectExamination {
         if ("USER".equals(rows.getString(column + 2))) {
             return "(account hidden)";
         }
-        return unparse(name, rows.getLong(column + 1), rows.getString(column + 2), rows.getString(flagsColumn));
+        return information.read(rows.getObject(idColumn, UUID.class), ObjectInformation.Operation.UNPARSE)
+                .orElseThrow().value();
     }
 
     static String unparse(String name, long dbref, String type, String flags) {
@@ -433,20 +452,25 @@ final class ObjectExamination {
         return TIMESTAMP.format(rows.getTimestamp(column).toInstant().atZone(ZoneId.systemDefault()));
     }
 
-    private static void appendContents(Connection connection, UUID object, String type, List<String> output)
+    private static void appendContents(Connection connection, UUID object, String type, List<String> output,
+            ObjectInformation information)
             throws SQLException {
         List<String> contents = new ArrayList<>();
         List<String> exits = new ArrayList<>();
         try (PreparedStatement query = connection.prepareStatement("""
-                SELECT name, dbref, object_type, array_to_string(flags, ' ') FROM objects
+                SELECT id, object_type FROM objects
                 WHERE location_id=? AND object_type NOT IN ('ROOM', 'USER')
-                ORDER BY location_order DESC, id
+                ORDER BY location_order DESC, id LIMIT 4097
                 """)) {
             query.setObject(1, object);
             try (ResultSet rows = query.executeQuery()) {
                 while (rows.next()) {
-                    String item = relatedObject(rows, 1, 4);
-                    (rows.getString(3).equals("EXIT") ? exits : contents).add(item);
+                    if (contents.size() + exits.size() >= ObjectInformation.MAX_RESULTS) {
+                        throw new IllegalArgumentException("Object information limit exceeded.");
+                    }
+                    String item = information.read(rows.getObject(1, UUID.class), ObjectInformation.Operation.UNPARSE)
+                            .orElseThrow().value();
+                    (rows.getString(2).equals("EXIT") ? exits : contents).add(item);
                 }
             }
         }
@@ -464,18 +488,23 @@ final class ObjectExamination {
         }
     }
 
-    private static void appendDestinations(Connection connection, UUID object, List<String> output)
+    private static void appendDestinations(Connection connection, UUID object, List<String> output,
+            ObjectInformation information)
             throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
-                SELECT l.destination_kind, d.name, d.dbref, d.object_type, array_to_string(d.flags, ' ')
+                SELECT l.destination_kind, d.name, d.dbref, d.object_type, d.id
                 FROM exit_links l LEFT JOIN objects d ON d.id=l.destination_id
-                WHERE l.exit_id=? ORDER BY l.link_order
+                WHERE l.exit_id=? ORDER BY l.link_order LIMIT 4097
                 """)) {
             query.setObject(1, object);
             try (ResultSet rows = query.executeQuery()) {
+                int count = 0;
                 while (rows.next()) {
+                    if (++count > ObjectInformation.MAX_RESULTS) {
+                        throw new IllegalArgumentException("Object information limit exceeded.");
+                    }
                     output.add("Destination: " + (rows.getString(1).equals("HOME")
-                            ? "*HOME*" : relatedObject(rows, 2, 5)));
+                            ? "*HOME*" : relatedObject(information, rows, 2, 5)));
                 }
             }
         }

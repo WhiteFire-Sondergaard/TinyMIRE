@@ -65,6 +65,9 @@ final class TypeDefaults {
         String[] parts = CapabilityGrants.splitArgument(argument);
         CapabilityGrants.Definition definition = CapabilityGrants.definition(connection, parts[0]);
         rejectIndividualTrust(definition.name());
+        if (definition.name().equals("object.hide_contents")) {
+            throw new IllegalArgumentException("Hide contents requires an individual object policy.");
+        }
         if (definition.name().equals("exit.accept_arguments")) {
             throw new IllegalArgumentException("Use an object policy for exit.accept_arguments.");
         }
@@ -103,6 +106,9 @@ final class TypeDefaults {
         String[] parts = CapabilityGrants.splitArgument(argument);
         CapabilityGrants.Definition definition = CapabilityGrants.definition(connection, parts[0]);
         rejectIndividualTrust(definition.name());
+        if (definition.name().equals("object.hide_contents")) {
+            throw new IllegalArgumentException("Hide contents requires an individual object policy.");
+        }
         if (definition.name().equals("script.approve_library")) {
             throw new IllegalArgumentException("Use a principal grant for script.approve_library.");
         }

@@ -6,8 +6,11 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 final class LuaRuntime {
+    private static final Logger LOG = Logger.getLogger(LuaRuntime.class.getName());
     record Output(String standard, String error) { }
     static final class Aborted extends RuntimeException { }
 
@@ -117,15 +120,31 @@ final class LuaRuntime {
             }
 
             @Override
+            public Optional<DatabaseWorld.ScriptProperty> objectInformation(UUID target,
+                    ObjectInformation.Operation operation) throws SQLException {
+                return world.readScriptObjectInformation(execution, target, operation);
+            }
+
+            @Override
             public PropertyDirectories.Result directory(UUID target,
                     PropertyDirectories.Operation operation, String path, String pattern) throws SQLException {
                 return world.queryScriptPropertyDirectory(execution, target, operation, path, pattern);
             }
         };
         return coordinator.execute(control -> {
+            boolean locationVisible;
+            try {
+                locationVisible = world.scriptContextLocationVisible(execution);
+            } catch (ScriptPermissionException e) {
+                throw new Failure(e.getMessage(), false);
+            } catch (SQLException e) {
+                LOG.log(Level.WARNING, "Unable to evaluate Lua invocation location", e);
+                if (databaseFailure != null) databaseFailure.run();
+                throw new Failure("Unable to evaluate invocation context.", false);
+            }
             LuaNative.Result result = nativeLibrary.execute(execution.frame().revision().source(),
                     propertyReader, cancellation,
-                    LuaNative.contextFields(execution), id -> world.readLuaLibrary(execution, id),
+                    LuaNative.contextFields(execution, locationVisible), id -> world.readLuaLibrary(execution, id),
                     interaction == null ? null : output -> {
                         interaction.output(output);
                         control.beginInput();

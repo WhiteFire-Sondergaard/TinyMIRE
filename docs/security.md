@@ -99,9 +99,10 @@ absence of a rule.
 **Evaluation dependency:** [jCasbin](https://github.com/apache/casbin-jcasbin)
 is included in the Maven build for evaluation of flexible role-,
 relationship-, and attribute-based policy. The local world prototype calls it
-through a TinyMIRE interface for room look, exit movement, and examine, but
-its policy permits those actions for everyone and is not a complete security
-policy. Capability, building, flag, script-editing, and property-access
+through a TinyMIRE interface for room look, exit movement, and examine. Those
+base actions remain permissive; examine applies additional object-control
+checks described below. This is not a complete security policy. Capability,
+building, flag, script-editing, and property-access
 decisions also go through jCasbin, using current database facts in their rules.
 Retaining jCasbin is not a final architectural decision. The
 current Apache jCasbin project is incubating, and the dependency brings
@@ -124,13 +125,13 @@ transaction strategy. Failure to obtain required facts should not become a
 grant. Direct database access must be appropriately restricted, since SQL
 operations do not check in-world permissions.
 
-### Proposed object-information visibility
+### Object-information visibility
 
-**Direction for review, not implemented:** The following matrix summarizes
-the proposed Lua object-information reads. Columns describe the object being
+**Current experimental behavior:** The following matrix summarizes
+the Lua object-information reads. Columns describe the object being
 queried; situations can overlap, and an applicable grant can add access.
-See [extension object information](extensions.md#object-information-proposed-read-policy)
-for the proposed operations and remaining implementation decisions.
+See [extension object information](extensions.md#object-information-read-policy)
+and the [Lua guide](user/lua.md#object-information) for operations and limits.
 
 | Attribute | Controlled object | Local, uncontrolled | Inside controlled container | Target of controlled object's link | Other remote object |
 |---|---|---|---|---|---|
@@ -153,10 +154,9 @@ location is not such a link.
 locations of objects inside it. Control of the container or an explicit
 relationship-read grant on it bypasses hiding; control of an object also
 permits its location. Other relationship-read requirements still apply.
-Looking from inside a DARK room is intended to show the room name, description,
-and exits.
+Looking from inside a DARK room shows the room name, description, and exits.
 
-The proposed DARK-room behavior is for roleplay and presentation, not a
+The DARK-room behavior is for roleplay and presentation, not a
 privacy screen. It can represent a dark room where occupants are discovered
 through interaction, or avoid displaying a long occupant list on entry; a
 separate command to list occupants is a possible workflow, not an implemented
@@ -167,10 +167,9 @@ Unparse returns a dbref-only representation without identity access. With
 identity access, it returns the name; control, a flag-read grant, or
 link-destination, exit-destination, or room-parent permission also permits
 the dbref and flags in that display. These display rules do not limit direct
-dbref reads. The proposed command change makes `examine` of an uncontrolled
-object show only its non-USER owner. The planned Lua invocation-location
-snapshot and pronoun substitution also need the checks described in the
-extension design; the current services do not implement them.
+dbref reads. `examine` of an uncontrolled object shows only its non-USER
+owner. Lua invocation-location snapshots and `%n`/`%N` pronoun substitution
+use the checks described in the extension design.
 
 ### Object matching and registration trust
 
