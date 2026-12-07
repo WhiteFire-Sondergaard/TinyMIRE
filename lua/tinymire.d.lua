@@ -264,6 +264,7 @@ function world:array(value) end
 function world:dictionary(value) end
 
 ---Match using the invoking persona's context; the result grants no authority.
+---Non-exits allow word-boundary prefixes preserving punctuation; exits need exact names or aliases.
 ---@param name string Object selector.
 ---@param origin? string Optional controlled origin object's canonical UUID.
 ---@return string? id Canonical UUID, or nil if not found or ambiguous.

@@ -195,10 +195,15 @@ end
 object:prop_write("/example", "hello")
 ```
 
-`world:match(text)` uses the invoking persona's command-matching context and
+`world:match(text)` uses the invoking persona's object-selection context and
 returns a UUID, or `nil, "notFound"` / `nil, "ambiguous"`. Invalid
 registrations and lookup failures raise an error. It identifies an object
-without granting any permission on it. Lua library imports use their separate
+without granting any permission on it. Local non-exits accept case-insensitive
+prefixes of the remaining name at word boundaries, retaining punctuation and
+spaces (for example, `2020.m` matches `muf-test-2020.muf`). Exact names take
+precedence; exits require a complete name or alias. See
+[object selection](usage.md#build-run-and-connect) for the shared matching rules.
+Lua library imports use their separate
 top-level-script registration context instead. An optional second argument is
 the canonical UUID of an origin whose `/_reg` properties the script principal
 may read; matching then uses that object's own context. Registered-name lookup

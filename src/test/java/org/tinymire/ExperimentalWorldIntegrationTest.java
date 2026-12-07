@@ -232,6 +232,42 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test
+    public void objectWordPrefixesPreservePunctuationAndRemainingText() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        world.scriptCommand(wizard, "create", "cmd-lineedit-test.lua", "LUA");
+        world.scriptCommand(wizard, "create", "lib-lineedit.lua", "LUA");
+        world.scriptCommand(wizard, "create", "muf-test-2020.muf", "LUA");
+        world.build(wizard, "@create", "Test Orange");
+        world.build(wizard, "@action", "lineedit-test;le=here");
+        world.build(wizard, "@action", "run-test=here");
+        UUID command = objectId("cmd-lineedit-test.lua");
+        UUID library = objectId("lib-lineedit.lua");
+        UUID dated = objectId("muf-test-2020.muf");
+        for (String selector : List.of("cmd-lineedit-", "lineedit-", "LINEEDIT-T", "test.lua", "cmd-lineedit-test.l")) {
+            assertEquals(selector, command, ExperimentalExamine.resolve(admin, wizard, selector).id());
+        }
+        assertEquals(library, ExperimentalExamine.resolve(admin, wizard, "lineedit.lua").id());
+        for (String selector : List.of("linee", "lineedit")) {
+            assertEquals(selector, "I don't know which one you mean.",
+                    ExperimentalExamine.resolve(admin, wizard, selector).error());
+        }
+        for (String selector : List.of("2020", "2020.m", "test-2020.")) {
+            assertEquals(selector, dated, ExperimentalExamine.resolve(admin, wizard, selector).id());
+        }
+        assertEquals(objectId("Test Orange"), ExperimentalExamine.resolve(admin, wizard, "test oran").id());
+        for (String selector : List.of("run", "ineedit", "edit-test", "test_2020", "ex 2020", ".lua")) {
+            assertEquals(selector, "I don't see that here.",
+                    ExperimentalExamine.resolve(admin, wizard, selector).error());
+        }
+        UUID exit = objectId("lineedit-test;le");
+        assertEquals(exit, ExperimentalExamine.resolve(admin, wizard, "lineedit-test").id());
+        assertEquals(exit, ExperimentalExamine.resolve(admin, wizard, "le").id());
+        world.build(wizard, "@create", "lineedit-");
+        assertEquals(objectId("lineedit-"), ExperimentalExamine.resolve(admin, wizard, "lineedit-").id());
+    }
+
+    @Test
     public void startupRequiresRegistrationMigration() throws Exception {
         execute(admin, """
                 DROP TRIGGER after_change_registration_environment_owner ON objects;

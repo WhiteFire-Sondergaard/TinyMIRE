@@ -214,8 +214,9 @@ final class ExperimentalExamine {
                 WHERE o.object_type NOT IN ('ROOM', 'USER', 'EXIT')
                   AND o.location_id IN (actor.id, actor.location_id)
                   AND EXISTS (
-                    SELECT 1 FROM regexp_split_to_table(lower(o.name), '[^[:alnum:]]+') word
-                    WHERE starts_with(word, lower(?)))
+                    SELECT 1 FROM generate_series(1, char_length(o.name)) AS position(start)
+                    WHERE (start=1 OR substr(o.name, start-1, 2) ~ '[^[:alnum:]][[:alnum:]]')
+                      AND starts_with(substr(lower(o.name), start), lower(?)))
                 ORDER BY o.id
                 """)) {
             query.setObject(1, actor);

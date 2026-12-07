@@ -211,7 +211,12 @@ escaping. Listings use legacy-style type prefixes and counts; newer property
 types have prototype-specific prefixes.
 
 Local non-exit names also match prefixes at word boundaries; exact matches
-take precedence. Actions on nearby things and exits in parent environments
+take precedence. Each prefix is compared with the remaining name, preserving
+punctuation and spaces: `lineedit-` matches `cmd-lineedit-test.lua`, `2020.m`
+matches `muf-test-2020.muf`, and `test oran` matches `Test Orange`. Boundaries
+are the start of the name and alphanumeric characters following non-alphanumeric
+characters; arbitrary substrings inside a word do not match.
+Actions on nearby things and exits in parent environments
 can be selected by exact alias. See [registrations](builtin-commands.md#register)
 for lookup trust and explicit group selection.
 

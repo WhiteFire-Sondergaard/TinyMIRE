@@ -142,7 +142,9 @@ other object-taking commands distinguishes:
 - `*name` for a persona, restricted to an unquelled WIZARD principal.
 - Ordinary names: exact local non-exit names first, then exact exit aliases
   attached to the subject, nearby things, or environment ancestors, then
-  word-prefix local non-exit names. Exit priority precedes distance; a tie at
+  word-prefix local non-exit names. Prefixes compare against the remaining name
+  at the start or an alphanumeric word boundary, preserving punctuation and
+  spaces; exits still require exact aliases. Exit priority precedes distance; a tie at
   the winning priority and distance is ambiguous. Other ambiguous matches
   fail rather than granting authority over an arbitrary object.
 
