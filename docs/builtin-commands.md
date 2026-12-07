@@ -533,10 +533,16 @@ value becomes the label. Multiple declarations must agree; empty, unsupported,
 conflicting, invalid or already-used labels reject publication. If neither
 is present, publication remains unlabeled. An explicit label bypasses
 detection. Other languages remain unlabeled unless a label is supplied.
-`#publish` snapshots the **saved** draft, without JavaScript or Lua syntax
-validation. `#restore` copies a revision's language and
-source to the draft without publishing. `#drop` permanently deletes a
-non-current revision; the published revision cannot be dropped. A deleted
+Both publication commands syntax-check the **saved** Lua draft without running
+it, and reject publication on a syntax error or when the Lua runtime is
+disabled or the check cannot complete. The error includes the source line
+when available; the previous published revision remains selected. This check
+does not validate imports or guarantee successful execution. JavaScript
+publication does not currently check syntax. Both commands snapshot the saved
+draft and report the revision UUID and its label, or explicitly say that no
+label was set. `#restore` copies a revision's language and source to the draft
+without publishing. `#drop` permanently deletes a non-current revision; the
+published revision cannot be dropped. A deleted
 revision's label becomes available for reuse. An active persona can invoke a
 published JavaScript or enabled Lua revision through a single-script room exit,
 as described in the [JavaScript](javascript.md#current-experimental-api) and

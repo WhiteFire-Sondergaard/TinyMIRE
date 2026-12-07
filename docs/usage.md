@@ -294,7 +294,8 @@ configuration file, not the working directory. Restart the server after
 changing the setting. Keep the generated `LUA-LICENSE` beside the native
 library when distributing it.
 An invalid or missing configured library fails startup; omitting the setting
-leaves JavaScript available. The executable JAR enables native access through
+leaves JavaScript available but prevents publishing Lua drafts, which require
+a syntax check. The executable JAR enables native access through
 its manifest; classpath-based launches need
 `--enable-native-access=ALL-UNNAMED`. See [Lua](lua.md) for its restricted API,
 limits and remaining native-operation risks.
@@ -314,8 +315,8 @@ make -C native/lua test
 mvn -Dtinymire.lua.testLibrary=target/lua-probe/libtinymire-lua.so test
 ```
 
-Rebuild the Lua shim after updating the server to provide current callbacks
-and traceback reporting; older shims are rejected.
+Rebuild the Lua shim after updating the server to provide current callbacks,
+traceback reporting and publication syntax checks; older shims are rejected.
 
 The Java Lua tests are skipped if that property is absent. PostgreSQL
 integration tests also require the separately configured disposable database

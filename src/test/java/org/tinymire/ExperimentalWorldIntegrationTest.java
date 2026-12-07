@@ -59,7 +59,12 @@ public class ExperimentalWorldIntegrationTest {
         execute(admin, resource("/db/schema.sql"));
         execute(admin, resource("/db/seed-new-world.sql"));
         database = new Database(config, schema + ",public");
-        world = new ExperimentalWorld(database, new ExperimentalAuthorization());
+        String luaLibrary = System.getProperty("tinymire.lua.testLibrary");
+        ServerConfig.ScriptConfig scripting = luaLibrary == null || luaLibrary.isBlank()
+                ? ServerConfig.ScriptConfig.defaults()
+                : new ServerConfig.ScriptConfig(128, 16, Path.of(luaLibrary));
+        world = new ExperimentalWorld(database, new ExperimentalAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), scripting);
     }
 
     @After
@@ -1538,7 +1543,8 @@ public class ExperimentalWorldIntegrationTest {
         ExperimentalWorld enabled = new ExperimentalWorld(database, new ExperimentalAuthorization(),
                 ServerConfig.AuthenticationConfig.defaults(), config);
         enabled.verify();
-        assertEquals(World.MoveResult.UNAVAILABLE, world.move(wizard, "lua-run").result());
+        ExperimentalWorld disabled = new ExperimentalWorld(database, new ExperimentalAuthorization());
+        assertEquals(World.MoveResult.UNAVAILABLE, disabled.move(wizard, "lua-run").result());
         assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "owner value\n", ""),
                 enabled.move(explorer, "lua-run"));
         assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "owner value\n", ""),
@@ -2485,6 +2491,8 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void luaLibrarySameOwnerIncludesGroupsAndRequiresPublication() throws Exception {
+        String libraryPath = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua publication", libraryPath != null && !libraryPath.isBlank());
         loadFixture();
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         UUID explorer = actor();
@@ -2599,6 +2607,8 @@ public class ExperimentalWorldIntegrationTest {
                         () -> luaRuntime.execute(luaContext)));
                 assertTrue("Lua callback did not start", entered.await(5, TimeUnit.SECONDS));
                 assertThrows(ScriptExecutionCoordinator.BusyException.class, () -> jsRuntime.execute(jsContext));
+                assertTrue(assertThrows(IllegalArgumentException.class,
+                        () -> luaRuntime.validatePublication("return 1")).getMessage().contains("capacity is busy"));
                 first.get(5, TimeUnit.SECONDS);
                 assertThrows(ScriptExecutionCoordinator.BusyException.class, () -> jsRuntime.execute(jsContext));
                 release.countDown();
@@ -2692,6 +2702,11 @@ public class ExperimentalWorldIntegrationTest {
                     + "print(context.command.line..'|'..tostring(context.command.name)..'|'..context.command.arguments)\n.end\n");
             readUntil(client, "Draft saved; editor closed.\r\n");
             assertTrue(command(client, "@program #publish demo").contains("Published revision"));
+            UUID script = objectId("demo");
+            enabled.saveScript(objectId("Wizard"), script, World.ScriptLanguage.LUA, "local x =\nif then\n");
+            String syntaxError = command(client, "@program #publish demo");
+            assertTrue(syntaxError, syntaxError.contains("Lua syntax error: script:2:"));
+            assertFalse(syntaxError, syntaxError.contains("Published revision"));
             assertTrue(command(client, "@open run=demo").contains("Exit created"));
             assertTrue(command(client, "@open run fast=demo").contains("Exit created"));
             String viaGo = command(client, "go run");
@@ -3816,8 +3831,12 @@ public class ExperimentalWorldIntegrationTest {
         world.scriptCommand(actor, "drop", "demo", "v1");
         assertThrowsScriptError(() -> world.scriptCommand(actor, "show", "demo", "v1"), "Version not found");
         assertThrowsScriptError(() -> world.scriptCommand(actor, "publish", "demo", "v2"), "already in use");
-        String published = world.scriptCommand(actor, "publish", "demo", "").getFirst();
+        List<String> publication = world.scriptCommand(actor, "publish", "demo", "");
+        assertEquals(2, publication.size());
+        assertEquals("No version label set.", publication.get(1));
+        String published = publication.getFirst();
         String reference = published.substring("Published revision ".length(), published.length() - 1);
+        UUID.fromString(reference.substring(1));
         assertEquals(List.of("1: stale editor", "Listed lines 1-1 of 1."),
                 world.scriptCommand(actor, "show", "demo", reference));
         assertThrowsScriptError(() -> world.scriptCommand(actor, "drop", "demo", reference), "currently published");
@@ -3828,6 +3847,8 @@ public class ExperimentalWorldIntegrationTest {
 
     @Test
     public void luaPublicationUsesSavedVersionDeclarations() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua publication", library != null && !library.isBlank());
         loadFixture();
         grantFixtureWizard();
         UUID actor = actor();
@@ -3835,9 +3856,14 @@ public class ExperimentalWorldIntegrationTest {
         World.ScriptDraft draft = world.openScript(actor, "demo");
         world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA,
                 "---@version 1.0.0\nlocal library = {\n_VERSION = \"1.0.0\",\n}\n");
-        world.scriptCommand(actor, "publish", "demo", "");
+        List<String> publication = world.scriptCommand(actor, "publish", "demo", "");
+        assertEquals(2, publication.size());
+        assertEquals("Version label: 1.0.0", publication.get(1));
+        String reference = publication.getFirst().substring("Published revision ".length(),
+                publication.getFirst().length() - 1);
+        UUID.fromString(reference.substring(1));
         assertTrue(world.scriptCommand(actor, "versions", "demo", "").getFirst()
-                .contains("[published] label=1.0.0"));
+                .contains(reference + " [published] label=1.0.0"));
         assertThrowsScriptError(() -> world.scriptCommand(actor, "publish", "demo", ""), "already in use");
 
         world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA,
@@ -3845,14 +3871,16 @@ public class ExperimentalWorldIntegrationTest {
         List<String> beforeFailure = world.scriptCommand(actor, "versions", "demo", "");
         assertThrowsScriptError(() -> world.scriptCommand(actor, "publish", "demo", ""), "do not match");
         assertEquals(beforeFailure, world.scriptCommand(actor, "versions", "demo", ""));
-        world.scriptCommand(actor, "publish", "demo", "override");
+        assertEquals("Version label: override",
+                world.scriptCommand(actor, "publish", "demo", "override").get(1));
         assertTrue(world.scriptCommand(actor, "versions", "demo", "").getFirst()
                 .contains("[published] label=override"));
 
         world.capabilityCommand(world.findPersona("Wizard").orElseThrow(), "grant", "Explorer",
                 "script.publish_delegated object:#" + draft.id());
         world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA, "--@version 4.0.0\n");
-        world.scriptCommand(actor, "publish-delegated", "demo", "");
+        assertEquals("Version label: 4.0.0",
+                world.scriptCommand(actor, "publish-delegated", "demo", "").get(1));
         assertTrue(world.scriptCommand(actor, "versions", "demo", "").getFirst().contains("label=4.0.0"));
         assertThrowsScriptError(() -> world.scriptCommand(actor, "publish-delegated", "demo", ""), "already in use");
         world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA,
@@ -3862,12 +3890,63 @@ public class ExperimentalWorldIntegrationTest {
         world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA, "_VERSION = '#invalid'\n");
         assertThrowsScriptError(() -> world.scriptCommand(actor, "publish", "demo", ""), "cannot contain");
         world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA, "print('no version')\n");
-        world.scriptCommand(actor, "publish", "demo", "");
+        assertEquals("No version label set.", world.scriptCommand(actor, "publish", "demo", "").get(1));
         assertFalse(world.scriptCommand(actor, "versions", "demo", "").getFirst().contains("label="));
 
         world.saveScript(actor, draft.id(), World.ScriptLanguage.JS, "--@version ignored\n");
         world.scriptCommand(actor, "publish", "demo", "");
         assertFalse(world.scriptCommand(actor, "versions", "demo", "").getFirst().contains("label="));
+    }
+
+    @Test
+    public void luaPublicationRequiresEnabledCompiler() throws Exception {
+        loadFixture();
+        grantFixtureWizard();
+        ExperimentalWorld disabled = new ExperimentalWorld(database, new ExperimentalAuthorization());
+        UUID actor = actor();
+        disabled.scriptCommand(actor, "create", "demo", "");
+        World.ScriptDraft draft = disabled.openScript(actor, "demo");
+        disabled.saveScript(actor, draft.id(), World.ScriptLanguage.JS, "print('old')");
+        disabled.scriptCommand(actor, "publish", "demo", "old");
+        List<String> before = disabled.scriptCommand(actor, "versions", "demo", "");
+        disabled.saveScript(actor, draft.id(), World.ScriptLanguage.LUA, "return 1");
+        assertThrowsScriptError(() -> disabled.scriptCommand(actor, "publish", "demo", "new"),
+                "requires the Lua runtime");
+        disabled.capabilityCommand(disabled.findPersona("Wizard").orElseThrow(), "grant", "Explorer",
+                "script.publish_delegated object:#" + draft.id());
+        assertThrowsScriptError(() -> disabled.scriptCommand(actor, "publish-delegated", "demo", "new"),
+                "requires the Lua runtime");
+        assertEquals(before, disabled.scriptCommand(actor, "versions", "demo", ""));
+    }
+
+    @Test
+    public void luaPublicationRejectsSyntaxErrorsWithoutReplacingRevision() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua publication", library != null && !library.isBlank());
+        loadFixture();
+        grantFixtureWizard();
+        UUID actor = actor();
+        world.scriptCommand(actor, "create", "demo", "");
+        World.ScriptDraft draft = world.openScript(actor, "demo");
+        world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA, "error('not executed')\n");
+        world.scriptCommand(actor, "publish", "demo", "valid");
+        List<String> before = world.scriptCommand(actor, "versions", "demo", "");
+
+        String invalid = "local value = 1\nif then\n";
+        world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA, invalid);
+        assertThrowsScriptError(() -> world.scriptCommand(actor, "publish", "demo", "invalid"),
+                "Lua syntax error: script:2:");
+        assertEquals(before, world.scriptCommand(actor, "versions", "demo", ""));
+        assertEquals(invalid, world.openScript(actor, "demo").source());
+
+        world.capabilityCommand(world.findPersona("Wizard").orElseThrow(), "grant", "Explorer",
+                "script.publish_delegated object:#" + draft.id());
+        assertThrowsScriptError(() -> world.scriptCommand(actor, "publish-delegated", "demo", "invalid"),
+                "Lua syntax error: script:2:");
+        assertEquals(before, world.scriptCommand(actor, "versions", "demo", ""));
+        world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA, "return 42\n");
+        world.scriptCommand(actor, "publish-delegated", "demo", "invalid");
+        assertTrue(world.scriptCommand(actor, "versions", "demo", "").getFirst().contains("label=invalid"));
     }
 
     @Test(timeout = 15000)
@@ -3919,7 +3998,9 @@ public class ExperimentalWorldIntegrationTest {
                 readUntil(third, "Connect with: connect <persona> <password>\r\n");
                 command(third, "connect Explorer ignored");
                 assertTrue(command(third, "@program #resume").contains("no editor to resume"));
-                assertTrue(command(third, "@program #publish demo=v1").contains("Published revision"));
+                String published = command(third, "@program #publish demo=v1");
+                assertTrue(published.contains("Published revision #"));
+                assertTrue(published.contains("Version label: v1\r\n"));
                 assertTrue(command(third, "@program #show demo=v1=2 3").contains("2: .dot\r\n3: \"quote"));
                 assertTrue(command(third, "@program #drop demo=v1").contains("currently published"));
             }

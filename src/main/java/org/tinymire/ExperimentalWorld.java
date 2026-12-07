@@ -933,7 +933,8 @@ final class ExperimentalWorld implements World {
             try {
                 lockAuthorization(connection);
                 requirePersona(connection, actor, false);
-                List<String> result = ExperimentalScripts.command(connection, actor, option, target, argument, authorization);
+                List<String> result = ExperimentalScripts.command(connection, actor, option, target, argument,
+                        authorization, lua);
                 connection.commit();
                 return result;
             } catch (SQLException | RuntimeException e) {

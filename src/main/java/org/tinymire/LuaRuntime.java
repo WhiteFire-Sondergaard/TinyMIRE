@@ -34,6 +34,26 @@ final class LuaRuntime {
         nativeLibrary = new LuaNative(library);
     }
 
+    void validatePublication(String source) {
+        LuaNative.Cancellation cancellation = nativeLibrary.new Cancellation();
+        LuaNative.Result result;
+        try {
+            result = coordinator.execute(() -> nativeLibrary.compile(source, cancellation), cancellation::cancel);
+        } catch (ScriptExecutionCoordinator.BusyException e) {
+            throw new IllegalArgumentException("Lua syntax check unavailable: script execution capacity is busy.", e);
+        } catch (ScriptExecutionCoordinator.DeadlineException e) {
+            throw new IllegalArgumentException("Lua syntax check timed out.", e);
+        }
+        switch (result.status()) {
+            case LuaNative.OK -> { }
+            case LuaNative.ERROR -> throw new IllegalArgumentException("Lua syntax error: " + result.message());
+            case LuaNative.MEMORY -> throw new IllegalArgumentException(
+                    "Lua syntax check failed due to insufficient memory: " + result.message());
+            case LuaNative.CANCELLED -> throw new IllegalArgumentException("Lua syntax check was cancelled.");
+            default -> throw new IllegalStateException("Unexpected Lua compilation status: " + result.status());
+        }
+    }
+
     Output execute(ExecutionContext execution) {
         return execute(execution, null);
     }

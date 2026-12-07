@@ -30,6 +30,11 @@ destination is unavailable; it never falls back to JavaScript. Set the language
 before opening the editor: an editor already open on the draft retains its
 original language and can overwrite a later language change when saved.
 
+Both `@program #publish` and `#publish-delegated` compile the saved Lua draft
+without executing it and reject syntax errors before creating a revision.
+They require Lua to be enabled. Compilation does not load imports or check
+runtime behavior; direct SQL publication does not perform this check.
+
 ### Interactive input
 
 `read()` returns the next line from the connection that invoked the exit,
@@ -507,6 +512,12 @@ precisely. A native function may be allowed to exceed the budget by a modest
 amount, provided its worst-case work and cancellation behavior are evaluated
 to avoid excessively long executions. Administrative logging of long-running
 script executions is a future goal; it is not implemented.
+
+Publication compilation uses the same admission slots, wall deadline, and
+8 MiB Lua allocation limit as execution. It holds the publication transaction's
+locks while waiting for the result. A timeout rejects publication, but cannot
+immediately interrupt native compilation; the slot remains occupied until
+cleanup finishes.
 
 The budget does not meter compilation, every VM/allocator operation or every
 host operation. Cancellation cannot immediately interrupt a blocked host
@@ -989,9 +1000,9 @@ They are not comprehensive differential, fuzz, or data-race testing.
   `edit_script` authorization. An open editor retains its snapshot and may
   overwrite the language on save. Publishing copies the saved language into
   the immutable revision.
-* Publishing does no syntax validation for JavaScript or Lua
-  ([built-in commands](builtin-commands.md)). Any future validation must
-  account for the work involved in compiling source.
+* Lua publication checks syntax using a fresh, memory-limited Lua state and
+  the shared execution coordinator; JavaScript publication does no syntax
+  validation ([built-in commands](builtin-commands.md)).
 * `ScriptExecutionCoordinatorTest` tests admission, deadlines and cleanup
   without PostgreSQL. Tests in `ExperimentalWorldIntegrationTest` (including
   the `javaScript...` tests) need a disposable database through

@@ -242,7 +242,8 @@ See [Lua](lua.md#libraries) for trust and revocation semantics.
 
 The prototype has an in-game editor and revision commands, described in
 [built-in commands](builtin-commands.md#program). Access requires control of
-the script or WIZARD authority. Its source size limit is enforced by the
+the script or WIZARD authority. Lua syntax checks apply to command publication,
+not direct SQL callers. Its source size limit is enforced by the
 application rather than the database, and there is no scheduler or
 version-history quota. Direct database access must be trusted. The JS, LUA,
 MPI, and MUF enum values do not themselves implement a runtime; the experimental

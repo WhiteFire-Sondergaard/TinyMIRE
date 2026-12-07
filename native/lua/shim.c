@@ -1065,7 +1065,7 @@ static int capture_traceback(lua_State *L) {
   return 1;
 }
 
-static int finish(tinymire_lua *state, int lua_status) {
+static int finish(tinymire_lua *state, int lua_status, int traceback) {
   int status;
   const char *message;
   if (state->terminal != TINYMIRE_LUA_OK) {
@@ -1091,7 +1091,7 @@ static int finish(tinymire_lua *state, int lua_status) {
     message = terminal_message(status);
     set_message(state, message, strlen(message));
   }
-  if (status != TINYMIRE_LUA_CANCELLED) {
+  if (traceback && status != TINYMIRE_LUA_CANCELLED) {
     const char unavailable[] = "\nstack traceback: unavailable";
     append_message(state, unavailable, sizeof(unavailable) - 1);
   }
@@ -1224,7 +1224,7 @@ int tinymire_lua_set_context(tinymire_lua *state,
 int tinymire_lua_run_v2(tinymire_lua *state, const char *source, size_t length) {
   if (state == NULL || source == NULL || state->ran) return TINYMIRE_LUA_INVALID;
   state->ran = 1;
-  if (atomic_load(&state->cancelled)) return finish(state, LUA_OK);
+  if (atomic_load(&state->cancelled)) return finish(state, LUA_OK, 1);
   lua_State *L = state->lua;
   lua_sethook(L, budget_hook, LUA_MASKCOUNT, HOOK_INTERVAL);
   lua_pushcfunction(L, initialize);
@@ -1236,7 +1236,15 @@ int tinymire_lua_run_v2(tinymire_lua *state, const char *source, size_t length) 
     lua_insert(L, -2);
     status = lua_pcall(L, 0, 0, lua_gettop(L) - 1);
   }
-  return finish(state, status);
+  return finish(state, status, 1);
+}
+
+int tinymire_lua_compile(tinymire_lua *state, const char *source, size_t length) {
+  if (state == NULL || source == NULL || state->ran) return TINYMIRE_LUA_INVALID;
+  state->ran = 1;
+  if (atomic_load(&state->cancelled)) return finish(state, LUA_OK, 0);
+  int status = luaL_loadbufferx(state->lua, source, length, "=script", "t");
+  return finish(state, status, 0);
 }
 
 int tinymire_lua_run(tinymire_lua *state, const char *source, size_t length) {

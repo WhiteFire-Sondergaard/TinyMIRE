@@ -16,7 +16,7 @@ final class ExperimentalScripts {
     private ExperimentalScripts() { }
 
     static List<String> command(Connection connection, UUID actor, String option, String target,
-            String argument, WorldAuthorization authorization) throws SQLException {
+            String argument, WorldAuthorization authorization, LuaRuntime lua) throws SQLException {
         if (option.equals("create")) {
             if (!argument.isEmpty()) {
                 throw new IllegalArgumentException("Use @program #create <name>.");
@@ -65,7 +65,7 @@ final class ExperimentalScripts {
                 if (delegated && !authorization.hasCapability(connection, actor, "script.publish_delegated", script.id())) {
                     throw new IllegalArgumentException("Permission denied.");
                 }
-                yield publish(connection, script, argument, delegated ? actor : null);
+                yield publish(connection, script, argument, delegated ? actor : null, lua);
             }
             case "restore" -> restore(connection, script, argument);
             case "drop" -> drop(connection, script, argument);
@@ -168,7 +168,8 @@ final class ExperimentalScripts {
         return List.of("Exit authority set to " + argument.toLowerCase(Locale.ROOT) + ".");
     }
 
-    private static List<String> publish(Connection connection, Script script, String label, UUID delegatedPublisher)
+    private static List<String> publish(Connection connection, Script script, String label, UUID delegatedPublisher,
+            LuaRuntime lua)
             throws SQLException {
         ScriptText.validate(script.source());
         if (label.isEmpty() && script.language() == World.ScriptLanguage.LUA) {
@@ -197,6 +198,12 @@ final class ExperimentalScripts {
                 }
             }
         }
+        if (script.language() == World.ScriptLanguage.LUA) {
+            if (lua == null) {
+                throw new IllegalArgumentException("Lua publication requires the Lua runtime for syntax checking.");
+            }
+            lua.validatePublication(script.source());
+        }
         try (PreparedStatement query = connection.prepareStatement(delegatedPublisher == null
                 ? "SELECT publish_script(?, ?)" : "SELECT publish_script(?, ?, ?)")) {
             query.setObject(1, script.id());
@@ -204,7 +211,8 @@ final class ExperimentalScripts {
             if (delegatedPublisher != null) query.setObject(3, delegatedPublisher);
             try (ResultSet rows = query.executeQuery()) {
                 rows.next();
-                return List.of("Published revision #" + rows.getObject(1, UUID.class) + ".");
+                return List.of("Published revision #" + rows.getObject(1, UUID.class) + ".",
+                        label.isEmpty() ? "No version label set." : "Version label: " + label);
             }
         }
     }

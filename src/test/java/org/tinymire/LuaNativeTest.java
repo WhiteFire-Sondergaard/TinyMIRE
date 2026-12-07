@@ -33,6 +33,20 @@ public class LuaNativeTest {
     }
 
     @Test
+    public void compilationChecksSyntaxWithoutExecutingCode() {
+        LuaNative.Result valid = lua.compile("error('must not execute')\nwhile true do end", lua.new Cancellation());
+        assertEquals(valid.message(), LuaNative.OK, valid.status());
+        assertEquals("", valid.output());
+        LuaNative.Result invalid = lua.compile("local value = 1\nif then\n", lua.new Cancellation());
+        assertEquals(LuaNative.ERROR, invalid.status());
+        assertTrue(invalid.message(), invalid.message().contains("script:2:"));
+        assertTrue(invalid.message(), !invalid.message().contains("stack traceback"));
+        LuaNative.Cancellation cancellation = lua.new Cancellation();
+        cancellation.cancel();
+        assertEquals(LuaNative.CANCELLED, lua.compile("return 1", cancellation).status());
+    }
+
+    @Test
     public void interactiveReadsDeliverPromptsAndReturnUnmodifiedLines() {
         List<String> prompts = new ArrayList<>();
         LuaNative.Result result = lua.execute("""

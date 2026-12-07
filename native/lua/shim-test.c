@@ -107,6 +107,20 @@ static void test_modules(void) {
   tinymire_lua_close(state);
 }
 
+static void test_compile_memory_limit(void) {
+  tinymire_lua *state = NULL;
+  check(tinymire_lua_create(64 * 1024, WORK_BUDGET, &state) == TINYMIRE_LUA_OK, "compile state");
+  if (state == NULL) return;
+  char source[128 * 1024 + 9];
+  memcpy(source, "return '", 8);
+  memset(source + 8, 'x', sizeof(source) - 9);
+  source[sizeof(source) - 1] = '\'';
+  check(tinymire_lua_compile(state, source, sizeof(source)) == TINYMIRE_LUA_MEMORY,
+      "compilation respects memory limit");
+  check(tinymire_lua_run(state, "", 0) == TINYMIRE_LUA_INVALID, "compiled state is single-use");
+  tinymire_lua_close(state);
+}
+
 static int property_reader(void *userdata, int metadata_only, const char *uuid, size_t uuid_length,
                            const char *path, size_t path_length, struct tinymire_lua_property *result) {
   int *calls = userdata;
@@ -282,6 +296,7 @@ int main(void) {
       "local s=string.rep('a', 200000); while true do pcall(string.find, s, '(.-)%$') end");
   test_properties();
   test_modules();
+  test_compile_memory_limit();
 
   tinymire_lua *state = NULL;
   check(tinymire_lua_create(0, 1, &state) == TINYMIRE_LUA_INVALID && state == NULL, "invalid memory limit");

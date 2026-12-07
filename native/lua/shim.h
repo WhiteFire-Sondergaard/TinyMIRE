@@ -149,9 +149,9 @@ typedef int (*tinymire_lua_input_reader)(void *userdata,
     const char *output, size_t output_length, struct tinymire_lua_input *result);
 
 /*
- * Create, run, read results and close on the same thread. A state runs at
- * most once. Only cancel is thread-safe; the caller must keep the state
- * alive until all concurrent cancel calls have returned. Output and message
+ * Create, run or compile, read results and close on the same thread. A state
+ * runs or compiles at most once. Only cancel is thread-safe; the caller must
+ * keep the state alive until all concurrent cancel calls have returned. Output and message
  * are byte spans, not NUL-terminated strings, valid until close. The input
  * callback receives output accumulated since the previous read; output() only
  * returns the undelivered remainder. On failure, discard that remainder.
@@ -183,6 +183,7 @@ TINYMIRE_LUA_API int tinymire_lua_set_context(tinymire_lua *state,
     const struct tinymire_context_field *fields, size_t count);
 TINYMIRE_LUA_API int tinymire_lua_run(tinymire_lua *state, const char *source, size_t length);
 TINYMIRE_LUA_API int tinymire_lua_run_v2(tinymire_lua *state, const char *source, size_t length);
+TINYMIRE_LUA_API int tinymire_lua_compile(tinymire_lua *state, const char *source, size_t length);
 TINYMIRE_LUA_API void tinymire_lua_cancel(tinymire_lua *state);
 TINYMIRE_LUA_API const char *tinymire_lua_output(const tinymire_lua *state, size_t *length);
 TINYMIRE_LUA_API const char *tinymire_lua_message(const tinymire_lua *state, size_t *length);

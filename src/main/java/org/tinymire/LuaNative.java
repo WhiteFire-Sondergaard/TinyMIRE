@@ -184,6 +184,7 @@ final class LuaNative {
     private final MethodHandle setInputReader;
     private final MethodHandle setContext;
     private final MethodHandle run;
+    private final MethodHandle compile;
     private final MethodHandle cancel;
     private final MethodHandle output;
     private final MethodHandle message;
@@ -225,6 +226,8 @@ final class LuaNative {
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
             run = downcall(library, "tinymire_lua_run_v2", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+            compile = downcall(library, "tinymire_lua_compile", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
             cancel = downcall(library, "tinymire_lua_cancel", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
             output = downcall(library, "tinymire_lua_output", FunctionDescriptor.of(ValueLayout.ADDRESS,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS));
@@ -240,6 +243,47 @@ final class LuaNative {
         MemorySegment symbol = library.find(name)
                 .orElseThrow(() -> new IllegalArgumentException("Lua native library is missing " + name));
         return linker.downcallHandle(symbol, descriptor);
+    }
+
+    Result compile(String source, Cancellation cancellation) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment resultPointer = arena.allocate(ValueLayout.ADDRESS);
+            int createStatus;
+            try {
+                createStatus = (int) create.invokeExact((long) MEMORY_LIMIT, WORK_BUDGET, resultPointer);
+            } catch (Throwable e) {
+                throw nativeFailure(e);
+            }
+            if (createStatus != OK) {
+                return new Result(createStatus, "", "Unable to create Lua state.");
+            }
+            MemorySegment state = resultPointer.get(ValueLayout.ADDRESS, 0);
+            try {
+                if (!cancellation.register(state)) {
+                    return new Result(CANCELLED, "", "Lua compilation cancelled.");
+                }
+                try {
+                    byte[] bytes = source.getBytes(StandardCharsets.UTF_8);
+                    MemorySegment text = arena.allocate(Math.max(1, bytes.length), 1);
+                    MemorySegment.copy(bytes, 0, text, ValueLayout.JAVA_BYTE, 0, bytes.length);
+                    int status;
+                    try {
+                        status = (int) compile.invokeExact(state, text, (long) bytes.length);
+                    } catch (Throwable e) {
+                        throw nativeFailure(e);
+                    }
+                    return new Result(status, "", readBytes(arena, state, message, 128 * 1024));
+                } finally {
+                    cancellation.unregister();
+                }
+            } finally {
+                try {
+                    close.invokeExact(state);
+                } catch (Throwable e) {
+                    throw nativeFailure(e);
+                }
+            }
+        }
     }
 
     Result execute(String source, PropertyReader reader, Cancellation cancellation) {
