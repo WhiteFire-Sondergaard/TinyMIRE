@@ -515,9 +515,6 @@ final class MudServer implements Closeable {
                 player.sendLine("Editing " + safeText(draft.name()) + ". Use .h for help.");
             } else {
                 int equals = body.indexOf('=');
-                if (option.equals("create") && equals >= 0) {
-                    throw new IllegalArgumentException("Use @program #create <name>.");
-                }
                 String target = (equals < 0 ? body : body.substring(0, equals)).trim();
                 String value = equals < 0 ? "" : body.substring(equals + 1).trim();
                 for (String line : world.scriptCommand(player.actor, option, target, value)) {

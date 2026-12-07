@@ -325,7 +325,7 @@ public class ExperimentalWorldIntegrationTest {
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         assertBuildRejected(wizard, "@dig", "Room !trap", "Invalid object name");
         assertBuildRejected(wizard, "@open", "north;room !trap", "Invalid object name");
-        assertThrowsScriptError(() -> world.scriptCommand(wizard, "create", "Script !trap", ""), "Invalid object name");
+        assertThrowsScriptError(() -> world.scriptCommand(wizard, "create", "Script !trap", "JS"), "Invalid object name");
         assertTrue(world.build(wizard, "@create", "Box!").contains("Thing created"));
     }
 
@@ -464,7 +464,7 @@ public class ExperimentalWorldIntegrationTest {
         world.capabilityCommand(explorer, "objectrevoke", room, "link.destination *");
         assertBuildRejected(visitor, "@link", "me=" + room, "Permission denied");
         assertEquals("Permission denied.", world.changeFlag(visitor, FlagCommand.parse(room + "=LINK_OK")));
-        world.scriptCommand(explorer, "create", "OwnerScript", "");
+        world.scriptCommand(explorer, "create", "OwnerScript", "JS");
         String script = reference("OwnerScript");
         assertThrowsScriptError(() -> world.capabilityCommand(explorer, "objectgrant", script,
                 "script.publish_delegated Visitor"), "Permission denied");
@@ -1291,10 +1291,10 @@ public class ExperimentalWorldIntegrationTest {
         loadFixture();
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         UUID explorer = actor();
-        world.scriptCommand(wizard, "create", "WizardOwned", "");
+        world.scriptCommand(wizard, "create", "WizardOwned", "JS");
         assertThrows(IllegalArgumentException.class,
                 () -> world.scriptCommand(explorer, "language", reference("WizardOwned"), "LUA"));
-        world.scriptCommand(wizard, "create", "SecretScript", "");
+        world.scriptCommand(wizard, "create", "SecretScript", "JS");
         String script = reference("SecretScript");
         assertThrowsScriptError(() -> world.openScript(explorer, script), "Permission denied");
         assertThrowsScriptError(() -> world.scriptCommand(explorer, "list", script, ""), "Permission denied");
@@ -1307,7 +1307,7 @@ public class ExperimentalWorldIntegrationTest {
         loadFixture();
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         UUID explorer = actor();
-        world.scriptCommand(wizard, "create", "ContextScript", "");
+        world.scriptCommand(wizard, "create", "ContextScript", "JS");
         UUID script = objectId("ContextScript");
         execute(admin, "UPDATE scripts SET source_code='first' WHERE object_id='" + script + "'");
         world.scriptCommand(wizard, "publish", "#" + script, "first");
@@ -1427,7 +1427,7 @@ public class ExperimentalWorldIntegrationTest {
         loadFixture();
         UUID wizard = world.findPersona("Wizard").orElseThrow();
         UUID explorer = actor();
-        world.scriptCommand(wizard, "create", "ContextScript", "");
+        world.scriptCommand(wizard, "create", "ContextScript", "JS");
         UUID script = objectId("ContextScript");
         assertThrows(IllegalArgumentException.class, () -> world.startScript(explorer, UUID.randomUUID(), null));
         assertThrows(IllegalStateException.class, () -> world.startScript(explorer, script, null));
@@ -2404,7 +2404,7 @@ public class ExperimentalWorldIntegrationTest {
         world.build(wizard, "@open", "use-parser=#" + script);
         assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "parsed\n", ""),
                 enabled.move(wizard, "use-parser"));
-        world.scriptCommand(wizard, "create", "UnpublishedLibrary", "");
+        world.scriptCommand(wizard, "create", "UnpublishedLibrary", "LUA");
         UUID unpublished = objectId("UnpublishedLibrary");
         execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE id='" + unpublished + "'");
         world.saveScript(explorer, unpublished, World.ScriptLanguage.LUA, "return 1");
@@ -2693,15 +2693,18 @@ public class ExperimentalWorldIntegrationTest {
         try (Socket client = connect(server)) {
             readUntil(client, "Connect with: connect <persona> <password>\r\n");
             command(client, "connect Wizard ignored");
-            assertTrue(command(client, "@program #create demo").contains("Script created"));
-            assertTrue(command(client, "@program #language demo=LUA").contains("Draft language set to LUA."));
+            assertTrue(command(client, "@program #create demo").contains("Use @program #create <name>=<JS|LUA>"));
+            assertTrue(command(client, "@program #create demo=lua").contains("Draft language: LUA."));
             send(client, "@program #edit demo\n");
             readUntil(client, "Editing demo. Use .h for help.\r\n");
             send(client, "print('hello\\27[31m')\n"
                     + "if context.command.name==nil then assert(context:status('command.name')=='unavailable') end\n"
                     + "print(context.command.line..'|'..tostring(context.command.name)..'|'..context.command.arguments)\n.end\n");
             readUntil(client, "Draft saved; editor closed.\r\n");
-            assertTrue(command(client, "@program #publish demo").contains("Published revision"));
+            String publication = command(client, "@program #publish demo");
+            assertTrue(publication.contains("Published revision"));
+            assertTrue(publication.contains("Language: LUA\r\n"));
+            assertTrue(command(client, "@program #versions demo").contains("language=LUA"));
             UUID script = objectId("demo");
             enabled.saveScript(objectId("Wizard"), script, World.ScriptLanguage.LUA, "local x =\nif then\n");
             String syntaxError = command(client, "@program #publish demo");
@@ -3363,7 +3366,7 @@ public class ExperimentalWorldIntegrationTest {
         try (Socket client = connect(server)) {
             readUntil(client, "Connect with: connect <persona> <password>\r\n");
             command(client, "connect Wizard ignored");
-            assertTrue(command(client, "@program #create demo").contains("Script created"));
+            assertTrue(command(client, "@program #create demo=JS").contains("Script created"));
             send(client, "@program #edit demo\n");
             readUntil(client, "Editing demo. Use .h for help.\r\n");
             send(client, "print('Hello from JavaScript!');\n.end\n");
@@ -3805,22 +3808,49 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test
+    public void scriptCreationRequiresAnExplicitSupportedLanguage() throws Exception {
+        loadFixture();
+        grantFixtureWizard();
+        UUID actor = actor();
+        for (String invalid : List.of("", "MUF", "MPI", "JavaScript", "LUA=JS")) {
+            assertThrowsScriptError(() -> world.scriptCommand(actor, "create", "demo", invalid),
+                    "Use @program #create <name>=<JS|LUA>");
+        }
+        try (PreparedStatement query = admin.prepareStatement("SELECT 1 FROM objects WHERE name=?")) {
+            query.setString(1, "demo");
+            try (ResultSet rows = query.executeQuery()) {
+                assertFalse(rows.next());
+            }
+        }
+        assertTrue(world.scriptCommand(actor, "create", "lua demo", "lua").getFirst()
+                .contains("Draft language: LUA."));
+        assertEquals(World.ScriptLanguage.LUA, world.openScript(actor, "lua demo").language());
+        assertTrue(world.scriptCommand(actor, "create", "js demo", "Js").getFirst()
+                .contains("Draft language: JS."));
+        assertEquals(World.ScriptLanguage.JS, world.openScript(actor, "js demo").language());
+    }
+
+    @Test
     public void scriptDraftsAndVersionsCanBePublishedRestoredAndDropped() throws Exception {
         loadFixture();
         grantFixtureWizard();
         UUID actor = actor();
-        assertTrue(world.scriptCommand(actor, "create", "demo", "").getFirst().contains("Script created"));
+        assertTrue(world.scriptCommand(actor, "create", "demo", "JS").getFirst().contains("Script created"));
         World.ScriptDraft first = world.openScript(actor, "demo");
         World.ScriptDraft second = world.openScript(actor, "demo");
         world.saveScript(actor, first.id(), first.language(), "one\n");
         world.saveScript(actor, second.id(), World.ScriptLanguage.MPI, "two\n");
         assertEquals("two\n", world.openScript(actor, "demo").source());
-        world.scriptCommand(actor, "publish", "demo", "v1");
+        assertEquals("Language: MPI", world.scriptCommand(actor, "publish", "demo", "v1").get(2));
         world.saveScript(actor, first.id(), first.language(), "three\n");
-        world.scriptCommand(actor, "publish", "demo", "v2");
+        assertEquals("Language: JS", world.scriptCommand(actor, "publish", "demo", "v2").get(2));
         assertEquals(List.of("1: two", "Listed lines 1-1 of 1."),
                 world.scriptCommand(actor, "show", "demo", "v1"));
         assertTrue(world.scriptCommand(actor, "versions", "demo", "").getFirst().contains("[published] label=v2"));
+        assertTrue(world.scriptCommand(actor, "versions", "demo", "").stream()
+                .anyMatch(line -> line.contains("label=v1 language=MPI")));
+        assertTrue(world.scriptCommand(actor, "versions", "demo", "").stream()
+                .anyMatch(line -> line.contains("label=v2 language=JS")));
         world.scriptCommand(actor, "restore", "demo", "v1");
         assertEquals("two\n", world.openScript(actor, "demo").source());
         assertEquals(World.ScriptLanguage.MPI, world.openScript(actor, "demo").language());
@@ -3832,8 +3862,9 @@ public class ExperimentalWorldIntegrationTest {
         assertThrowsScriptError(() -> world.scriptCommand(actor, "show", "demo", "v1"), "Version not found");
         assertThrowsScriptError(() -> world.scriptCommand(actor, "publish", "demo", "v2"), "already in use");
         List<String> publication = world.scriptCommand(actor, "publish", "demo", "");
-        assertEquals(2, publication.size());
+        assertEquals(3, publication.size());
         assertEquals("No version label set.", publication.get(1));
+        assertEquals("Language: JS", publication.get(2));
         String published = publication.getFirst();
         String reference = published.substring("Published revision ".length(), published.length() - 1);
         UUID.fromString(reference.substring(1));
@@ -3852,18 +3883,19 @@ public class ExperimentalWorldIntegrationTest {
         loadFixture();
         grantFixtureWizard();
         UUID actor = actor();
-        world.scriptCommand(actor, "create", "demo", "");
+        world.scriptCommand(actor, "create", "demo", "LUA");
         World.ScriptDraft draft = world.openScript(actor, "demo");
         world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA,
                 "---@version 1.0.0\nlocal library = {\n_VERSION = \"1.0.0\",\n}\n");
         List<String> publication = world.scriptCommand(actor, "publish", "demo", "");
-        assertEquals(2, publication.size());
+        assertEquals(3, publication.size());
         assertEquals("Version label: 1.0.0", publication.get(1));
+        assertEquals("Language: LUA", publication.get(2));
         String reference = publication.getFirst().substring("Published revision ".length(),
                 publication.getFirst().length() - 1);
         UUID.fromString(reference.substring(1));
         assertTrue(world.scriptCommand(actor, "versions", "demo", "").getFirst()
-                .contains(reference + " [published] label=1.0.0"));
+                .contains(reference + " [published] label=1.0.0 language=LUA"));
         assertThrowsScriptError(() -> world.scriptCommand(actor, "publish", "demo", ""), "already in use");
 
         world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA,
@@ -3879,8 +3911,9 @@ public class ExperimentalWorldIntegrationTest {
         world.capabilityCommand(world.findPersona("Wizard").orElseThrow(), "grant", "Explorer",
                 "script.publish_delegated object:#" + draft.id());
         world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA, "--@version 4.0.0\n");
-        assertEquals("Version label: 4.0.0",
-                world.scriptCommand(actor, "publish-delegated", "demo", "").get(1));
+        List<String> delegated = world.scriptCommand(actor, "publish-delegated", "demo", "");
+        assertEquals("Version label: 4.0.0", delegated.get(1));
+        assertEquals("Language: LUA", delegated.get(2));
         assertTrue(world.scriptCommand(actor, "versions", "demo", "").getFirst().contains("label=4.0.0"));
         assertThrowsScriptError(() -> world.scriptCommand(actor, "publish-delegated", "demo", ""), "already in use");
         world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA,
@@ -3904,7 +3937,7 @@ public class ExperimentalWorldIntegrationTest {
         grantFixtureWizard();
         ExperimentalWorld disabled = new ExperimentalWorld(database, new ExperimentalAuthorization());
         UUID actor = actor();
-        disabled.scriptCommand(actor, "create", "demo", "");
+        disabled.scriptCommand(actor, "create", "demo", "JS");
         World.ScriptDraft draft = disabled.openScript(actor, "demo");
         disabled.saveScript(actor, draft.id(), World.ScriptLanguage.JS, "print('old')");
         disabled.scriptCommand(actor, "publish", "demo", "old");
@@ -3926,7 +3959,7 @@ public class ExperimentalWorldIntegrationTest {
         loadFixture();
         grantFixtureWizard();
         UUID actor = actor();
-        world.scriptCommand(actor, "create", "demo", "");
+        world.scriptCommand(actor, "create", "demo", "LUA");
         World.ScriptDraft draft = world.openScript(actor, "demo");
         world.saveScript(actor, draft.id(), World.ScriptLanguage.LUA, "error('not executed')\n");
         world.scriptCommand(actor, "publish", "demo", "valid");
@@ -3953,7 +3986,7 @@ public class ExperimentalWorldIntegrationTest {
     public void editorRetainsPersonaSessionUntilLastConnectionDisconnects() throws Exception {
         loadFixture();
         grantFixtureWizard();
-        world.scriptCommand(actor(), "create", "demo", "");
+        world.scriptCommand(actor(), "create", "demo", "JS");
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 3), world);
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread serverThread = new Thread(() -> {
@@ -4961,7 +4994,7 @@ public class ExperimentalWorldIntegrationTest {
 
     private ExecutionContext publishJavaScript(String name, UUID owner, UUID invoker, String source) throws Exception {
         UUID wizard = world.findPersona("Wizard").orElseThrow();
-        world.scriptCommand(wizard, "create", name, "");
+        world.scriptCommand(wizard, "create", name, "JS");
         UUID script = objectId(name);
         execute(admin, "UPDATE objects SET owner_id='" + owner + "' WHERE id='" + script + "'");
         world.saveScript(owner, script, World.ScriptLanguage.JS, source);

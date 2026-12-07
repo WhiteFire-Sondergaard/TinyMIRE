@@ -11,7 +11,7 @@ For language-neutral requirements and migration planning, see
 On a disposable test world, connect as an unquelled WIZARD and enter:
 
 ```text
-@program #create demo
+@program #create demo=JS
 @program #edit demo
 print("Hello from JavaScript!");
 .end

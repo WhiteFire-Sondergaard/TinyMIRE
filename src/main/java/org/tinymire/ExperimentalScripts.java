@@ -18,18 +18,22 @@ final class ExperimentalScripts {
     static List<String> command(Connection connection, UUID actor, String option, String target,
             String argument, WorldAuthorization authorization, LuaRuntime lua) throws SQLException {
         if (option.equals("create")) {
-            if (!argument.isEmpty()) {
-                throw new IllegalArgumentException("Use @program #create <name>.");
-            }
+            World.ScriptLanguage language = parseLanguage(argument, "Use @program #create <name>=<JS|LUA>.");
             String name = ExperimentalBuilding.validName(target, false);
             authorize(connection, authorization, actor, actor, "build.create");
             UUID id = ExperimentalBuilding.create(connection, actor, "SCRIPT", name, actor);
-            ExperimentalBuilding.insertDetail(connection, "scripts", id, null);
+            try (PreparedStatement insert = connection.prepareStatement(
+                    "INSERT INTO scripts (object_id, language) VALUES (?, CAST(? AS script_language_enum))")) {
+                insert.setObject(1, id);
+                insert.setString(2, language.name());
+                insert.executeUpdate();
+            }
             try (PreparedStatement query = connection.prepareStatement("SELECT dbref FROM objects WHERE id=?")) {
                 query.setObject(1, id);
                 try (ResultSet rows = query.executeQuery()) {
                     rows.next();
-                    return List.of("Script created: " + name + "(#" + rows.getLong(1) + ").");
+                    return List.of("Script created: " + name + "(#" + rows.getLong(1) + "). Draft language: "
+                            + language.name() + ".");
                 }
             }
         }
@@ -75,15 +79,7 @@ final class ExperimentalScripts {
     }
 
     private static List<String> language(Connection connection, Script script, String argument) throws SQLException {
-        World.ScriptLanguage language;
-        try {
-            language = World.ScriptLanguage.valueOf(argument.toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Use @program #language <script>=<JS|LUA>.");
-        }
-        if (language != World.ScriptLanguage.JS && language != World.ScriptLanguage.LUA) {
-            throw new IllegalArgumentException("Use @program #language <script>=<JS|LUA>.");
-        }
+        World.ScriptLanguage language = parseLanguage(argument, "Use @program #language <script>=<JS|LUA>.");
         try (PreparedStatement update = connection.prepareStatement(
                 "UPDATE scripts SET language=CAST(? AS script_language_enum) WHERE object_id=?")) {
             update.setString(1, language.name());
@@ -91,6 +87,14 @@ final class ExperimentalScripts {
             update.executeUpdate();
         }
         return List.of("Draft language set to " + language.name() + ".");
+    }
+
+    private static World.ScriptLanguage parseLanguage(String argument, String usage) {
+        return switch (argument.toUpperCase(Locale.ROOT)) {
+            case "JS" -> World.ScriptLanguage.JS;
+            case "LUA" -> World.ScriptLanguage.LUA;
+            default -> throw new IllegalArgumentException(usage);
+        };
     }
 
     static World.ScriptDraft open(Connection connection, UUID actor, String target,
@@ -212,7 +216,8 @@ final class ExperimentalScripts {
             try (ResultSet rows = query.executeQuery()) {
                 rows.next();
                 return List.of("Published revision #" + rows.getObject(1, UUID.class) + ".",
-                        label.isEmpty() ? "No version label set." : "Version label: " + label);
+                        label.isEmpty() ? "No version label set." : "Version label: " + label,
+                        "Language: " + script.language().name());
             }
         }
     }
@@ -231,7 +236,7 @@ final class ExperimentalScripts {
         }
         List<String> output = new ArrayList<>();
         try (PreparedStatement query = connection.prepareStatement("""
-                SELECT revision_id, version_label, published_at, delegated_publisher FROM script_revisions
+                SELECT revision_id, version_label, published_at, delegated_publisher, language::text FROM script_revisions
                 WHERE script_id=? ORDER BY published_at DESC, revision_id DESC LIMIT 51 OFFSET ?
                 """)) {
             query.setObject(1, script.id());
@@ -247,6 +252,7 @@ final class ExperimentalScripts {
                     output.add("#" + id + (id.equals(script.published()) ? " [published]" : "")
                             + (rows.getObject(4, UUID.class) == null ? "" : " [delegated by " + rows.getObject(4, UUID.class) + "]")
                             + (label == null ? "" : " label=" + safeLabel(label))
+                            + " language=" + rows.getString(5)
                             + " " + rows.getObject(3));
                 }
             }

@@ -464,7 +464,7 @@ objects do not execute yet.
 ## `@program`
 
 ```text
-@program #create <name>
+@program #create <name>=<JS|LUA>
 @program #edit <script>
 @program #resume
 @program #language <script>=<JS|LUA>
@@ -478,8 +478,9 @@ objects do not execute yet.
 @program #drop <script>=<label-or-#uuid>
 ```
 
-Creation makes an unpublished JavaScript script carried by the persona; it
-does not enter the editor. Object matching is the same as `examine`. Edit opens
+Creation requires a language (`JS` or `LUA`, case-insensitive) and makes an
+unpublished script carried by the persona; it does not enter the editor. Object
+matching is the same as `examine`. Edit opens
 the saved draft in a persona-owned in-memory buffer; other connected clients
 remain in normal command mode. If the editing connection disconnects, another
 connection for that persona can use `#resume`. When the last connection
@@ -518,9 +519,10 @@ containing unsupported characters cannot be edited or listed by this
 prototype; it is not silently rewritten. The database itself does not enforce
 these limits.
 
-`#list` shows the saved draft; `#versions` lists 50 revisions per page and
-accepts a zero-based offset. `#show` lists a revision's source using a label
-or the full revision UUID prefixed with `#`. Labels are case-sensitive,
+`#list` shows the saved draft; `#versions` lists 50 revisions per page with
+each revision's language and accepts a zero-based offset. `#show` lists a
+revision's source using a label or the full revision UUID prefixed with `#`.
+Labels are case-sensitive,
 unique within a script, and optional; command-created labels cannot contain
 `=` or start with `#`. When no label is supplied for a Lua draft, both
 publication commands inspect its first 30 lines for standalone `--@version`
@@ -539,8 +541,8 @@ disabled or the check cannot complete. The error includes the source line
 when available; the previous published revision remains selected. This check
 does not validate imports or guarantee successful execution. JavaScript
 publication does not currently check syntax. Both commands snapshot the saved
-draft and report the revision UUID and its label, or explicitly say that no
-label was set. `#restore` copies a revision's language and source to the draft
+draft and report the revision UUID, language and label, or explicitly say that
+no label was set. `#restore` copies a revision's language and source to the draft
 without publishing. `#drop` permanently deletes a non-current revision; the
 published revision cannot be dropped. A deleted
 revision's label becomes available for reuse. An active persona can invoke a

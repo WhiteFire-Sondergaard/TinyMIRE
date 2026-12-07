@@ -14,8 +14,7 @@ An active persona can then invoke a published Lua revision through a
 single-script room exit:
 
 ```text
-@program #create demo
-@program #language demo=LUA
+@program #create demo=LUA
 @program #edit demo
 print("Hello from Lua!")
 .end
@@ -108,8 +107,7 @@ For example, create a Lua script, paste [lib-cmdparse.lua](../lua/lib-cmdparse.l
 into its editor, and publish it:
 
 ```text
-@program #create cmdparse
-@program #language cmdparse=LUA
+@program #create cmdparse=LUA
 @program #edit cmdparse
 <paste the library source>
 .end

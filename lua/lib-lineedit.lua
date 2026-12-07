@@ -8,13 +8,13 @@
 ---the current cursor position. Lines starting with `..` strip the first dot
 ---and insert as literal text. Lines starting with `."` or `.:` dispatch to
 ---optional say/pose callbacks (or registered `"` / `:` commands).
----@version 1.0.0
+---@version 1.0.1
 ---@class lineedit
 ---@field _VERSION string Semantic version string (e.g. `"1.0.0"`)
 ---@field _VERSION_NUM integer Numeric version encoded as `major * 10000 + minor * 100 + patch`
 local lineedit = {
-    _VERSION = "1.0.0",
-    _VERSION_NUM = 10000,
+    _VERSION = "1.0.1",
+    _VERSION_NUM = 10001,
 }
 
 ---@alias LineEdit.ExitReason "end" | "abort" | string
@@ -250,8 +250,7 @@ local function wrap_paragraphs(lines, width)
     return result
 end
 
-
----Creates a new interactive line editor session.
+---Creates a new interactive line editor session without using metatables.
 ---@param opts? LineEdit.Options
 ---@return LineEdit.Session
 function lineedit.new(opts)
@@ -265,7 +264,8 @@ function lineedit.new(opts)
         cursor = #lines + 1
     end
 
-    local self = setmetatable({
+    ---@type LineEdit.Session
+    local self = {
         lines = lines,
         original_lines = clone_lines(lines),
         cursor = cursor,
@@ -277,7 +277,13 @@ function lineedit.new(opts)
         on_pose = opts.on_pose,
         done = false,
         exit_cmd = nil,
-    }, Session)
+        register_command = Session.register_command,
+        show_banner = Session.show_banner,
+        show_help = Session.show_help,
+        list_range = Session.list_range,
+        step = Session.step,
+        run = Session.run,
+    }
 
     if opts.commands then
         for name, spec in pairs(opts.commands) do
@@ -307,8 +313,7 @@ function Session:show_banner()
 end
 
 ---Displays the MUFedit help screen plus any registered custom commands.
----Displays the MUFedit help screen plus any registered custom commands.
----Displays the MUFedit help screen plus any registered custom commands.
+---@param self LineEdit.Session
 function Session:show_help()
     local quote_prefix = "." .. '"'
     local pose_prefix = ".:"
@@ -335,7 +340,6 @@ function Session:show_help()
         " .right [st [en]]=col    Right justifies to column col.",
         " .indent [st [en]]=cols  Indents or undents text by cols characters",
         " .format [st [en]]=cols  Formats text nicely to cols columns."
-        -- ... [truncated standard editor command list (.i, .l, .p, .del, .copy, .move, .find, .repl, .join, .split, .left, .center, .right, .indent, .format)] ...
     }
 
     -- Dynamically appends sorted custom commands and footer reference examples
