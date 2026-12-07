@@ -302,6 +302,43 @@ grants to the script, not the invoker's authority. It checks up to 256 objects
 in the location chain; cycles and longer chains raise errors. A source handle
 does not grant further access.
 
+### Property lists
+
+The experimental [lib-proplist.lua](../../lua/lib-proplist.lua) library can be
+published and required like the parser above; it is not automatically installed.
+It reads native ARRAY properties and several legacy numbered-property formats
+described in [legacy property lists](../design.md#legacy-property-lists).
+`proplist.read(object, path)` returns a Lua list and format information, or
+`nil` and an error string. `proplist.write(object, path, lines)` writes an
+ARRAY and removes the detected legacy list by default; `{migrate = false}`
+leaves it in place. `write_legacy` writes the newer `path#` count and
+`path#/1`, `path#/2`, ... elements instead. `exists`, `can_edit`, and `delete`
+are also available. Property API errors can still raise Lua errors.
+
+The reader prefers an ARRAY at `path`, then the `path#` count over `path/#`,
+and chooses the first existing line 1 in `path#/1`, `path/1`, `path1` order.
+If line 1 is missing in all formats and a count exists, it looks through the
+counted range in the same format order. If every line is missing, it uses the
+prefix corresponding to the chosen count. Counted missing lines become empty
+strings, including leading and trailing gaps; without a count, reading stops
+at the first gap. Legacy reads default to a 10,000-line limit. A non-ARRAY
+value at `path` prevents list reading.
+
+Cleanup removes only the detected prefix and chosen count, including sparse
+lines within the count. Other formats, other counts, and lines beyond the count
+remain; flat names can still overlap unrelated properties. If an ARRAY already
+exists at `path`, it is the detected list and legacy properties are not cleaned
+up. Uncounted cleanup stops at the first gap. Cleanup is bounded by `max_scan` (default 10,000);
+exceeding it or lacking permission to delete a detected property returns an
+error before writes begin. `write_legacy` writes its target names even if they
+overlap another format. Inspect ambiguous data before conversion.
+
+**Migration is not atomic.** Permission checks and subsequent mutations are
+separate, and individual writes and deletions commit separately; errors,
+cancellation, or concurrent edits can leave partial changes. Verify the result
+and remaining properties afterward. A native ARRAY avoids the multi-property
+representation, but ordinary read-modify-write is not an atomic update.
+
 ### Values and collections
 
 Property strings, 64-bit integers, finite floats and booleans become Lua

@@ -1,22 +1,23 @@
 ---@meta
 ---Multi-format property list reader/writer for TinyMIRE.
 ---Supports native TinyMIRE `ARRAY` properties as well as legacy FuzzBall/MUCK
----numbered property list conventions (`list#` / `list/#` counts with `list/1`
----or `list1` elements) and performs safe convert-on-write migration to `ARRAY`.
----@version 1.0.0
+---numbered property list conventions (`list#` / `list/#` counts with `list#/1`,
+---`list/1`, or `list1` elements). Conversion is not atomic; see the Lua guide
+---for sparse-list detection and migration limitations.
+---@version 1.1.0
 ---@class proplist
 ---@field _VERSION string Semantic version string (e.g. `"1.0.0"`)
 ---@field _VERSION_NUM integer Numeric version encoded as `major * 10000 + minor * 100 + patch`
 local proplist = {
-    _VERSION = "1.0.0",
-    _VERSION_NUM = 10000,
+    _VERSION = "1.1.0",
+    _VERSION_NUM = 10100,
 }
 
 ---@alias PropList.Format
 ---| '"array"'         # Native TinyMIRE ARRAY at `path`
----| '"counted_slash"' # Explicit count (`path#` or `path/#`) with `path/1..N`
+---| '"counted_slash"' # Explicit count (`path#` or `path/#`) with `path#/1..N` or `path/1..N`
 ---| '"counted_flat"'  # Explicit count (`path#` or `path/#`) with `path1..N`
----| '"slash"'         # Uncounted sequential `path/1..N`
+---| '"slash"'         # Uncounted sequential `path#/1..N` or `path/1..N`
 ---| '"flat"'          # Uncounted sequential `path1..N`
 ---| '"none"'          # No existing list found
 
@@ -24,14 +25,14 @@ local proplist = {
 ---@field format PropList.Format Detected storage format
 ---@field legacy boolean True if data came from legacy numbered properties
 ---@field count_path? string Path holding the explicit line count (`path#` or `path/#`), if present
----@field elem_prefix? string Prefix used for legacy elements (`path/` or `path`), if legacy
+---@field elem_prefix? string Prefix used for legacy elements (`path#/`, `path/`, or `path`), if legacy
 
 ---@class PropList.ReadOptions
 ---@field strict_strings? boolean Reject non-string elements in native `ARRAY` properties (defaults to `true`)
 ---@field max_lines? integer Safety cap on scanned legacy lines (defaults to `10000`)
 
 ---@class PropList.WriteOptions
----@field migrate? boolean Remove legacy numbered properties after writing `ARRAY` (defaults to `true`)
+---@field migrate? boolean Remove the detected legacy list after writing `ARRAY` (defaults to `true`)
 ---@field remove_empty? boolean Delete `path` instead of writing an empty `ARRAY` when `#lines == 0` (defaults to `false`)
 ---@field max_scan? integer Upper bound when scanning legacy numbered properties to clean up (defaults to `10000`)
 
@@ -79,10 +80,67 @@ local function read_legacy_element(obj, elem_path)
     if val == nil or val == world.null then
         return "", nil
     end
-    if ptype == "REFERENCE" and type(val) == "table" and val.id then
+    if ptype == "REFERENCE" and (type(val) == "table" or type(val) == "userdata") and val.id then
         return "#" .. val.id, nil
     end
     return tostring(val), nil
+end
+
+---Detects one legacy list, retaining the line-1 and format precedence.
+---@param obj TinyMIRE.Object
+---@param norm string
+---@param max_lines integer
+---@return table? detected
+---@return string? err
+local function detect_legacy(obj, norm, max_lines)
+    if type(max_lines) ~= "number" or max_lines < 0 or max_lines == math.huge
+            or math.floor(max_lines) ~= max_lines then
+        return nil, "Maximum line limit must be a non-negative integer."
+    end
+    local hash_path = norm .. "#"
+    local slash_hash_path = norm .. "/#"
+    local count = read_count_prop(obj, hash_path)
+    local count_path = count ~= nil and hash_path or nil
+    if count == nil then
+        count = read_count_prop(obj, slash_hash_path)
+        count_path = count ~= nil and slash_hash_path or nil
+    end
+    if count ~= nil and count > max_lines then
+        return nil, string.format("Property list '%s' exceeds maximum line limit (%s > %s).",
+            norm, tostring(count), tostring(max_lines))
+    end
+
+    local candidates = {
+        { prefix = norm .. "#/", counted_fmt = "counted_slash", uncounted_fmt = "slash" },
+        { prefix = norm .. "/",  counted_fmt = "counted_slash", uncounted_fmt = "slash" },
+        { prefix = norm,         counted_fmt = "counted_flat",  uncounted_fmt = "flat" },
+    }
+    local chosen
+    for _, cand in ipairs(candidates) do
+        if obj:prop_exists(cand.prefix .. "1") then
+            chosen = cand
+            break
+        end
+    end
+    if not chosen and count ~= nil then
+        for _, cand in ipairs(candidates) do
+            for i = 2, count do
+                if obj:prop_exists(cand.prefix .. tostring(i)) then
+                    chosen = cand
+                    break
+                end
+            end
+            if chosen then break end
+        end
+        chosen = chosen or (count_path == slash_hash_path and candidates[2] or candidates[1])
+    end
+    if not chosen then return nil, nil end
+    return {
+        count = count,
+        count_path = count_path,
+        prefix = chosen.prefix,
+        format = count ~= nil and chosen.counted_fmt or chosen.uncounted_fmt,
+    }, nil
 end
 
 ---Checks whether `obj` has readable and writable access needed to edit `path`.
@@ -105,7 +163,7 @@ function proplist.can_edit(obj, path)
 end
 
 ---Reads a property list from `obj` at `path`, auto-detecting native `ARRAY`
----or legacy numbered list formats (`list#`, `list/#`, `list/1..N`, `list1..N`).
+---or legacy numbered list formats (`list#`, `list/#`, `list#/1..N`, `list/1..N`, `list1..N`).
 ---@param obj TinyMIRE.Object
 ---@param path string
 ---@param opts? PropList.ReadOptions
@@ -151,65 +209,18 @@ function proplist.read(obj, path, opts)
         )
     end
     
-    -- 2. Check legacy count properties (`list#` first, then `list/#`)
-    local hash_path = norm .. "#"
-    local slash_hash_path = norm .. "/#"
-    local count = read_count_prop(obj, hash_path)
-    local count_path = count and hash_path or nil
-    if not count then
-        count = read_count_prop(obj, slash_hash_path)
-        count_path = count and slash_hash_path or nil
-    end
-
-    if count ~= nil and count > max_lines then
-        return nil, string.format("Property list '%s' exceeds maximum line limit (%d > %d).", norm, count, max_lines)
-    end
-
-    -- 3. Detect element prefix once (`list#/1`, `list/1`, or `list1`)
-    local candidates = {
-        { prefix = norm .. "#/", counted_fmt = "counted_slash", uncounted_fmt = "slash" },
-        { prefix = norm .. "/",  counted_fmt = "counted_slash", uncounted_fmt = "slash" },
-        { prefix = norm,         counted_fmt = "counted_flat",  uncounted_fmt = "flat"  },
-    }
-
-    local chosen = nil
-    for _, cand in ipairs(candidates) do
-        if obj:prop_exists(cand.prefix .. "1") then
-            chosen = cand
-            break
-        end
-    end
-
-    -- Counted list with 0 lines (or missing element 1)
-    if count ~= nil and (count == 0 or not chosen) then
-        local fallback = chosen or candidates[1]
-        local lines = {}
-        for i = 1, count do
-            local line, err = read_legacy_element(obj, fallback.prefix .. tostring(i))
-            if not line then
-                return nil, err
-            end
-            lines[i] = line
-        end
-        return lines, {
-            format = fallback.counted_fmt,
-            legacy = true,
-            count_path = count_path,
-            elem_prefix = fallback.prefix,
-        }
-    end
-
-    -- 4. Single unified read loop for both counted (`1..count`) and uncounted (`1..N`) legacy lists
-    if chosen then
+    local detected, detect_err = detect_legacy(obj, norm, max_lines)
+    if detect_err then return nil, detect_err end
+    if detected then
         local lines = {}
         local i = 1
         while true do
-            if count ~= nil then
-                if i > count then
+            if detected.count ~= nil then
+                if i > detected.count then
                     break
                 end
             else
-                if not obj:prop_exists(chosen.prefix .. tostring(i)) then
+                if not obj:prop_exists(detected.prefix .. tostring(i)) then
                     break
                 end
                 if i > max_lines then
@@ -217,7 +228,7 @@ function proplist.read(obj, path, opts)
                 end
             end
 
-            local line, err = read_legacy_element(obj, chosen.prefix .. tostring(i))
+            local line, err = read_legacy_element(obj, detected.prefix .. tostring(i))
             if not line then
                 return nil, err
             end
@@ -226,10 +237,10 @@ function proplist.read(obj, path, opts)
         end
 
         return lines, {
-            format = (count ~= nil) and chosen.counted_fmt or chosen.uncounted_fmt,
+            format = detected.format,
             legacy = true,
-            count_path = count_path,
-            elem_prefix = chosen.prefix,
+            count_path = detected.count_path,
+            elem_prefix = detected.prefix,
         }
     end
 
@@ -255,30 +266,41 @@ function proplist.exists(obj, path)
     return obj:prop_exists(norm .. "#/1") or obj:prop_exists(norm .. "/1") or obj:prop_exists(norm .. "1")
 end
 
----Removes legacy numbered properties associated with `norm` (`#`, `/#`, `#/1..N`, `/1..N`, `1..N`).
+---Collects and checks the detected legacy list before any mutations.
 ---@param obj TinyMIRE.Object
 ---@param norm string
 ---@param max_scan integer
-local function cleanup_legacy_props(obj, norm, max_scan)
-    for _, cpath in ipairs({ norm .. "#", norm .. "/#" }) do
-        if obj:prop_exists(cpath) and obj:prop_can_write(cpath) then
-            obj:prop_delete(cpath)
+---@return string[]? paths
+---@return string? err
+local function legacy_cleanup_paths(obj, norm, max_scan)
+    local detected, err = detect_legacy(obj, norm, max_scan)
+    if err then return nil, err end
+    local paths = {}
+    if not detected then return paths, nil end
+    local limit = detected.count or max_scan
+    local reached_limit = true
+    for i = 1, limit do
+        local path = detected.prefix .. tostring(i)
+        if obj:prop_exists(path) then
+            if not obj:prop_can_write(path) then
+                return nil, string.format("Permission denied deleting '%s'.", path)
+            end
+            paths[#paths + 1] = path
+        elseif detected.count == nil then
+            reached_limit = false
+            break
         end
     end
-
-    for _, prefix in ipairs({ norm .. "#/", norm .. "/", norm }) do
-        local i = 1
-        while i <= max_scan do
-            local elem_path = prefix .. tostring(i)
-            if not obj:prop_exists(elem_path) then
-                break
-            end
-            if obj:prop_can_write(elem_path) then
-                obj:prop_delete(elem_path)
-            end
-            i = i + 1
-        end
+    if detected.count == nil and reached_limit and obj:prop_exists(detected.prefix .. tostring(max_scan + 1)) then
+        return nil, string.format("Property list '%s' exceeds maximum line limit (%d).", norm, max_scan)
     end
+    if detected.count_path then
+        if not obj:prop_can_write(detected.count_path) then
+            return nil, string.format("Permission denied deleting '%s'.", detected.count_path)
+        end
+        paths[#paths + 1] = detected.count_path
+    end
+    return paths, nil
 end
 
 ---Writes `lines` as a native TinyMIRE `ARRAY` at `path`, optionally migrating
@@ -303,6 +325,13 @@ function proplist.write(obj, path, lines, opts)
         return false, string.format("Permission denied writing '%s'.", norm)
     end
 
+    local cleanup = {}
+    if migrate and obj:prop_type(norm) ~= "ARRAY" then
+        local err
+        cleanup, err = legacy_cleanup_paths(obj, norm, max_scan)
+        if not cleanup then return false, err end
+    end
+
     local out = {}
     for i = 1, #lines do
         out[i] = tostring(lines[i])
@@ -316,8 +345,8 @@ function proplist.write(obj, path, lines, opts)
         obj:prop_write(norm, world:array(out))
     end
 
-    if migrate then
-        cleanup_legacy_props(obj, norm, max_scan)
+    for _, old_path in ipairs(cleanup) do
+        obj:prop_delete(old_path)
     end
 
     return true, nil
@@ -325,7 +354,7 @@ end
 
 ---Writes `lines` in the last-generation legacy FuzzBall format (`path#` = count,
 ---`path#/1..N` = lines) for compatibility with MPI/scripts that manually walk numbered props.
----Cleans up any native `ARRAY` at `path`, stale trailing `path#/N` lines, and older `path/N` / `pathN` variants.
+---Removes a native `ARRAY` at `path` and the detected legacy list.
 ---@param obj TinyMIRE.Object
 ---@param path string
 ---@param lines string[]
@@ -357,56 +386,49 @@ function proplist.write_legacy(obj, path, lines, opts)
         end
     end
 
-    -- Write new lines and count first
+    local root_type = obj:prop_type(norm)
+    if root_type ~= nil and root_type ~= "ARRAY" then
+        return false, string.format("Property '%s' already exists with type %s (expected ARRAY or numbered list).",
+            norm, root_type)
+    end
+    if root_type and not obj:prop_can_write(norm) then
+        return false, string.format("Permission denied deleting '%s'.", norm)
+    end
+    local cleanup = {}
+    if not root_type then
+        local err
+        cleanup, err = legacy_cleanup_paths(obj, norm, max_scan)
+        if not cleanup then return false, err end
+    end
+    local keep = {}
+
     if count == 0 and remove_empty then
         if obj:prop_exists(count_path) then
             obj:prop_delete(count_path)
         end
     else
         obj:prop_write(count_path, count)
+        keep[count_path] = true
         for i = 1, count do
-            obj:prop_write(elem_prefix .. tostring(i), tostring(lines[i]))
+            local ep = elem_prefix .. tostring(i)
+            obj:prop_write(ep, tostring(lines[i]))
+            keep[ep] = true
         end
     end
 
-    -- Remove stale trailing `path#/count+1..N` lines
-    local idx = count + 1
-    while idx <= max_scan do
-        local ep = elem_prefix .. tostring(idx)
-        if not obj:prop_exists(ep) then
-            break
-        end
-        if obj:prop_can_write(ep) then
-            obj:prop_delete(ep)
-        end
-        idx = idx + 1
-    end
-
-    -- Remove native ARRAY at `path` and older `/#`, `/1..N`, `1..N` variants
-    if obj:prop_exists(norm) and obj:prop_can_write(norm) then
+    if root_type then
         obj:prop_delete(norm)
     end
-    if obj:prop_exists(norm .. "/#") and obj:prop_can_write(norm .. "/#") then
-        obj:prop_delete(norm .. "/#")
-    end
-    for _, prefix in ipairs({ norm .. "/", norm }) do
-        local i = 1
-        while i <= max_scan do
-            local ep = prefix .. tostring(i)
-            if not obj:prop_exists(ep) then
-                break
-            end
-            if obj:prop_can_write(ep) then
-                obj:prop_delete(ep)
-            end
-            i = i + 1
+    for _, old_path in ipairs(cleanup) do
+        if not keep[old_path] and old_path ~= count_path then
+            obj:prop_delete(old_path)
         end
     end
 
     return true, nil
 end
 
----Deletes both a native `ARRAY` property and any legacy numbered properties at `path`.
+---Deletes the value at `path` and the detected legacy list.
 ---@param obj TinyMIRE.Object
 ---@param path string
 ---@param max_scan? integer
@@ -420,10 +442,18 @@ function proplist.delete(obj, path, max_scan)
     if not obj:prop_can_write(norm) then
         return false, string.format("Permission denied deleting '%s'.", norm)
     end
+    local cleanup = {}
+    if obj:prop_type(norm) ~= "ARRAY" then
+        local err
+        cleanup, err = legacy_cleanup_paths(obj, norm, max_scan or 10000)
+        if not cleanup then return false, err end
+    end
     if obj:prop_exists(norm) then
         obj:prop_delete(norm)
     end
-    cleanup_legacy_props(obj, norm, max_scan or 10000)
+    for _, old_path in ipairs(cleanup) do
+        obj:prop_delete(old_path)
+    end
     return true, nil
 end
 

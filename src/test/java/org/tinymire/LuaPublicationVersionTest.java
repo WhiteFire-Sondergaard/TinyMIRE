@@ -12,6 +12,7 @@ public class LuaPublicationVersionTest {
     @Test
     public void detectsLibraryHeadersAndIndividualDeclarations() throws Exception {
         assertEquals("1.0.0", LuaPublicationVersion.find(Files.readString(Path.of("lua/lib-cmdparse.lua"))));
+        assertEquals("1.1.0", LuaPublicationVersion.find(Files.readString(Path.of("lua/lib-proplist.lua"))));
         assertEquals("1.0.1", LuaPublicationVersion.find(Files.readString(Path.of("lua/lib-lineedit.lua"))));
         assertEquals("beta 2", LuaPublicationVersion.find("--@version beta 2\n"));
         assertEquals("beta 2", LuaPublicationVersion.find("local _VERSION = 'beta 2'; -- note\n"));

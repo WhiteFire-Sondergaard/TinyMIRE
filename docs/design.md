@@ -160,6 +160,42 @@ other. Experimental JavaScript and Lua runtimes are available to administrators
 through single-script exits; no MPI engine is implemented. The schema's MUF
 language tag is only a representation, not an undertaking to execute legacy MUF.
 
+### Legacy property lists
+
+A property list is an ordered, one-based list of strings represented by
+separate properties on an object. Existing world data uses several generations
+of names for a list rooted at `prop` (the colon separates a property name from
+its value in these examples):
+
+```text
+prop1:line1       prop2:line2
+prop/1:line1      prop/2:line2
+prop#/1:line1     prop#/2:line2
+```
+
+Lists can also have an explicit length, traditionally `prop/#:2` or more
+recently `prop#:2`. A counted list can be sparse: an absent numbered property
+within the count is a missing line, not necessarily the end of the list.
+Without a count, a sequential reader generally stops at the first missing
+line. Names alone do not always identify a unique list: formats may coexist,
+counts may disagree, and flat names can overlap ordinary properties. Import
+and migration need to preserve or report ambiguous data rather than assume
+every numbered property belongs to a list.
+
+These are multiple independently updated properties, so readers can observe
+partially updated lists and concurrent writers can overwrite or interleave
+changes. This was a problem in the legacy system and motivated native `ARRAY`
+properties. An ARRAY stores the list in one property, but a separate
+read-modify-write still risks lost updates; atomic operations or coordination
+are needed for concurrent changes. Conversion and cleanup across multiple
+properties are not atomic.
+
+The experimental [Lua property-list library](user/lua.md#property-lists)
+reads several formats and writes ARRAYs by default, with important limitations.
+MPI property-list functions will also need legacy support during migration;
+see [MPI research](mpi.md#properties-and-property-lists). Neither the importer
+nor an MPI runtime is implemented.
+
 ## Descriptions and MPI migration
 
 **Direction:** Methods such as description should initially be defined at

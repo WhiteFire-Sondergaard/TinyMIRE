@@ -183,6 +183,20 @@ aliases should not be assumed to be callable aliases.
 | `list`, `concat`, `lexec` | Read a numbered property list with different joining/evaluation behavior; `lexec` executes it. |
 | `select`, `rand`, `timesub` | Select a numbered property-list entry by index, randomly, or by time; result evaluation differs. |
 
+Existing lists use flat (`prop1`), slash (`prop/1`), and newer hash-slash
+(`prop#/1`) element names, sometimes with `prop/#` or `prop#` as a count.
+Counted lists may have gaps. See
+[legacy property lists](design.md#legacy-property-lists) for examples and
+concurrency considerations.
+
+**Migration direction:** when MPI is implemented, property-list functions
+should support these legacy representations as well as native ARRAY lists
+during the transition. No MPI runtime or shared property-list reader exists
+yet. Exact precedence for mixed formats, conflicting counts, missing lines,
+permissions, inheritance, and each function's joining and evaluation semantics
+need explicit decisions and compatibility fixtures; do not assume the Lua
+library's choices define MPI behavior.
+
 ### World objects, identity, and permissions
 
 | Functions | Purpose and considerations |

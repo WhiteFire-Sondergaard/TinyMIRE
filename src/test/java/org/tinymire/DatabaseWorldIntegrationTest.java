@@ -2675,6 +2675,46 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test(timeout = 30000)
+    public void luaProplistMigratesSparsePropertiesOnRealObjects() throws Exception {
+        String nativeLibrary = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests",
+                nativeLibrary != null && !nativeLibrary.isBlank());
+        loadFixture();
+        UUID wizard = world.findPersona("Wizard").orElseThrow();
+        UUID explorer = actor();
+        UUID library = publishJavaScript("ProplistLibrary", explorer, wizard, "").frame().revision().script();
+        world.saveScript(explorer, library, World.ScriptLanguage.LUA, Files.readString(Path.of("lua/lib-proplist.lua")));
+        world.scriptCommand(explorer, "publish", "#" + library, "");
+        UUID script = publishJavaScript("UseProplist", explorer, wizard, "").frame().revision().script();
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, """
+                local proplist = require('%s')
+                local obj = world:object('%s')
+                obj:prop_write('/example/#', 3)
+                obj:prop_write('/example/3', 'third')
+                local lines, info = proplist.read(obj, '/example')
+                assert(lines and info.elem_prefix == 'example/')
+                assert(#lines == 3 and lines[1] == '' and lines[2] == '' and lines[3] == 'third')
+                local ok, err = proplist.write(obj, '/example', lines)
+                assert(ok, err)
+                assert(obj:prop_type('/example') == 'ARRAY')
+                assert(not obj:prop_exists('/example/#') and not obj:prop_exists('/example/3'))
+                lines = obj:prop_read('/example')
+                assert(#lines == 3 and lines[1] == '' and lines[3] == 'third')
+                obj:prop_write('/references/1', obj)
+                lines = proplist.read(obj, '/references')
+                assert(lines[1] == '#' .. obj.id)
+                print('migrated')
+                """.formatted(library, explorer));
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        ExecutionContext context = world.startScript(wizard, script, null);
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 30, Path.of(nativeLibrary));
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(nativeLibrary));
+        assertEquals("migrated\n", runtime.execute(context).standard());
+    }
+
+    @Test(timeout = 30000)
     public void luaRequireLoadsPublishedSameOwnerLibraryAndCmdparse() throws Exception {
         String nativeLibrary = System.getProperty("tinymire.lua.testLibrary");
         assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests",

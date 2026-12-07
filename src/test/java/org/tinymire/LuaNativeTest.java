@@ -118,6 +118,159 @@ public class LuaNativeTest {
     }
 
     @Test
+    public void proplistReadsLegacyListsAndWritesArrays() throws Exception {
+        String library = Files.readString(Path.of("lua", "lib-proplist.lua"));
+        UUID libraryId = UUID.fromString("01234567-89ab-cdef-0123-456789abcdef");
+        LuaNative.Result result = lua.execute("""
+                local proplist = require('01234567-89ab-cdef-0123-456789abcdef')
+                local function object()
+                  local obj = {data = {}, denied = {}}
+                  function obj:prop_can_read(path) return true end
+                  function obj:prop_can_write(path) return not self.denied[path] end
+                  function obj:prop_type(path)
+                    local entry = self.data[path]
+                    return entry and entry.type or nil
+                  end
+                  function obj:prop_exists(path) return self.data[path] ~= nil end
+                  function obj:prop_read(path) return self.data[path].value end
+                  function obj:prop_write(path, value)
+                    local kind = type(value) == 'table' and 'ARRAY'
+                      or type(value) == 'number' and 'INTEGER' or 'STRING'
+                    self.data[path] = {type = kind, value = value}
+                  end
+                  function obj:prop_delete(path) self.data[path] = nil end
+                  return obj
+                end
+                local function same(lines, expected)
+                  assert(#lines == #expected)
+                  for i = 1, #expected do assert(lines[i] == expected[i]) end
+                end
+                for _, prefix in ipairs({'list', 'list/', 'list#/'}) do
+                  local obj = object()
+                  obj:prop_write(prefix .. '1', 'first')
+                  obj:prop_write(prefix .. '2', 'second')
+                  local lines, info = proplist.read(obj, '/list/')
+                  same(lines, {'first', 'second'})
+                  assert(info.legacy and info.elem_prefix == prefix)
+                end
+                for _, fixture in ipairs({
+                  {count = 'list/#', prefix = 'list/'},
+                  {count = 'list#', prefix = 'list#/'},
+                  {count = 'list#', prefix = 'list'}
+                }) do
+                  local obj = object()
+                  obj:prop_write(fixture.count, 3)
+                  obj:prop_write(fixture.prefix .. '1', 'first')
+                  obj:prop_write(fixture.prefix .. '3', 'third')
+                  local lines, info = proplist.read(obj, 'list')
+                  same(lines, {'first', '', 'third'})
+                  assert(info.count_path == fixture.count and info.elem_prefix == fixture.prefix)
+                  local tooMany, err = proplist.read(obj, 'list', {max_lines = 2})
+                  assert(tooMany == nil and err:find('maximum line limit', 1, true))
+                end
+                for _, fixture in ipairs({
+                  {count = 'list/#', prefix = 'list/'},
+                  {count = 'list#', prefix = 'list#/'},
+                  {count = 'list#', prefix = 'list'}
+                }) do
+                  local sparse = object()
+                  sparse:prop_write(fixture.count, '3')
+                  sparse:prop_write(fixture.prefix .. '3', 'third')
+                  local sparseLines, sparseInfo = proplist.read(sparse, 'list')
+                  same(sparseLines, {'', '', 'third'})
+                  assert(sparseInfo.elem_prefix == fixture.prefix)
+                  assert(proplist.write(sparse, 'list', sparseLines))
+                  assert(not sparse:prop_exists(fixture.prefix .. '3'))
+                  assert(not sparse:prop_exists(fixture.count))
+                end
+                local empty = object()
+                empty:prop_write('list/#', 2)
+                local emptyLines = proplist.read(empty, 'list')
+                same(emptyLines, {'', ''})
+                local obj = object()
+                obj:prop_write('list/1', 'old')
+                obj:prop_write('list/2', 'lines')
+                assert(proplist.write(obj, 'list', {'new', 'lines'}))
+                assert(obj:prop_type('list') == 'ARRAY')
+                assert(not obj:prop_exists('list/1') and not obj:prop_exists('list/2'))
+                local lines, info = proplist.read(obj, 'list')
+                same(lines, {'new', 'lines'})
+                assert(info.format == 'array' and not info.legacy)
+                assert(proplist.write_legacy(obj, 'list', {'one', 'two'}))
+                assert(not obj:prop_exists('list') and obj:prop_read('list#') == 2)
+                assert(obj:prop_read('list#/1') == 'one' and obj:prop_read('list#/2') == 'two')
+                lines, info = proplist.read(obj, 'list')
+                same(lines, {'one', 'two'})
+                assert(info.legacy and info.count_path == 'list#')
+                assert(proplist.write(obj, 'list', {'array'}, {migrate = false}))
+                assert(obj:prop_exists('list#') and obj:prop_exists('list#/1'))
+                lines, info = proplist.read(obj, 'list')
+                same(lines, {'array'})
+                assert(info.format == 'array')
+                assert(proplist.write(obj, 'list', {'updated'}))
+                assert(obj:prop_exists('list#') and obj:prop_exists('list#/1'))
+                assert(proplist.delete(obj, 'list'))
+                assert(not obj:prop_exists('list') and obj:prop_exists('list#'))
+                assert(obj:prop_exists('list#/1'))
+
+                local mixed = object()
+                mixed:prop_write('list#', 3)
+                mixed:prop_write('list#/1', 'chosen')
+                mixed:prop_write('list#/3', 'third')
+                mixed:prop_write('list/1', 'other')
+                mixed:prop_write('list/#', 1)
+                mixed:prop_write('list1', 'unrelated')
+                assert(proplist.write(mixed, 'list', {'new'}))
+                assert(not mixed:prop_exists('list#/3') and not mixed:prop_exists('list#'))
+                assert(mixed:prop_read('list/1') == 'other' and mixed:prop_read('list1') == 'unrelated')
+                assert(mixed:prop_read('list/#') == 1)
+
+                local denied = object()
+                denied:prop_write('list#', 3)
+                denied:prop_write('list#/3', 'third')
+                denied.denied['list#/3'] = true
+                local ok, err = proplist.write(denied, 'list', {'new'})
+                assert(not ok and err:find('Permission denied', 1, true))
+                assert(not denied:prop_exists('list') and denied:prop_read('list#') == 3)
+                denied.denied['list#/3'] = nil
+                ok, err = proplist.delete(denied, 'list', 2)
+                assert(not ok and err:find('maximum line limit', 1, true))
+                assert(denied:prop_exists('list#/3') and denied:prop_exists('list#'))
+                assert(proplist.delete(denied, 'list'))
+                assert(not denied:prop_exists('list#/3') and not denied:prop_exists('list#'))
+
+                local legacy = object()
+                legacy:prop_write('list#', 4)
+                legacy:prop_write('list#/2', 'old')
+                legacy:prop_write('list#/4', 'stale')
+                assert(proplist.write_legacy(legacy, 'list', {'new'}))
+                assert(legacy:prop_read('list#') == 1 and legacy:prop_read('list#/1') == 'new')
+                assert(not legacy:prop_exists('list#/2') and not legacy:prop_exists('list#/4'))
+
+                local older = object()
+                older:prop_write('list/#', 3)
+                older:prop_write('list/1', 'old')
+                older:prop_write('list/3', 'old third')
+                older:prop_write('list1', 'unrelated')
+                assert(proplist.write_legacy(older, 'list', {'new'}))
+                assert(older:prop_read('list#') == 1 and older:prop_read('list#/1') == 'new')
+                assert(not older:prop_exists('list/#') and not older:prop_exists('list/3'))
+                assert(older:prop_read('list1') == 'unrelated')
+
+                local uncounted = object()
+                uncounted:prop_write('list/1', 'one')
+                uncounted:prop_write('list/2', 'two')
+                ok, err = proplist.write(uncounted, 'list', {'new'}, {max_scan = 1})
+                assert(not ok and err:find('maximum line limit', 1, true))
+                assert(not uncounted:prop_exists('list') and uncounted:prop_exists('list/2'))
+                local invalid, invalidErr = proplist.read(uncounted, 'list', {max_lines = math.huge})
+                assert(not invalid and invalidErr:find('non%-negative integer'))
+                """, (id, path) -> Optional.empty(), lua.new Cancellation(), List.of(),
+                id -> id.equals(libraryId) ? Optional.of(library) : Optional.empty());
+        assertEquals(result.message(), LuaNative.OK, result.status());
+    }
+
+    @Test
     public void requireCachesPerExecutionAndRejectsCyclesAndInvalidModules() {
         UUID value = UUID.fromString("01234567-89ab-cdef-0123-456789abcdef");
         UUID empty = UUID.fromString("11234567-89ab-cdef-0123-456789abcdef");
