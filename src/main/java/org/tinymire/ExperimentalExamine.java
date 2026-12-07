@@ -1,5 +1,6 @@
 package org.tinymire;
 
+import java.sql.Array;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -10,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 final class ExperimentalExamine {
@@ -57,6 +59,30 @@ final class ExperimentalExamine {
     }
 
     static Target resolve(Connection connection, UUID actor, UUID principal, String target) throws SQLException {
+        return resolve(connection, actor, principal, target, Set.of(World.ObjectType.values()));
+    }
+
+    static Target resolve(Connection connection, UUID actor, String target, Set<World.ObjectType> types)
+            throws SQLException {
+        return resolve(connection, actor, actor, target, types);
+    }
+
+    static Target resolve(Connection connection, UUID actor, UUID principal, String target, Set<World.ObjectType> types)
+            throws SQLException {
+        if (types.isEmpty()) {
+            throw new IllegalArgumentException("Specify at least one object type.");
+        }
+        Array allowed = connection.createArrayOf("object_type_enum",
+                types.stream().map(Enum::name).toArray(String[]::new));
+        try {
+            return resolve(connection, actor, principal, target, allowed);
+        } finally {
+            allowed.free();
+        }
+    }
+
+    private static Target resolve(Connection connection, UUID actor, UUID principal, String target, Array types)
+            throws SQLException {
         String expression;
         Object value;
         if (target.isEmpty() || target.equalsIgnoreCase("here")) {
@@ -66,17 +92,21 @@ final class ExperimentalExamine {
             expression = "?";
             value = actor;
         } else if (target.startsWith("#")) {
-            return reference(connection, target.substring(1));
+            return reference(connection, target.substring(1), types);
         } else if (target.startsWith("$")) {
-            return RegistrationLookup.object(connection, actor, principal, target.substring(1));
+            Target registered = RegistrationLookup.object(connection, actor, principal, target.substring(1));
+            if (registered.error() != null) return registered;
+            expression = "?";
+            value = registered.id();
         } else if (target.startsWith("*")) {
-            return playerName(connection, principal, target.substring(1));
+            return playerName(connection, principal, target.substring(1), types);
         } else {
-            return localName(connection, actor, target);
+            return localName(connection, actor, target, types);
         }
         try (PreparedStatement query = connection.prepareStatement(
-                "SELECT id FROM objects WHERE object_type <> 'USER' AND id = " + expression)) {
+                "SELECT id FROM objects WHERE id = " + expression + " AND object_type=ANY(?)")) {
             query.setObject(1, value);
+            query.setArray(2, types);
             try (ResultSet rows = query.executeQuery()) {
                 return rows.next() ? new Target(rows.getObject(1, UUID.class), null)
                         : new Target(null, "I don't see that here.");
@@ -84,7 +114,7 @@ final class ExperimentalExamine {
         }
     }
 
-    private static Target reference(Connection connection, String reference) throws SQLException {
+    private static Target reference(Connection connection, String reference, Array types) throws SQLException {
         String field;
         Object value;
         int end = 0;
@@ -119,8 +149,9 @@ final class ExperimentalExamine {
             field = "id";
         }
         try (PreparedStatement query = connection.prepareStatement(
-                "SELECT id FROM objects WHERE object_type <> 'USER' AND " + field + " = ?")) {
+                "SELECT id FROM objects WHERE " + field + " = ? AND object_type=ANY(?)")) {
             query.setObject(1, value);
+            query.setArray(2, types);
             try (ResultSet rows = query.executeQuery()) {
                 return rows.next() ? new Target(rows.getObject(1, UUID.class), null)
                         : new Target(null, "I don't see that here.");
@@ -128,21 +159,23 @@ final class ExperimentalExamine {
         }
     }
 
-    private static Target localName(Connection connection, UUID actor, String name) throws SQLException {
+    private static Target localName(Connection connection, UUID actor, String name, Array types) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT o.id FROM objects o JOIN objects actor ON actor.id=?
                 WHERE o.object_type NOT IN ('ROOM', 'USER', 'EXIT')
                     AND o.location_id IN (actor.id, actor.location_id)
                     AND lower(o.name)=lower(?)
+                    AND o.object_type=ANY(?)
                 ORDER BY o.location_order DESC, o.id
                 """)) {
             query.setObject(1, actor);
             query.setString(2, name);
+            query.setArray(3, types);
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) {
-                    Target inherited = inheritedExit(connection, actor, name);
+                    Target inherited = inheritedExit(connection, actor, name, types);
                     return inherited.id() != null || !inherited.error().equals("I don't see that here.")
-                            ? inherited : partialName(connection, actor, name);
+                            ? inherited : partialName(connection, actor, name, types);
                 }
                 UUID id = rows.getObject(1, UUID.class);
                 return rows.next() ? new Target(null, "I don't know which one you mean.")
@@ -151,7 +184,7 @@ final class ExperimentalExamine {
         }
     }
 
-    private static Target inheritedExit(Connection connection, UUID actor, String name) throws SQLException {
+    private static Target inheritedExit(Connection connection, UUID actor, String name, Array types) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
                 WITH RECURSIVE environment(id, parent, distance, path) AS (
                     SELECT room.id, room.location_id, 0, ARRAY[room.id]
@@ -175,12 +208,14 @@ final class ExperimentalExamine {
                 FROM sources JOIN objects exit ON exit.location_id=sources.id AND exit.object_type='EXIT'
                 WHERE EXISTS (SELECT 1 FROM unnest(string_to_array(exit.name, ';')) alias
                               WHERE lower(trim(alias))=lower(?))
+                  AND exit.object_type=ANY(?)
                 ORDER BY priority DESC, sources.distance, exit.id
                 """)) {
             query.setObject(1, actor);
             query.setObject(2, actor);
             query.setObject(3, actor);
             query.setString(4, name);
+            query.setArray(5, types);
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) return new Target(null, "I don't see that here.");
                 UUID id = rows.getObject(1, UUID.class);
@@ -192,15 +227,17 @@ final class ExperimentalExamine {
         }
     }
 
-    private static Target playerName(Connection connection, UUID actor, String name) throws SQLException {
+    private static Target playerName(Connection connection, UUID actor, String name, Array types) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT p.id FROM objects p JOIN objects actor ON actor.id=?
                 WHERE p.object_type='PERSONA' AND lower(p.name)=lower(?)
                   AND actor.object_type='PERSONA' AND 'WIZARD'::object_flag_enum=ANY(actor.flags)
                   AND NOT 'QUELL'::object_flag_enum=ANY(actor.flags)
+                  AND p.object_type=ANY(?)
                 """)) {
             query.setObject(1, actor);
             query.setString(2, name.trim());
+            query.setArray(3, types);
             try (ResultSet rows = query.executeQuery()) {
                 return rows.next() ? new Target(rows.getObject(1, UUID.class), null)
                         : new Target(null, "I don't see that here.");
@@ -208,7 +245,7 @@ final class ExperimentalExamine {
         }
     }
 
-    private static Target partialName(Connection connection, UUID actor, String name) throws SQLException {
+    private static Target partialName(Connection connection, UUID actor, String name, Array types) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT o.id FROM objects o JOIN objects actor ON actor.id=?
                 WHERE o.object_type NOT IN ('ROOM', 'USER', 'EXIT')
@@ -217,10 +254,12 @@ final class ExperimentalExamine {
                     SELECT 1 FROM generate_series(1, char_length(o.name)) AS position(start)
                     WHERE (start=1 OR substr(o.name, start-1, 2) ~ '[^[:alnum:]][[:alnum:]]')
                       AND starts_with(substr(lower(o.name), start), lower(?)))
+                  AND o.object_type=ANY(?)
                 ORDER BY o.id
                 """)) {
             query.setObject(1, actor);
             query.setString(2, name);
+            query.setArray(3, types);
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) return new Target(null, "I don't see that here.");
                 UUID id = rows.getObject(1, UUID.class);

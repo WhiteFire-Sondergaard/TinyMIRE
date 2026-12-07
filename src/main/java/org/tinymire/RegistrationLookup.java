@@ -6,6 +6,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 final class RegistrationLookup {
@@ -18,7 +19,8 @@ final class RegistrationLookup {
             if (colon < 0) {
                 return invalid();
             }
-            ExperimentalExamine.Target group = ExperimentalExamine.resolve(connection, subject, name.substring(0, colon));
+            ExperimentalExamine.Target group = ExperimentalExamine.resolve(connection, subject, name.substring(0, colon),
+                    Set.of(World.ObjectType.GROUP));
             if (group.error() != null || !canUseGroup(connection, principal, group.id())) {
                 return new ExperimentalExamine.Target(null, "Group registration unavailable.");
             }

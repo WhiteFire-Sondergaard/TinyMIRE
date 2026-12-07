@@ -683,7 +683,7 @@ static int require_module(lua_State *L) {
     if (length > PATH_LIMIT || state->matcher == NULL)
       return luaL_error(L, "Lua library unavailable.");
     consume_budget(L, 1);
-    int status = state->matcher(state->matcher_userdata, 1, name + 1, length - 1, NULL, 0, uuid);
+    int status = state->matcher(state->matcher_userdata, 1, name + 1, length - 1, NULL, 0, 0, uuid);
     consume_budget(L, 1);
     if (status == 1) return luaL_error(L, "Lua library unavailable.");
     if (status != 0 || !valid_uuid(uuid, UUID_LENGTH))
@@ -760,22 +760,22 @@ static int world_object(lua_State *L) {
   return 1;
 }
 
-static int world_match(lua_State *L) {
+static int world_match_impl(lua_State *L, int types, int origin_index) {
   luaL_checkudata(L, 1, WORLD_METATABLE);
   size_t length;
   const char *name = luaL_checklstring(L, 2, &length);
   luaL_argcheck(L, length <= PATH_LIMIT, 2, "match input is too long");
   size_t origin_length = 0;
   const char *origin = NULL;
-  if (!lua_isnoneornil(L, 3)) {
-    origin = luaL_checklstring(L, 3, &origin_length);
-    luaL_argcheck(L, valid_uuid(origin, origin_length), 3, "origin must be a canonical UUID");
+  if (!lua_isnoneornil(L, origin_index)) {
+    origin = luaL_checklstring(L, origin_index, &origin_length);
+    luaL_argcheck(L, valid_uuid(origin, origin_length), origin_index, "origin must be a canonical UUID");
   }
   tinymire_lua *state = get_state(L);
   if (state->matcher == NULL) return luaL_error(L, "Object matching is unavailable.");
   char uuid[UUID_LENGTH];
   consume_budget(L, 1);
-  int status = state->matcher(state->matcher_userdata, 0, name, length, origin, origin_length, uuid);
+  int status = state->matcher(state->matcher_userdata, 0, name, length, origin, origin_length, types, uuid);
   consume_budget(L, 1);
   if (status == 1 || status == 2) {
     lua_pushnil(L);
@@ -789,6 +789,39 @@ static int world_match(lua_State *L) {
   return 1;
 }
 
+static int world_match(lua_State *L) {
+  return world_match_impl(L, 0, 3);
+}
+
+static int world_match_filtered(lua_State *L) {
+  luaL_checkudata(L, 1, WORLD_METATABLE);
+  luaL_checktype(L, 3, LUA_TTABLE);
+  lua_Unsigned length = lua_rawlen(L, 3);
+  luaL_argcheck(L, length > 0, 3, "types must be a nonempty dense array");
+  lua_Unsigned count = 0;
+  int types = 0;
+  lua_pushnil(L);
+  while (lua_next(L, 3) != 0) {
+    consume_budget(L, 1);
+    luaL_argcheck(L, lua_isinteger(L, -2) && lua_tointeger(L, -2) > 0
+        && (lua_Unsigned)lua_tointeger(L, -2) <= length, 3, "types must be a nonempty dense array");
+    luaL_argcheck(L, lua_type(L, -1) == LUA_TSTRING, 3, "object types must be strings");
+    size_t name_length;
+    const char *name = lua_tolstring(L, -1, &name_length);
+    if (name_length == 4 && memcmp(name, "ROOM", 4) == 0) types |= TINYMIRE_MATCH_ROOM;
+    else if (name_length == 7 && memcmp(name, "PERSONA", 7) == 0) types |= TINYMIRE_MATCH_PERSONA;
+    else if (name_length == 4 && memcmp(name, "EXIT", 4) == 0) types |= TINYMIRE_MATCH_EXIT;
+    else if (name_length == 5 && memcmp(name, "THING", 5) == 0) types |= TINYMIRE_MATCH_THING;
+    else if (name_length == 6 && memcmp(name, "SCRIPT", 6) == 0) types |= TINYMIRE_MATCH_SCRIPT;
+    else if (name_length == 5 && memcmp(name, "GROUP", 5) == 0) types |= TINYMIRE_MATCH_GROUP;
+    else return luaL_argerror(L, 3, "unknown object type");
+    count++;
+    lua_pop(L, 1);
+  }
+  luaL_argcheck(L, count == length, 3, "types must be a nonempty dense array");
+  return world_match_impl(L, types, 4);
+}
+
 static int world_index(lua_State *L) {
   luaL_checkudata(L, 1, WORLD_METATABLE);
   size_t length;
@@ -797,6 +830,8 @@ static int world_index(lua_State *L) {
     lua_pushcfunction(L, world_object);
   else if (length == 5 && memcmp(key, "match", 5) == 0)
     lua_pushcfunction(L, world_match);
+  else if (length == 14 && memcmp(key, "match_filtered", 14) == 0)
+    lua_pushcfunction(L, world_match_filtered);
   else if (length == 5 && memcmp(key, "array", 5) == 0)
     lua_pushcfunction(L, tinymire_property_array);
   else if (length == 10 && memcmp(key, "dictionary", 10) == 0)
@@ -1180,7 +1215,7 @@ int tinymire_lua_set_module_reader(tinymire_lua *state,
   return TINYMIRE_LUA_OK;
 }
 
-int tinymire_lua_set_matcher(tinymire_lua *state,
+int tinymire_lua_set_matcher_v2(tinymire_lua *state,
     tinymire_lua_matcher matcher, void *userdata) {
   if (state == NULL || state->ran || matcher == NULL) return TINYMIRE_LUA_INVALID;
   state->matcher = matcher;

@@ -877,6 +877,11 @@ final class ExperimentalWorld implements World {
 
     ExperimentalExamine.Target matchScriptObject(ExecutionContext context, boolean library, String name, UUID origin)
             throws SQLException {
+        return matchScriptObject(context, library, name, origin, Set.of(World.ObjectType.values()));
+    }
+
+    ExperimentalExamine.Target matchScriptObject(ExecutionContext context, boolean library, String name, UUID origin,
+            Set<World.ObjectType> types) throws SQLException {
         try (Connection connection = database.connect()) {
             configureScriptConnection(connection);
             try {
@@ -891,7 +896,7 @@ final class ExperimentalWorld implements World {
                 ExperimentalExamine.Target result = library
                         ? RegistrationLookup.library(connection, context.frame().revision().script(),
                                 context.frame().revision().owner(), name)
-                        : ExperimentalExamine.resolve(connection, subject, context.frame().principal(), name);
+                        : ExperimentalExamine.resolve(connection, subject, context.frame().principal(), name, types);
                 connection.commit();
                 return result;
             } catch (SQLException | RuntimeException e) {

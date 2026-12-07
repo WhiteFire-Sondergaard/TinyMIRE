@@ -61,7 +61,7 @@ final class ExperimentalBuilding {
         name = validName(name, false);
         ObjectInfo parent = parentName.isEmpty()
                 ? object(connection, defaultParent(connection, actor))
-                : resolve(connection, actor, parentName);
+                : resolve(connection, actor, parentName, World.ObjectType.ROOM);
         requireType(parent, "ROOM");
         if (!parentName.isEmpty()) {
             authorize(connection, authorization, actor, parent.id(), "create_room");
@@ -87,7 +87,8 @@ final class ExperimentalBuilding {
             boolean open, WorldAuthorization authorization) throws SQLException {
         name = validName(name, true);
         ObjectInfo source = open ? object(connection, object(connection, actor).location())
-                : resolve(connection, actor, required(second, "Specify an action source."));
+                : resolve(connection, actor, required(second, "Specify an action source."),
+                        World.ObjectType.ROOM, World.ObjectType.THING, World.ObjectType.PERSONA);
         requireType(source, "ROOM", "THING", "PERSONA");
         authorize(connection, authorization, actor, source.id(), "create_exit");
         UUID id = create(connection, actor, "EXIT", name, source.id());
@@ -101,7 +102,8 @@ final class ExperimentalBuilding {
 
     private static String link(Connection connection, UUID actor, String name, String destination,
             WorldAuthorization authorization) throws SQLException {
-        ObjectInfo target = resolve(connection, actor, required(name, "Specify an object to link."));
+        ObjectInfo target = resolve(connection, actor, required(name, "Specify an object to link."),
+                World.ObjectType.EXIT, World.ObjectType.ROOM, World.ObjectType.THING, World.ObjectType.PERSONA);
         required(destination, "Specify a link destination.");
         authorize(connection, authorization, actor, target.id(), "link");
         if (target.type().equals("EXIT")) {
@@ -114,7 +116,10 @@ final class ExperimentalBuilding {
         if (destination.equalsIgnoreCase("home")) {
             throw new IllegalArgumentException("HOME is only supported as an exit destination.");
         }
-        ObjectInfo dest = resolve(connection, actor, destination);
+        ObjectInfo dest = target.type().equals("THING")
+                ? resolve(connection, actor, destination,
+                        World.ObjectType.ROOM, World.ObjectType.THING, World.ObjectType.PERSONA)
+                : resolve(connection, actor, destination, World.ObjectType.ROOM);
         authorize(connection, authorization, actor, dest.id(), "link_destination");
         switch (target.type()) {
             case "ROOM" -> {
@@ -156,7 +161,8 @@ final class ExperimentalBuilding {
             if (name.equalsIgnoreCase("HOME")) {
                 destinations.add(new Destination(true, null));
             } else {
-                ObjectInfo target = resolve(connection, actor, name);
+                ObjectInfo target = resolve(connection, actor, name, World.ObjectType.ROOM,
+                        World.ObjectType.THING, World.ObjectType.PERSONA, World.ObjectType.SCRIPT, World.ObjectType.EXIT);
                 requireType(target, "ROOM", "THING", "PERSONA", "SCRIPT", "EXIT");
                 authorize(connection, authorization, actor, target.id(), "exit_destination");
                 if (target.type().equals("EXIT") && exitReaches(connection, target.id(), exit)) {
@@ -184,7 +190,8 @@ final class ExperimentalBuilding {
 
     private static String unlink(Connection connection, UUID actor, String name,
             WorldAuthorization authorization) throws SQLException {
-        ObjectInfo target = resolve(connection, actor, required(name, "Specify an object to unlink."));
+        ObjectInfo target = resolve(connection, actor, required(name, "Specify an object to unlink."),
+                World.ObjectType.EXIT, World.ObjectType.ROOM, World.ObjectType.THING, World.ObjectType.PERSONA);
         authorize(connection, authorization, actor, target.id(), "unlink");
         switch (target.type()) {
             case "EXIT" -> {
@@ -218,8 +225,9 @@ final class ExperimentalBuilding {
 
     private static String attach(Connection connection, UUID actor, String name, String sourceName,
             WorldAuthorization authorization) throws SQLException {
-        ObjectInfo action = resolve(connection, actor, required(name, "Specify an action."));
-        ObjectInfo source = resolve(connection, actor, required(sourceName, "Specify an action source."));
+        ObjectInfo action = resolve(connection, actor, required(name, "Specify an action."), World.ObjectType.EXIT);
+        ObjectInfo source = resolve(connection, actor, required(sourceName, "Specify an action source."),
+                World.ObjectType.ROOM, World.ObjectType.THING, World.ObjectType.PERSONA);
         requireType(action, "EXIT");
         requireType(source, "ROOM", "THING", "PERSONA");
         authorize(connection, authorization, actor, action.id(), "attach");
@@ -230,12 +238,16 @@ final class ExperimentalBuilding {
 
     private static String teleport(Connection connection, UUID actor, String first, String second, boolean hasEquals,
             WorldAuthorization authorization) throws SQLException {
-        ObjectInfo target = hasEquals ? resolve(connection, actor, required(first, "Specify an object to teleport."))
+        ObjectInfo target = hasEquals ? resolve(connection, actor, required(first, "Specify an object to teleport."),
+                World.ObjectType.PERSONA, World.ObjectType.THING, World.ObjectType.SCRIPT, World.ObjectType.ROOM)
                 : object(connection, actor);
         String name = required(hasEquals ? second : first, "Specify a destination.");
         ObjectInfo destination = name.equalsIgnoreCase("HOME")
                 ? object(connection, home(connection, target))
-                : resolve(connection, actor, name);
+                : target.type().equals("THING") || target.type().equals("SCRIPT")
+                        ? resolve(connection, actor, name,
+                                World.ObjectType.ROOM, World.ObjectType.THING, World.ObjectType.PERSONA)
+                        : resolve(connection, actor, name, World.ObjectType.ROOM);
         switch (target.type()) {
             case "PERSONA" -> requireType(destination, "ROOM");
             case "THING", "SCRIPT" -> requireType(destination, "ROOM", "THING", "PERSONA");
@@ -410,8 +422,9 @@ final class ExperimentalBuilding {
         }
     }
 
-    private static ObjectInfo resolve(Connection connection, UUID actor, String name) throws SQLException {
-        ExperimentalExamine.Target target = ExperimentalExamine.resolve(connection, actor, name);
+    private static ObjectInfo resolve(Connection connection, UUID actor, String name, World.ObjectType... types)
+            throws SQLException {
+        ExperimentalExamine.Target target = ExperimentalExamine.resolve(connection, actor, name, Set.of(types));
         if (target.error() != null) {
             throw new IllegalArgumentException(target.error());
         }

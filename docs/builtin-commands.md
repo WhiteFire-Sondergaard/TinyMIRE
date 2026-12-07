@@ -356,6 +356,11 @@ operation on the result.
 
 These commands use the same object selectors as `examine`; room names are not
 matched locally, so refer to rooms with `here`, a registration, or `#dbref`.
+Each selector is filtered to the types that argument accepts before name
+precedence and ambiguity checks. For example, `@attach` selects only an exit
+for its first argument and a room, thing, or persona for its source; an
+unrelated script with the same name does not interfere. An explicit reference
+of an excluded type is reported as not found, not replaced by another object.
 New objects are owned by the selected persona. Creation and optional linking
 are atomic. Creating rooms, things, exits, actions, and scripts requires
 BUILDER, WIZARD, or the global `build.create` capability. A creation grant
@@ -480,7 +485,9 @@ objects do not execute yet.
 
 Creation requires a language (`JS` or `LUA`, case-insensitive) and makes an
 unpublished script carried by the persona; it does not enter the editor. Object
-matching is the same as `examine`. Edit opens
+matching uses the same scope and rules as `examine`, restricted to SCRIPT
+objects before precedence and ambiguity checks. `#authority` instead selects
+only EXIT objects. Edit opens
 the saved draft in a persona-owned in-memory buffer; other connected clients
 remain in normal command mode. If the editing connection disconnects, another
 connection for that persona can use `#resume`. When the last connection
@@ -676,7 +683,8 @@ for later revocation. Selectors in the argument fields are single tokens;
 use dbrefs or UUID references for names containing spaces.
 
 The `invoker` target is a separate scope: its recipient must be a named
-script, and its grant applies only while that script accesses the invoking
+script, selected with a SCRIPT-only type filter, and its grant applies only
+while that script accesses the invoking
 persona itself. It does not apply to other personas or objects the invoker
 owns. Ordinary property commands cannot use it. Effective-principal permissions and
 other grants remain independent.

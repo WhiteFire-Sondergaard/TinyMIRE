@@ -220,6 +220,14 @@ Actions on nearby things and exits in parent environments
 can be selected by exact alias. See [registrations](builtin-commands.md#register)
 for lookup trust and explicit group selection.
 
+Type-specific built-ins filter candidates to the types accepted by each
+argument before applying name precedence and ambiguity. `@program` script
+operations select only scripts, while `#authority` selects only exits. Building
+commands likewise filter their object, source, parent, and destination selectors.
+Explicit references of the wrong type are not found. General `examine` and
+Lua `world:match` remain unfiltered; Lua scripts can opt into
+[`world:match_filtered`](lua.md) with a nonempty list of object types.
+
 This is not a full implementation of legacy matching or examine output:
 locks and several legacy object fields are not implemented. Account objects and
 account ownership are hidden. Property listings are filtered by path
@@ -283,6 +291,9 @@ build the verified Lua source and shim from the project root (this needs
 ```sh
 make -C native/lua shim
 ```
+
+Rebuild the shim when updating the server: typed matching requires the
+`tinymire_lua_set_matcher_v2` callback ABI. Older shims are rejected when loaded.
 
 Set `script.luaLibrary` in the **server configuration used to launch the
 server**, not the database configuration. For a server configuration in the

@@ -154,6 +154,12 @@ exit without trusting its room as a registration source. Command dispatch
 has its own precedence and invocation rules; see
 [built-in commands](builtin-commands.md) and [execution](execution.md).
 
+Callers may restrict the selector to an allowed set of object types. Filtering
+precedes ordinary-name precedence and ambiguity checks. Explicit references
+to an excluded type are not found, without trying another registration source
+or falling back to name matching. Type filters do not change scope, registration
+trust, permissions, or the exclusion of USER objects.
+
 Registrations normally live at `/_reg/<name>` as typed `REFERENCE` properties
 containing stable object UUIDs. Paths are matched case-insensitively and
 names may contain subdirectories, such as `lib/parser`, but not whitespace,
@@ -212,7 +218,8 @@ registration APIs, or registry trust.
 
 #### Lua matching and library imports
 
-`world:match` normally uses the invoking persona as its matching subject, but
+`world:match` and `world:match_filtered` normally use the invoking persona as
+their matching subject, but
 checks privileges against the script's effective principal. `$` lookup in
 that default context requires the principal to be allowed to read the
 invoker's `/_reg`; an explicit origin UUID requires that permission on the

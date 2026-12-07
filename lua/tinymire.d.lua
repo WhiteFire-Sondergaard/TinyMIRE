@@ -18,6 +18,14 @@ function read() end
 ---| '"ARRAY"'
 ---| '"DICTIONARY"'
 
+---@alias TinyMIRE.ObjectType
+---| '"ROOM"'
+---| '"PERSONA"'
+---| '"EXIT"'
+---| '"THING"'
+---| '"SCRIPT"'
+---| '"GROUP"'
+
 ---@alias TinyMIRE.ContextStatus
 ---| '"available"'
 ---| '"notApplicable"'
@@ -270,3 +278,13 @@ function world:dictionary(value) end
 ---@return string? id Canonical UUID, or nil if not found or ambiguous.
 ---@return "notFound"|"ambiguous"|nil reason
 function world:match(name, origin) end
+
+---Match only the requested types, before applying precedence or ambiguity rules.
+---Uses the same scope, word-boundary prefixes, and exact exit aliases as world:match.
+---Wrong-type references return nil, "notFound"; invalid type lists raise an error.
+---@param name string Object selector.
+---@param types TinyMIRE.ObjectType[] Nonempty dense array of allowed types.
+---@param origin? string Optional controlled origin object's canonical UUID.
+---@return string? id Canonical UUID, or nil if not found or ambiguous.
+---@return "notFound"|"ambiguous"|nil reason
+function world:match_filtered(name, types, origin) end

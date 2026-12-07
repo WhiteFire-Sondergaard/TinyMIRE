@@ -211,6 +211,25 @@ using the default invoker also requires permission to read that invoker's
 `/_reg`. Global `*persona` lookup uses the script principal's privileges, not
 the invoker's.
 
+`world:match_filtered(text, types[, originUuid])` uses the same selector and
+permissions, but considers only the requested object types. `types` is a
+nonempty dense array of uppercase names: `ROOM`, `PERSONA`, `EXIT`, `THING`,
+`SCRIPT`, or `GROUP`. For example:
+
+```lua
+local id, reason = world:match_filtered(context.command.arguments, {"SCRIPT"})
+local target = world:match_filtered("box", {"THING", "SCRIPT"})
+```
+
+Filtering happens before exact-name precedence and ambiguity checks, not after
+selecting an object. An exact name of an excluded type cannot hide an eligible
+partial match. Explicit references (`me`, `here`, `#...`, `$...`, `*name`) that
+resolve to an excluded type return `nil, "notFound"`; a registration does not
+fall through to another source on a type mismatch. Invalid, empty, sparse, or
+non-string type lists raise an error; duplicate types are harmless. A filter
+does not broaden lookup scope or grant authority, and `USER` is not selectable.
+`world:match` remains unchanged.
+
 Handles are protected userdata; their `id` is a canonical UUID string.
 Possessing one does not grant access. `object:prop_read(path, default)` returns
 the native value or the supplied default when absent (otherwise `nil`). An

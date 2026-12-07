@@ -149,7 +149,7 @@ final class LuaRuntime {
                         } finally {
                             control.endInput();
                         }
-                    }, (library, name, origin) -> world.matchScriptObject(execution, library, name, origin),
+                    }, (library, name, origin, types) -> world.matchScriptObject(execution, library, name, origin, types),
                     databaseFailure);
             if (aborted.get()) throw new Aborted();
             return switch (result.status()) {

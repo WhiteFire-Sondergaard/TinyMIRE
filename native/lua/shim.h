@@ -140,9 +140,20 @@ typedef int (*tinymire_lua_pronoun)(void *userdata, int substitution,
 typedef int (*tinymire_lua_module_reader)(void *userdata,
     const char *uuid, size_t uuid_length, struct tinymire_lua_module *result);
 
-/* Writes 36 UUID bytes on success. Returns 0 found, 1 not found, 2 ambiguous, 3 failure, 4 denied. */
+enum tinymire_lua_match_type {
+  TINYMIRE_MATCH_ROOM = 1,
+  TINYMIRE_MATCH_PERSONA = 2,
+  TINYMIRE_MATCH_EXIT = 4,
+  TINYMIRE_MATCH_THING = 8,
+  TINYMIRE_MATCH_SCRIPT = 16,
+  TINYMIRE_MATCH_GROUP = 32
+};
+
+/* A zero type mask is unfiltered. Writes 36 UUID bytes on success.
+ * Returns 0 found, 1 not found, 2 ambiguous, 3 failure, 4 denied. */
 typedef int (*tinymire_lua_matcher)(void *userdata, int library,
-    const char *name, size_t name_length, const char *origin, size_t origin_length, char *uuid);
+    const char *name, size_t name_length, const char *origin, size_t origin_length,
+    int types, char *uuid);
 
 /* Return 0 for input, 1 for cancellation, or 2 for an input failure. */
 typedef int (*tinymire_lua_input_reader)(void *userdata,
@@ -174,7 +185,7 @@ TINYMIRE_LUA_API int tinymire_lua_set_pronoun(tinymire_lua *state,
     tinymire_lua_pronoun pronoun, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_module_reader(tinymire_lua *state,
     tinymire_lua_module_reader reader, void *userdata);
-TINYMIRE_LUA_API int tinymire_lua_set_matcher(tinymire_lua *state,
+TINYMIRE_LUA_API int tinymire_lua_set_matcher_v2(tinymire_lua *state,
     tinymire_lua_matcher matcher, void *userdata);
 TINYMIRE_LUA_API int tinymire_lua_set_input_reader(tinymire_lua *state,
     tinymire_lua_input_reader reader, void *userdata);

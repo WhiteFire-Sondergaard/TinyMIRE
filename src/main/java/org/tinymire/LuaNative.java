@@ -17,8 +17,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -97,7 +99,7 @@ final class LuaNative {
             ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS);
     private static final FunctionDescriptor MATCHER = FunctionDescriptor.of(ValueLayout.JAVA_INT,
             ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
-            ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS);
+            ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.ADDRESS);
 
     @FunctionalInterface
     interface PropertyReader {
@@ -154,7 +156,8 @@ final class LuaNative {
 
     @FunctionalInterface
     interface Matcher {
-        ExperimentalExamine.Target match(boolean library, String name, UUID origin) throws SQLException;
+        ExperimentalExamine.Target match(boolean library, String name, UUID origin, Set<World.ObjectType> types)
+                throws SQLException;
     }
 
     record Result(int status, String output, String message) { }
@@ -218,7 +221,7 @@ final class LuaNative {
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setModuleReader = downcall(library, "tinymire_lua_set_module_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
-            setMatcher = downcall(library, "tinymire_lua_set_matcher", FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            setMatcher = downcall(library, "tinymire_lua_set_matcher_v2", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
             setInputReader = downcall(library, "tinymire_lua_set_input_reader", FunctionDescriptor.of(ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
@@ -498,7 +501,7 @@ final class LuaNative {
             try {
                 return MethodHandles.lookup().findVirtual(MatchCallback.class, "match",
                         MethodType.methodType(int.class, MemorySegment.class, int.class, MemorySegment.class,
-                                long.class, MemorySegment.class, long.class, MemorySegment.class)).bindTo(this);
+                                long.class, MemorySegment.class, long.class, int.class, MemorySegment.class)).bindTo(this);
             } catch (NoSuchMethodException | IllegalAccessException e) {
                 throw new IllegalStateException("Unable to create Lua match callback.", e);
             }
@@ -506,11 +509,19 @@ final class LuaNative {
         }
 
         private int match(MemorySegment userdata, int library, MemorySegment name, long length,
-                MemorySegment origin, long originLength, MemorySegment output) {
+                MemorySegment origin, long originLength, int typeMask, MemorySegment output) {
             try {
                 UUID subject = origin.equals(MemorySegment.NULL) ? null
                         : UUID.fromString(Callback.decode(origin, originLength));
-                ExperimentalExamine.Target result = matcher.match(library != 0, Callback.decode(name, length), subject);
+                Set<World.ObjectType> types = EnumSet.noneOf(World.ObjectType.class);
+                int remaining = typeMask;
+                for (World.ObjectType type : World.ObjectType.values()) {
+                    if (typeMask == 0 || (typeMask & type.matchMask) != 0) types.add(type);
+                    remaining &= ~type.matchMask;
+                }
+                if (remaining != 0) throw new IllegalArgumentException("Invalid Lua match type mask.");
+                ExperimentalExamine.Target result = matcher.match(library != 0, Callback.decode(name, length), subject,
+                        Set.copyOf(types));
                 if (result.error() != null) {
                     if (result.error().equals("I don't see that here.")) return 1;
                     if (result.error().equals("I don't know which one you mean.")) return 2;

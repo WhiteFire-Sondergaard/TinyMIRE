@@ -24,6 +24,7 @@ import java.sql.Statement;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -268,6 +269,87 @@ public class ExperimentalWorldIntegrationTest {
     }
 
     @Test
+    public void objectTypeFiltersApplyBeforePrecedenceAndAmbiguity() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        Set<World.ObjectType> scripts = Set.of(World.ObjectType.SCRIPT);
+        world.scriptCommand(wizard, "create", "Filter Script", "LUA");
+        UUID script = objectId("Filter Script");
+        world.build(wizard, "@create", "Filter Script");
+        assertEquals("I don't know which one you mean.",
+                ExperimentalExamine.resolve(admin, wizard, "Filter Script").error());
+        assertEquals(script, ExperimentalExamine.resolve(admin, wizard, "Filter Script", scripts).id());
+        world.build(wizard, "@create", "Filter");
+        UUID thing = objectId("Filter");
+        assertEquals(thing, ExperimentalExamine.resolve(admin, wizard, "Filter").id());
+        assertEquals(script, ExperimentalExamine.resolve(admin, wizard, "Filter", scripts).id());
+        world.build(wizard, "@action", "Filter;flt=here");
+        UUID exit = objectId("Filter;flt");
+        assertEquals(exit, ExperimentalExamine.resolve(admin, wizard, "flt", Set.of(World.ObjectType.EXIT)).id());
+        assertEquals(script, ExperimentalExamine.resolve(admin, wizard, "Filter", scripts).id());
+        assertEquals("I don't see that here.",
+                ExperimentalExamine.resolve(admin, wizard, "flt", scripts).error());
+        assertEquals(List.of("Property set."),
+                world.registrationCommand(wizard, "#me #" + thing + "=filtered"));
+        assertEquals(List.of("Property set."),
+                world.registrationCommand(wizard, "#prop here #" + script + "=filtered"));
+        for (String selector : List.of("#" + thing, "#2PW", "$filtered", "me", "here", "*Wizard")) {
+            assertEquals(selector, "I don't see that here.",
+                    ExperimentalExamine.resolve(admin, wizard, selector, scripts).error());
+        }
+        assertEquals(script, ExperimentalExamine.resolve(admin, wizard, "#" + script, scripts).id());
+        assertEquals(wizard, ExperimentalExamine.resolve(admin, wizard, "*Wizard",
+                Set.of(World.ObjectType.PERSONA)).id());
+        assertEquals(wizard, ExperimentalExamine.resolve(admin, wizard, "#2PW",
+                Set.of(World.ObjectType.PERSONA)).id());
+        assertEquals(objectId("Start/Limbo"), ExperimentalExamine.resolve(admin, wizard, "here",
+                Set.of(World.ObjectType.ROOM)).id());
+        assertEquals("I don't know which one you mean.", ExperimentalExamine.resolve(admin, wizard, "Filter Script",
+                Set.of(World.ObjectType.SCRIPT, World.ObjectType.THING)).error());
+        assertThrows(IllegalArgumentException.class,
+                () -> ExperimentalExamine.resolve(admin, wizard, "Filter", Set.of()));
+        world.scriptCommand(wizard, "create", "Filter Second", "LUA");
+        assertEquals("I don't know which one you mean.",
+                ExperimentalExamine.resolve(admin, wizard, "Filter", scripts).error());
+    }
+
+    @Test
+    public void typeSpecificBuiltinsIgnoreUnrelatedNameMatches() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        world.scriptCommand(wizard, "create", "Typed Program", "LUA");
+        UUID script = objectId("Typed Program");
+        world.build(wizard, "@create", "Typed");
+        assertEquals(script, world.openScript(wizard, "Typed").id());
+        assertEquals(List.of("Draft language set to LUA."),
+                world.scriptCommand(wizard, "language", "Typed", "LUA"));
+        world.build(wizard, "@action", "Typed;typed-exit=here");
+        UUID exit = objectId("Typed;typed-exit");
+        assertEquals(List.of("Exit authority: script-owner."),
+                world.scriptCommand(wizard, "authority", "Typed", ""));
+        assertEquals("Action attached.", world.build(wizard, "@attach", "Typed=here"));
+        assertTrue(world.capabilityCommand(wizard, "propgrant", "invoker", "read Typed exact /_reg")
+                .getFirst().startsWith("Property grant created:"));
+        world.scriptCommand(wizard, "create", "Typed Container", "LUA");
+        UUID unrelatedScript = objectId("Typed Container");
+        world.build(wizard, "@create", "Typed Container");
+        world.build(wizard, "@action", "filtered-action=Typed Container");
+        try (PreparedStatement query = admin.prepareStatement("""
+                SELECT source.object_type FROM objects action JOIN objects source ON source.id=action.location_id
+                WHERE action.name='filtered-action'
+                """); ResultSet rows = query.executeQuery()) {
+            assertTrue(rows.next());
+            assertEquals("THING", rows.getString(1));
+        }
+        assertEquals("Home reset to the owning persona.", world.build(wizard, "@unlink", "Typed"));
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> world.openScript(wizard, "#" + exit)).getMessage().contains("I don't see that here."));
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> world.build(wizard, "@attach", "#" + unrelatedScript + "=here"))
+                .getMessage().contains("I don't see that here."));
+    }
+
+    @Test
     public void startupRequiresRegistrationMigration() throws Exception {
         execute(admin, """
                 DROP TRIGGER after_change_registration_environment_owner ON objects;
@@ -311,13 +393,20 @@ public class ExperimentalWorldIntegrationTest {
                 local ok,err=pcall(require,'$unapproved')
                 assert(not ok and err:find('unavailable'))
                 assert(world:match('me')=='%s')
+                assert(world:match_filtered('me',{'PERSONA'})==world:match('me'))
+                local excluded,why=world:match_filtered('me',{'SCRIPT'})
+                assert(excluded==nil and why=='notFound')
                 assert(world:match('$lib/parser','%s')=='%s')
+                assert(world:match_filtered('$lib/parser',{'SCRIPT'},'%s')=='%s')
+                excluded,why=world:match_filtered('$lib/parser',{'THING'},'%s')
+                assert(excluded==nil and why=='notFound')
                 assert(world:match('*Wizard')==nil)
                 assert(not pcall(world.match,world,'$private'))
+                assert(not pcall(world.match_filtered,world,'$private',{'SCRIPT'}))
                 local missing,reason=world:match('not a real object')
                 assert(missing==nil and reason=='notFound')
                 print('matched')
-                """.formatted(library, nested, wizard, script, library));
+                """.formatted(library, nested, wizard, script, library, script, library, script));
         world.scriptCommand(explorer, "publish", "#" + script, "");
         ExecutionContext context = world.startScript(wizard, script, null);
         ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(nativeLibrary));
@@ -966,7 +1055,7 @@ public class ExperimentalWorldIntegrationTest {
         assertThrowsScriptError(() -> world.capabilityCommand(wizard, "propgrant", "invoker",
                 "read * exact /_data/state"), "Invoker grants require a named script");
         assertThrowsScriptError(() -> world.capabilityCommand(wizard, "propgrant", "invoker",
-                "read Explorer exact /_data/state"), "Invoker grants require a named script");
+                "read Explorer exact /_data/state"), "I don't see that here.");
         assertThrows(SQLException.class, () -> execute(admin, """
                 INSERT INTO property_access_grants (invoker_script_id, operation, prop_path, subtree, restricted, granted_by)
                 VALUES ('%s', 'READ', '/_data/state', false, false, '%s')

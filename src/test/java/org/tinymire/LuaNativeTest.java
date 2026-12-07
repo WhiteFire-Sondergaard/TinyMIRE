@@ -2,6 +2,7 @@ package org.tinymire;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.junit.Assume.assumeTrue;
 import static org.tinymire.LuaNative.ContextStatus.*;
 import static org.tinymire.LuaNative.ContextType.*;
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -385,10 +387,64 @@ public class LuaNativeTest {
                 pcall(world.match, world, 'me')
                 """, (id, path) -> Optional.empty(), lua.new Cancellation(), List.of(),
                 id -> { throw new SQLException("synthetic library failure"); }, null,
-                (library, name, origin) -> { throw new SQLException("synthetic match failure"); },
+                (library, name, origin, types) -> { throw new SQLException("synthetic match failure"); },
                 failures::incrementAndGet);
         assertEquals(result.message(), LuaNative.OK, result.status());
         assertEquals(2, failures.get());
+    }
+
+    @Test
+    public void filteredMatchingValidatesTypesAndPassesOriginAndResults() {
+        UUID id = UUID.fromString("01234567-89ab-cdef-0123-456789abcdef");
+        AtomicInteger calls = new AtomicInteger();
+        LuaNative.Result result = lua.execute("""
+                local id='01234567-89ab-cdef-0123-456789abcdef'
+                assert(world:match('plain',id)==id)
+                assert(world:match_filtered('script',{'SCRIPT'})==id)
+                assert(world:match_filtered('multiple',{'THING','SCRIPT','THING'},id)==id)
+                assert(world:match_filtered('all',{'ROOM','PERSONA','EXIT','THING','SCRIPT','GROUP'})==id)
+                local missing,reason=world:match_filtered('missing',{'SCRIPT'})
+                assert(missing==nil and reason=='notFound')
+                missing,reason=world:match_filtered('ambiguous',{'SCRIPT'})
+                assert(missing==nil and reason=='ambiguous')
+                assert(require('$library'))
+                for _,types in ipairs({
+                    {}, {'USER'}, {'PROGRAM'}, {'SCRIPT\\0'}, {true}, {1},
+                    {[1]='SCRIPT',[3]='THING'}, {kind='SCRIPT'}, {'SCRIPT',extra='THING'}
+                }) do
+                    assert(not pcall(world.match_filtered,world,'invalid',types))
+                end
+                assert(not pcall(world.match_filtered,world,'invalid'))
+                assert(not pcall(world.match_filtered,world,'invalid','SCRIPT'))
+                assert(not pcall(world.match_filtered,world,'invalid',{'SCRIPT'},'bad origin'))
+                """, (target, path) -> Optional.empty(), lua.new Cancellation(), List.of(),
+                target -> Optional.of("return {}"), null, (library, name, origin, types) -> {
+                    calls.incrementAndGet();
+                    switch (name) {
+                        case "plain" -> {
+                            assertEquals(id, origin);
+                            assertEquals(Set.of(World.ObjectType.values()), types);
+                        }
+                        case "script", "missing", "ambiguous" -> {
+                            assertEquals(null, origin);
+                            assertEquals(Set.of(World.ObjectType.SCRIPT), types);
+                        }
+                        case "multiple" -> {
+                            assertEquals(id, origin);
+                            assertEquals(Set.of(World.ObjectType.THING, World.ObjectType.SCRIPT), types);
+                        }
+                        case "all", "library" -> assertEquals(Set.of(World.ObjectType.values()), types);
+                        default -> fail("Unexpected matcher call: " + name);
+                    }
+                    assertEquals(name.equals("library"), library);
+                    return switch (name) {
+                        case "missing" -> new ExperimentalExamine.Target(null, "I don't see that here.");
+                        case "ambiguous" -> new ExperimentalExamine.Target(null, "I don't know which one you mean.");
+                        default -> new ExperimentalExamine.Target(id, null);
+                    };
+                });
+        assertEquals(result.message(), LuaNative.OK, result.status());
+        assertEquals(7, calls.get());
     }
 
     @Test

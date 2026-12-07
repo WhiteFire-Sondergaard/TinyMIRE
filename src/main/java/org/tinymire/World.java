@@ -11,6 +11,16 @@ interface World {
     record Room(String persona, String name, String description, List<String> exits) { }
     record RoomAudience(UUID room, String speaker, List<UUID> recipients) { }
     enum ScriptLanguage { JS, LUA, MUF, MPI }
+    // Match mask values are shared with native/lua/shim.h.
+    enum ObjectType {
+        ROOM(1), PERSONA(2), EXIT(4), THING(8), SCRIPT(16), GROUP(32);
+
+        final int matchMask;
+
+        ObjectType(int matchMask) {
+            this.matchMask = matchMask;
+        }
+    }
     record ScriptDraft(UUID id, String name, ScriptLanguage language, String source) { }
     record CommandInput(String line, boolean truncated, boolean rejected) { }
     record ScriptInput(String text, boolean truncated, boolean rejected) { }

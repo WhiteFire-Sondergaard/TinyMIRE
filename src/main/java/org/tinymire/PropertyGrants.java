@@ -7,6 +7,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 final class PropertyGrants {
@@ -74,7 +75,8 @@ final class PropertyGrants {
         if (!invoker) requireEligibleObject(connection, target);
         String[] parts = parts(argument, 4);
         String operation = operation(parts[0]);
-        UUID recipient = parts[1].equals("*") ? null : resolve(connection, actor, parts[1]);
+        UUID recipient = parts[1].equals("*") ? null : resolve(connection, actor, parts[1],
+                invoker ? Set.of(World.ObjectType.SCRIPT) : Set.of(World.ObjectType.values()));
         if (recipient != null) requireEligibleObject(connection, recipient);
         if (invoker) {
             if (recipient == null) throw new IllegalArgumentException("Invoker grants require a named script.");
@@ -448,8 +450,13 @@ final class PropertyGrants {
     }
 
     private static UUID resolve(Connection connection, UUID actor, String text) throws SQLException {
+        return resolve(connection, actor, text, Set.of(World.ObjectType.values()));
+    }
+
+    private static UUID resolve(Connection connection, UUID actor, String text, Set<World.ObjectType> types)
+            throws SQLException {
         if (text.isBlank()) throw new IllegalArgumentException("Specify an object.");
-        ExperimentalExamine.Target result = ExperimentalExamine.resolve(connection, actor, text);
+        ExperimentalExamine.Target result = ExperimentalExamine.resolve(connection, actor, text, types);
         if (result.error() != null) throw new IllegalArgumentException(result.error());
         return result.id();
     }

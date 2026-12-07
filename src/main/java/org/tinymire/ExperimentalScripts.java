@@ -7,6 +7,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 final class ExperimentalScripts {
@@ -124,7 +125,8 @@ final class ExperimentalScripts {
         if (target.isBlank()) {
             throw new IllegalArgumentException("Specify a script.");
         }
-        ExperimentalExamine.Target resolved = ExperimentalExamine.resolve(connection, actor, target);
+        ExperimentalExamine.Target resolved = ExperimentalExamine.resolve(connection, actor, target,
+                Set.of(World.ObjectType.SCRIPT));
         if (resolved.error() != null) {
             throw new IllegalArgumentException(resolved.error());
         }
@@ -144,7 +146,8 @@ final class ExperimentalScripts {
 
     private static List<String> authority(Connection connection, UUID actor, String target, String argument,
             WorldAuthorization authorization) throws SQLException {
-        ExperimentalExamine.Target resolved = ExperimentalExamine.resolve(connection, actor, target);
+        ExperimentalExamine.Target resolved = ExperimentalExamine.resolve(connection, actor, target,
+                Set.of(World.ObjectType.EXIT));
         if (resolved.error() != null) throw new IllegalArgumentException(resolved.error());
         authorize(connection, authorization, actor, resolved.id(), "link");
         String mode = switch (argument.toLowerCase(Locale.ROOT)) {
