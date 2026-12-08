@@ -151,9 +151,8 @@ for exact result shapes and limits.
   read is allowed, its returned non-USER object UUIDs are not filtered by
   identity permission.
 - For scripts, determine locality from the object whose authority mode is
-  used: the invoker for a future invoker-authority mode, the exit for
-  exit-owner authority, and the script for script-owner authority. Current
-  exit invocation implements only the latter two modes. Local surroundings
+  used: the invoker for invoker authority, the exit for exit-owner authority,
+  and the script for script-owner authority. Local surroundings
   include that object, its location, objects directly at that location, and
   its direct contents.
 - Allow local room contents and exits and local objects' locations by
@@ -408,17 +407,17 @@ needed, preserving the observable isolation contract.
 **Implemented Lua library resolution:** `require` loads an enabled script's
 published Lua revision by UUID when its owner is the selected effective
 principal (including groups) or the script is approved. Nested imports use the
-same principal. Approval applies to future publications until revoked.
+same principal, except invoker mode additionally requires public library approval.
+Approval applies to future publications until revoked or ownership changes.
 Each execution caches its own imported values; versions are selected on first
 import, not snapshotted across the whole graph. See [Lua](user/lua.md#libraries)
 for authorization, caching and registered-name lookup.
 
-**Planned authority changes:** Invoker-mode executions will require separate
-invoker approval for both the top-level script and every imported library,
-in addition to library approval. Wizard authority will have further
-requirements across the loaded graph, and revocation must affect running
-executions. These requirements and ownership-transfer rules are not yet
-implemented; see [security](security.md#planned-invoker-authority-and-wizard-execution).
+**Invoker authority:** Invoker-mode executions require separate invoker
+approval for both the top-level script and every imported library, in
+addition to library approval. Wizard authority has further requirements
+across the loaded graph, and revocation affects running executions; see
+[security](security.md#invoker-authority-and-wizard-execution).
 
 Illustrative only, omitting unresolved method names and return types:
 
@@ -451,9 +450,9 @@ origin and request relationship in server-managed state. Do not trust
 script-supplied actor or location claims. Each host operation authorizes its
 actual action and target with current facts; invocation and module access are
 separate decisions. A nested call, callback, event or scheduled job must not
-silently inherit broader authority than authorized. The current runtime supports script-owner authority and
-exit-owner authority for eligible revisions. Caller-context authority is not
-implemented.
+silently inherit broader authority than authorized. The current runtime
+supports script-owner, exit-owner for eligible revisions, and separately
+approved invoker authority.
 Imports must not provide a shortcut around the
 trusted-writer requirement. See [script and exit authority](security.md#script-and-exit-authority).
 The intended

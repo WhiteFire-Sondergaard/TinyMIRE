@@ -46,7 +46,8 @@ final class CapabilityGrants {
         if (option.equals("grant") || option.equals("revoke")) {
             String[] parts = splitArgument(argument);
             Definition definition = definition(connection, parts[0]);
-            if (List.of("exit.accept_arguments", "script.approved_library", "registration.environment",
+            if (List.of("exit.accept_arguments", "script.approved_library", "script.invoker_allowed",
+                    "registration.environment",
                     "object.hide_contents")
                     .contains(definition.name())) {
                 throw new IllegalArgumentException("Use an object policy for " + definition.name() + ".");
@@ -121,10 +122,12 @@ final class CapabilityGrants {
         }
         String[] parts = splitArgument(argument);
         Definition definition = definition(connection, parts[0]);
-        if (definition.name().equals("script.approve_library")) {
-            throw new IllegalArgumentException("Use a principal grant for script.approve_library.");
+        if (List.of("script.approve_library", "script.approve_invoker", "exit.manage_invoker")
+                .contains(definition.name())) {
+            throw new IllegalArgumentException("Use a principal grant for " + definition.name() + ".");
         }
-        if (List.of("exit.accept_arguments", "script.approved_library", "registration.environment",
+        if (List.of("exit.accept_arguments", "script.approved_library", "script.invoker_allowed",
+                "registration.environment",
                 "object.hide_contents")
                 .contains(definition.name())
                 && !parts[1].equals("*")) {
@@ -160,7 +163,9 @@ final class CapabilityGrants {
         }
         if (!authorization.canManageObjectCapability(connection, actor, target, definition.name())
                 && !(definition.name().equals("script.approved_library")
-                    && authorization.hasCapability(connection, actor, "script.approve_library", target))) {
+                    && authorization.hasCapability(connection, actor, "script.approve_library", target))
+                && !(definition.name().equals("script.invoker_allowed")
+                    && authorization.hasCapability(connection, actor, "script.approve_invoker", target))) {
             throw new IllegalArgumentException("Permission denied.");
         }
         boolean grant = option.equals("objectgrant");

@@ -53,20 +53,23 @@ import verification and rollback remain open.
 
 ### Schema versioning
 
-The current schema is version 2. `tinymire_schema_version` stores a single
+The current schema is version 3. `tinymire_schema_version` stores a single
 version row, and startup rejects a missing or unsupported version.
 [`migrate-1-to-2.sql`](../src/main/resources/db/migrate-1-to-2.sql) upgrades
 a version 1 schema transactionally, including baseline audit records for
-existing DARK rooms. Earlier retired migrations are test fixtures only;
+existing DARK rooms. [`migrate-2-to-3.sql`](../src/main/resources/db/migrate-2-to-3.sql)
+adds invoker authority schema and transfer rules. It rejects malformed existing
+library approval grants or policies; revoke those explicitly before retrying,
+so their removals are audited. Earlier retired migrations are test fixtures only;
 recreate older disposable databases.
 
 Future schema migrations must each advance exactly one version and execute
-entirely in one transaction. For example, a migration from 2 to 3 starts:
+entirely in one transaction. For example, a migration from 3 to 4 starts:
 
 ```sql
 BEGIN;
-SELECT advance_schema_version(2);
--- Apply the version 3 schema changes here.
+SELECT advance_schema_version(3);
+-- Apply the version 4 schema changes here.
 COMMIT;
 ```
 
@@ -178,7 +181,7 @@ invoker-scoped grants; existing named-object grants remain separate.
 
 `principal_capability_type_defaults`, `object_capability_type_defaults`, and
 `property_type_defaults` store live additive defaults. Capability defaults
-respect the catalog and exclude individual library/registration trust.
+respect the catalog and exclude individual library, invoker, and registration trust.
 Property defaults participate in grant history and remove named-recipient
 entries on ownership transfer. Capability and property operations coordinate
 with default changes using the same advisory authorization lock.
@@ -243,6 +246,17 @@ resolves the enabled script's current published Lua revision under the
 existing authorization locks; later imports use the execution-local cache.
 See [Lua](user/lua.md#libraries) for trust and revocation semantics.
 
+The schema also defines public, individual SCRIPT policy `script.invoker_allowed`
+and PERSONA principal capabilities `script.approve_invoker` (for SCRIPT) and
+`exit.manage_invoker` (for EXIT), with global, object, and group-owned scopes.
+Approval policies cannot be principal grants or type defaults; management
+capabilities cannot be object policies or object type defaults. A script
+ownership change revokes both approvals, even between wizard owners. It also
+clears the script's WIZARD flag unless the new owner is a WIZARD persona
+(including when group-owned). Revocations and flag clearing are audited.
+No-op owner updates leave trust intact. The migration preserves existing valid
+approvals and flags; it does not retroactively revoke them.
+
 The prototype has an in-game editor and revision commands, described in
 [built-in commands](builtin-commands.md#program). Access requires control of
 the script or WIZARD authority. Lua syntax checks apply to command publication,
@@ -252,13 +266,15 @@ version-history quota. Direct database access must be trusted. The JS, LUA,
 MPI, and MUF enum values do not themselves implement a runtime; the experimental
 execution paths are described in [execution](execution.md).
 
-`exits.authority_mode` defaults to script-owner and resets on ownership
-transfer. `script_revisions.delegated_publisher` records the stable UUID of
+`exits.authority_mode` accepts `SCRIPT_OWNER`, `EXIT_OWNER`, and `INVOKER`,
+defaults to script-owner, and resets on exit ownership transfer. Transferring
+a destination script does not reset or unlink exits. The schema alone does
+not implement invoker execution or authorize selection of these modes.
+`script_revisions.delegated_publisher` records the stable UUID of
 the authorized publisher for an eligible revision; existing and ordinary
 revisions have no eligibility. The three-argument `publish_script` snapshots
 that UUID along with the source. Direct SQL writers must enforce publication
-authorization and coordinate with the authorization lock. Caller-context
-execution is not implemented. See
+authorization and coordinate with the authorization lock. See
 [script and exit authority](security.md#script-and-exit-authority).
 
 `object_properties` stores one typed value per object and property path:

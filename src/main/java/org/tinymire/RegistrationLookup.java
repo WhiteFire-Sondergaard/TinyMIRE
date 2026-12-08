@@ -14,6 +14,11 @@ final class RegistrationLookup {
 
     static ObjectExamination.Target object(Connection connection, UUID subject, UUID principal, String name)
             throws SQLException {
+        return object(connection, subject, principal, name, true);
+    }
+
+    static ObjectExamination.Target object(Connection connection, UUID subject, UUID principal, String name,
+            boolean wizardAuthority) throws SQLException {
         if (name.startsWith("#")) {
             int colon = name.indexOf(':');
             if (colon < 0) {
@@ -21,7 +26,7 @@ final class RegistrationLookup {
             }
             ObjectExamination.Target group = ObjectExamination.resolve(connection, subject, name.substring(0, colon),
                     Set.of(World.ObjectType.GROUP));
-            if (group.error() != null || !canUseGroup(connection, principal, group.id())) {
+            if (group.error() != null || !canUseGroup(connection, principal, group.id(), wizardAuthority)) {
                 return new ObjectExamination.Target(null, "Group registration unavailable.");
             }
             return lookup(connection, List.of(group.id()), name.substring(colon + 1));
@@ -35,17 +40,18 @@ final class RegistrationLookup {
         return lookup(connection, sources(connection, script, owner, true), "lib/" + name);
     }
 
-    private static boolean canUseGroup(Connection connection, UUID subject, UUID group) throws SQLException {
+    private static boolean canUseGroup(Connection connection, UUID subject, UUID group, boolean wizardAuthority)
+            throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT EXISTS (
                     SELECT 1 FROM objects g
                     WHERE g.id=? AND g.object_type='GROUP'
                       AND (g.id=? OR g.owner_id=? OR EXISTS (
                           SELECT 1 FROM group_members m WHERE m.group_id=g.id AND m.persona_id=?)
-                        OR EXISTS (
+                        OR (? AND EXISTS (
                           SELECT 1 FROM objects p WHERE p.id=? AND p.object_type='PERSONA'
                             AND 'WIZARD'::object_flag_enum=ANY(p.flags)
-                            AND NOT 'QUELL'::object_flag_enum=ANY(p.flags))
+                            AND NOT 'QUELL'::object_flag_enum=ANY(p.flags)))
                         OR EXISTS (
                           SELECT 1 FROM capability_grants c WHERE c.principal_id=?
                             AND c.capability='grant.manage' AND c.scope_kind='GLOBAL')))
@@ -54,8 +60,9 @@ final class RegistrationLookup {
             query.setObject(2, subject);
             query.setObject(3, subject);
             query.setObject(4, subject);
-            query.setObject(5, subject);
+            query.setBoolean(5, wizardAuthority);
             query.setObject(6, subject);
+            query.setObject(7, subject);
             try (ResultSet rows = query.executeQuery()) {
                 rows.next();
                 return rows.getBoolean(1);

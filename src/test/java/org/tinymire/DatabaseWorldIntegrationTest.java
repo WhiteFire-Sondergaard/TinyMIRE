@@ -107,15 +107,22 @@ public class DatabaseWorldIntegrationTest {
 
     @Test
     public void startupRejectsMissingAndUnsupportedSchemaVersions() throws Exception {
-        execute(admin, "UPDATE tinymire_schema_version SET version=3");
+        execute(admin, "UPDATE tinymire_schema_version SET version=4");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("Unsupported schema version 3"));
+                .contains("Unsupported schema version 4"));
         execute(admin, "DELETE FROM tinymire_schema_version");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
                 .contains("Missing schema version row"));
         execute(admin, "DROP TABLE tinymire_schema_version");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("Missing schema version; expected version 2"));
+                .contains("Missing schema version; expected version 3"));
+    }
+
+    @Test
+    public void startupRejectsMissingInvokerAuthorityEnforcement() throws Exception {
+        execute(admin, "DROP TRIGGER after_change_script_trust_owner ON objects");
+        assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
+                .contains("Missing invoker authority policies"));
     }
 
     @Test
@@ -1418,6 +1425,16 @@ public class DatabaseWorldIntegrationTest {
         SQLException missingAudit = assertThrows(SQLException.class, () -> world.verify());
         assertTrue(missingAudit.getMessage().contains("Missing capability audit"));
         execute(admin, resource("/db/legacy/capability-audit-migration.sql"));
+        SQLException missingInvoker = assertThrows(SQLException.class, () -> world.verify());
+        assertTrue(missingInvoker.getMessage().contains("Missing invoker authority policies"));
+        execute(admin, """
+                CREATE TRIGGER before_change_script_approval_principal_default
+                    BEFORE INSERT OR UPDATE ON principal_capability_type_defaults
+                    FOR EACH ROW EXECUTE FUNCTION check_script_approval_capability();
+                CREATE TRIGGER before_change_script_approval_object_default
+                    BEFORE INSERT OR UPDATE ON object_capability_type_defaults
+                    FOR EACH ROW EXECUTE FUNCTION check_script_approval_capability();
+                """);
         SQLException missingObjectPolicies = assertThrows(SQLException.class, () -> world.verify());
         assertTrue(missingObjectPolicies.getMessage().contains("Missing object information policies"));
         execute(admin, """
@@ -1617,7 +1634,7 @@ public class DatabaseWorldIntegrationTest {
         assertEquals("first", first.frame().revision().source());
         assertEquals(World.ScriptLanguage.JS, first.frame().revision().language());
         world.changeProperty(explorer, PropertyCommand.parse("me=/_secret:private", false));
-        assertEquals("private", world.readScriptProperty(first, explorer, "/_secret").orElseThrow().value());
+        assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(first, explorer, "/_secret"));
         execute(admin, "UPDATE objects SET flags=array_remove(flags, 'WIZARD'::object_flag_enum) WHERE id='" + wizard + "'");
         assertThrows(ScriptPermissionException.class, () -> world.readScriptProperty(first, explorer, "/_secret"));
 
@@ -2083,6 +2100,7 @@ public class DatabaseWorldIntegrationTest {
 
         WorldAuthorization writeOnly = new WorldAuthorization() {
             public boolean allows(UUID actor, UUID target, String action) { return true; }
+            public WorldAuthorization forScript(boolean wizardAuthority) { return this; }
             public boolean allowsProperty(UUID actor, UUID target, String path, String action) {
                 return !action.equals("read_property");
             }
@@ -2095,6 +2113,7 @@ public class DatabaseWorldIntegrationTest {
         assertEquals("-2", world.readScriptProperty(context, explorer, "/counter").orElseThrow().value());
         WorldAuthorization readOnly = new WorldAuthorization() {
             public boolean allows(UUID actor, UUID target, String action) { return true; }
+            public WorldAuthorization forScript(boolean wizardAuthority) { return this; }
             public boolean allowsProperty(UUID actor, UUID target, String path, String action) {
                 return action.equals("read_property");
             }
@@ -2631,6 +2650,8 @@ public class DatabaseWorldIntegrationTest {
             @Override
             public boolean allows(UUID actor, UUID target, String action) { return true; }
             @Override
+            public WorldAuthorization forScript(boolean wizardAuthority) { return this; }
+            @Override
             public boolean allowsProperty(UUID actor, UUID target, String path, String action) {
                 return (path.equals("/bulk") || path.startsWith("/bulk/")) && !path.contains("/_");
             }
@@ -2659,11 +2680,17 @@ public class DatabaseWorldIntegrationTest {
             @Override
             public boolean allows(UUID actor, UUID target, String action) { return true; }
             @Override
+            public WorldAuthorization forScript(boolean wizardAuthority) { return this; }
+            @Override
             public boolean allowsProperty(UUID actor, UUID target, String path, String action) {
                 return path.startsWith("/long/");
             }
         };
         DatabaseWorld longLimited = new DatabaseWorld(database, longOnly);
+        DatabaseWorld unscoped = new DatabaseWorld(database, (subject, target, action) -> true);
+        assertThrows(IllegalStateException.class,
+                () -> unscoped.queryScriptPropertyDirectory(context, explorer, PropertyDirectories.Operation.FIND,
+                        "/absent", ""));
         var find = PropertyDirectories.Operation.FIND;
         assertTrue(longLimited.queryScriptPropertyDirectory(context, explorer, find, "/absent", "").paths().isEmpty());
         execute(admin, """
@@ -2822,6 +2849,9 @@ public class DatabaseWorldIntegrationTest {
                 INSERT INTO personas (object_id, home_id) SELECT id, location_id FROM objects WHERE dbref=80;
                 UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=80) WHERE id='%s';
                 """.formatted(inner));
+        assertTrue(assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context))
+                .getMessage().contains("Lua library unavailable."));
+        world.capabilityCommand(wizard, "objectgrant", "#" + inner, "script.approved_library *");
         assertEquals("second\n", runtime.execute(context).standard());
         world.capabilityCommand(wizard, "objectrevoke", "#" + inner, "script.approved_library *");
         assertTrue(assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context))
@@ -2850,7 +2880,8 @@ public class DatabaseWorldIntegrationTest {
         world.scriptCommand(explorer, "publish", "#" + library, "");
         assertEquals(Optional.of("return 'group'"), world.readLuaLibrary(context, library));
         execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE id='" + library + "'");
-        assertTrue(world.readLuaLibrary(context, library).isEmpty());
+        assertThrows(ScriptPermissionException.class, () -> world.readLuaLibrary(context, library));
+        assertTrue(world.readLuaLibrary(world.startScript(wizard, script, null), library).isEmpty());
     }
 
     @Test
@@ -3403,6 +3434,275 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
+    public void invokerAuthorityRequiresApprovalAndNeverBorrowsOwnerWizardAuthority() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        world.changeProperty(wizard, PropertyCommand.parse("#" + explorer + "=/@secret:restricted", false));
+        UUID script = publishJavaScript("InvokerAuthority", wizard, wizard, """
+                try { print(world.readProperty('%s', '/@secret').value); }
+                catch (e) { print(e.message); }
+                """.formatted(explorer)).frame().revision().script();
+        world.build(wizard, "@open", "invoker-test=#" + script);
+        UUID exit = objectId("invoker-test");
+        world.changeFlag(wizard, FlagCommand.parse("#" + script + "=WIZARD"));
+        assertEquals("Property access denied.\n", world.move(wizard, "invoker-test").standard());
+        ExecutionContext ownerContext = ExecutionContext.start(admin, wizard, script, exit, null, true);
+        assertTrue(world.matchScriptObject(ownerContext, false, "*Explorer", null).error() != null);
+        world.capabilityCommand(wizard, "grant", "Wizard", "script.publish_delegated object:#" + script);
+        world.scriptCommand(wizard, "publish-delegated", "#" + script, "");
+        world.scriptCommand(wizard, "authority", "#" + exit, "exit-owner");
+        assertEquals("Property access denied.\n", world.move(wizard, "invoker-test").standard());
+        assertThrowsScriptError(() -> world.scriptCommand(explorer, "authority", "#" + exit, "invoker"),
+                "Permission denied");
+        world.scriptCommand(wizard, "authority", "#" + exit, "invoker");
+        World.MoveOutcome missing = world.move(wizard, "invoker-test");
+        assertEquals(World.MoveResult.AUTHORITY_UNAVAILABLE, missing.result());
+        assertTrue(missing.error().contains("Invoker execution approval"));
+        world.capabilityCommand(wizard, "objectgrant", "#" + script, "script.invoker_allowed *");
+        assertEquals("restricted\n", world.move(wizard, "invoker-test").standard());
+        assertEquals("Property access denied.\n", world.move(explorer, "invoker-test").standard());
+        ExecutionContext wizardContext = ExecutionContext.start(admin, wizard, script, exit, null, true);
+        assertEquals(explorer, world.matchScriptObject(wizardContext, false, "*Explorer", null).id());
+        world.changeFlag(wizard, FlagCommand.parse("#" + script + "=!WIZARD"));
+        assertEquals("Property access denied.\n", world.move(wizard, "invoker-test").standard());
+        String grant = world.capabilityCommand(wizard, "propgrant", "#" + explorer,
+                "read #" + script + " exact /@secret").getFirst().split(": ")[1];
+        assertEquals("restricted\n", world.move(explorer, "invoker-test").standard());
+        world.capabilityCommand(wizard, "proprevoke", grant, "");
+        world.changeFlag(wizard, FlagCommand.parse("#" + script + "=WIZARD"));
+        world.changeFlag(wizard, FlagCommand.parse("me=QUELL"));
+        assertEquals("Property access denied.\n", world.move(wizard, "invoker-test").standard());
+        world.changeFlag(wizard, FlagCommand.parse("me=!QUELL"));
+        ExecutionContext execution = ExecutionContext.start(admin, wizard, script, exit, null, true);
+        assertEquals("restricted", world.readScriptProperty(execution, explorer, "/@secret").orElseThrow().value());
+        world.changeFlag(wizard, FlagCommand.parse("#" + script + "=!WIZARD"));
+        assertThrows(ScriptPermissionException.class,
+                () -> world.readScriptProperty(execution, explorer, "/@secret"));
+        world.changeFlag(wizard, FlagCommand.parse("#" + script + "=WIZARD"));
+        world.capabilityCommand(wizard, "objectrevoke", "#" + script, "script.invoker_allowed *");
+        assertThrows(ScriptPermissionException.class,
+                () -> world.readScriptProperty(execution, explorer, "/@secret"));
+        assertEquals(World.MoveResult.AUTHORITY_UNAVAILABLE, world.move(wizard, "invoker-test").result());
+        assertEquals(List.of("Exit authority: invoker."), world.scriptCommand(wizard, "authority", "#" + exit, ""));
+        world.capabilityCommand(wizard, "objectgrant", "#" + script, "script.invoker_allowed *");
+        execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE id='" + script + "'");
+        assertEquals(World.MoveResult.AUTHORITY_UNAVAILABLE, world.move(wizard, "invoker-test").result());
+        assertEquals(List.of("Exit authority: invoker."), world.scriptCommand(wizard, "authority", "#" + exit, ""));
+    }
+
+    @Test
+    public void invokerApprovalsAndExitModeCanBeDelegatedSeparately() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID script = publishJavaScript("InvokerDelegation", wizard, wizard, "").frame().revision().script();
+        UUID other = publishJavaScript("OtherInvoker", wizard, wizard, "").frame().revision().script();
+        world.build(wizard, "@open", "invoker-delegate=#" + script);
+        UUID exit = objectId("invoker-delegate");
+        world.capabilityCommand(wizard, "grant", "Explorer", "script.approve_invoker object:#" + script);
+        world.capabilityCommand(explorer, "objectgrant", "#" + script, "script.invoker_allowed *");
+        assertThrowsScriptError(() -> world.capabilityCommand(explorer, "objectgrant", "#" + other,
+                "script.invoker_allowed *"), "Permission denied");
+        assertThrowsScriptError(() -> world.scriptCommand(explorer, "authority", "#" + exit, "invoker"),
+                "Permission denied");
+        world.capabilityCommand(wizard, "grant", "Explorer", "exit.manage_invoker object:#" + exit);
+        assertEquals(List.of("Exit authority set to invoker."),
+                world.scriptCommand(explorer, "authority", "#" + exit, "invoker"));
+        assertEquals(List.of("Exit authority: invoker."), world.scriptCommand(explorer, "authority", "#" + exit, ""));
+    }
+
+    @Test
+    public void wizardInvokerRequiresApprovalAndWForEveryNestedLibrary() throws Exception {
+        String nativeLibrary = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests",
+                nativeLibrary != null && !nativeLibrary.isBlank());
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID top = publishJavaScript("InvokerLua", wizard, wizard, "").frame().revision().script();
+        UUID outer = publishJavaScript("InvokerOuter", wizard, wizard, "").frame().revision().script();
+        UUID inner = publishJavaScript("InvokerInner", wizard, wizard, "").frame().revision().script();
+        world.saveScript(wizard, inner, World.ScriptLanguage.LUA, "return 'nested'");
+        world.scriptCommand(wizard, "publish", "#" + inner, "");
+        world.saveScript(wizard, outer, World.ScriptLanguage.LUA, "return require('" + inner + "')");
+        world.scriptCommand(wizard, "publish", "#" + outer, "");
+        world.saveScript(wizard, top, World.ScriptLanguage.LUA, """
+                assert(context.authority.mode == 'invoker')
+                assert(context.authority.principal.id == '%s')
+                local ok, value = pcall(require, '%s')
+                print(ok and value or 'denied')
+                """.formatted(wizard, outer));
+        world.scriptCommand(wizard, "publish", "#" + top, "");
+        world.build(wizard, "@open", "invoker-lua=#" + top);
+        UUID exit = objectId("invoker-lua");
+        world.capabilityCommand(wizard, "objectgrant", "#" + top, "script.invoker_allowed *");
+        world.scriptCommand(wizard, "authority", "#" + exit, "invoker");
+        world.changeFlag(wizard, FlagCommand.parse("#" + top + "=WIZARD"));
+        assertEquals("denied\n", world.move(wizard, "invoker-lua").standard());
+        world.capabilityCommand(wizard, "objectgrant", "#" + outer, "script.approved_library *");
+        world.capabilityCommand(wizard, "objectgrant", "#" + outer, "script.invoker_allowed *");
+        assertEquals("denied\n", world.move(wizard, "invoker-lua").standard());
+        world.changeFlag(wizard, FlagCommand.parse("#" + outer + "=WIZARD"));
+        assertEquals("denied\n", world.move(wizard, "invoker-lua").standard());
+        world.capabilityCommand(wizard, "objectgrant", "#" + inner, "script.approved_library *");
+        world.capabilityCommand(wizard, "objectgrant", "#" + inner, "script.invoker_allowed *");
+        world.changeFlag(wizard, FlagCommand.parse("#" + inner + "=WIZARD"));
+        assertEquals("nested\n", world.move(wizard, "invoker-lua").standard());
+        world.changeProperty(wizard, PropertyCommand.parse("#" + explorer + "=/@secret:value", false));
+        ExecutionContext execution = ExecutionContext.start(admin, wizard, top, exit, null, true);
+        assertTrue(world.readLuaLibrary(execution, outer).isPresent());
+        assertEquals("value", world.readScriptProperty(execution, explorer, "/@secret").orElseThrow().value());
+        world.capabilityCommand(wizard, "objectrevoke", "#" + outer, "script.approved_library *");
+        assertThrows(ScriptPermissionException.class,
+                () -> world.readScriptProperty(execution, explorer, "/@secret"));
+    }
+
+    @Test
+    public void mortalInvokerRequiresBothApprovalsForSameOwnerLibrary() throws Exception {
+        String nativeLibrary = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests",
+                nativeLibrary != null && !nativeLibrary.isBlank());
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID script = publishJavaScript("MortalInvoker", wizard, wizard, "").frame().revision().script();
+        UUID library = publishJavaScript("MortalLibrary", explorer, wizard, "").frame().revision().script();
+        world.saveScript(explorer, library, World.ScriptLanguage.LUA, "return 'allowed'");
+        world.scriptCommand(explorer, "publish", "#" + library, "");
+        assertEquals("Permission denied.",
+                world.changeFlag(explorer, FlagCommand.parse("#" + library + "=WIZARD")));
+        world.build(wizard, "@open", "mortal-invoker=#" + script);
+        UUID exit = objectId("mortal-invoker");
+        world.capabilityCommand(wizard, "objectgrant", "#" + script, "script.invoker_allowed *");
+        world.scriptCommand(wizard, "authority", "#" + exit, "invoker");
+        ExecutionContext execution = ExecutionContext.start(admin, explorer, script, exit, null, true);
+        assertTrue(world.readLuaLibrary(execution, library).isEmpty());
+        world.capabilityCommand(wizard, "objectgrant", "#" + library, "script.approved_library *");
+        assertTrue(world.readLuaLibrary(execution, library).isEmpty());
+        world.capabilityCommand(wizard, "objectgrant", "#" + library, "script.invoker_allowed *");
+        assertEquals(Optional.of("return 'allowed'"), world.readLuaLibrary(execution, library));
+    }
+
+    @Test(timeout = 15000)
+    public void invokerApprovalRevokedDuringInputPreventsLaterOutput() throws Exception {
+        String nativeLibrary = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests",
+                nativeLibrary != null && !nativeLibrary.isBlank());
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID script = publishJavaScript("InvokerInput", wizard, wizard, "").frame().revision().script();
+        world.saveScript(wizard, script, World.ScriptLanguage.LUA, """
+                print('prompt')
+                pcall(read)
+                print('must not be delivered')
+                """);
+        world.scriptCommand(wizard, "publish", "#" + script, "");
+        world.build(wizard, "@open", "invoker-input=#" + script);
+        UUID exit = objectId("invoker-input");
+        world.capabilityCommand(wizard, "objectgrant", "#" + script, "script.invoker_allowed *");
+        world.scriptCommand(wizard, "authority", "#" + exit, "invoker");
+        CountDownLatch waiting = new CountDownLatch(1);
+        CountDownLatch resume = new CountDownLatch(1);
+        StringBuilder delivered = new StringBuilder();
+        World.ScriptInteraction interaction = new World.ScriptInteraction() {
+            @Override
+            public void output(String text) {
+                delivered.append(text);
+            }
+
+            @Override
+            public World.ScriptInput readLine() throws IOException {
+                waiting.countDown();
+                try {
+                    if (!resume.await(5, TimeUnit.SECONDS)) throw new IOException("Input wait timed out");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Input interrupted", e);
+                }
+                return new World.ScriptInput("continue", false, false);
+            }
+
+            @Override
+            public void cancel() {
+                resume.countDown();
+            }
+        };
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            Future<World.MoveOutcome> result = executor.submit(() -> world.move(wizard, "invoker-input", false,
+                    new World.CommandInput("invoker-input", false, false), interaction));
+            assertTrue(waiting.await(5, TimeUnit.SECONDS));
+            world.capabilityCommand(wizard, "objectrevoke", "#" + script, "script.invoker_allowed *");
+            resume.countDown();
+            World.MoveOutcome outcome = result.get(5, TimeUnit.SECONDS);
+            assertEquals(World.MoveResult.SCRIPT_FAILED, outcome.result());
+            assertTrue(outcome.error().contains("authority was revoked"));
+            assertEquals("prompt\n", delivered.toString());
+            assertTrue(outcome.standard().isEmpty());
+        } finally {
+            resume.countDown();
+        }
+    }
+
+    @Test(timeout = 15000)
+    public void busyInvocationCannotClearLibrariesTrackedByRunningInvocation() throws Exception {
+        String nativeLibrary = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests",
+                nativeLibrary != null && !nativeLibrary.isBlank());
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID library = publishJavaScript("BusyLibrary", explorer, wizard, "").frame().revision().script();
+        world.saveScript(explorer, library, World.ScriptLanguage.LUA, "return true");
+        world.scriptCommand(explorer, "publish", "#" + library, "");
+        world.capabilityCommand(wizard, "objectgrant", "#" + library, "script.approved_library *");
+        UUID script = publishJavaScript("BusyImport", wizard, wizard, "").frame().revision().script();
+        world.saveScript(wizard, script, World.ScriptLanguage.LUA, """
+                require('%s')
+                pcall(read)
+                print('must not be delivered')
+                """.formatted(library));
+        world.scriptCommand(wizard, "publish", "#" + script, "");
+        ExecutionContext context = world.startScript(explorer, script, null);
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(1, 10, Path.of(nativeLibrary));
+        LuaRuntime runtime = new LuaRuntime(world, new ScriptExecutionCoordinator(config), Path.of(nativeLibrary));
+        CountDownLatch waiting = new CountDownLatch(1);
+        CountDownLatch resume = new CountDownLatch(1);
+        World.ScriptInteraction interaction = new World.ScriptInteraction() {
+            @Override
+            public void output(String text) { }
+
+            @Override
+            public World.ScriptInput readLine() throws IOException {
+                waiting.countDown();
+                try {
+                    if (!resume.await(5, TimeUnit.SECONDS)) throw new IOException("Input wait timed out");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Input interrupted", e);
+                }
+                return new World.ScriptInput("continue", false, false);
+            }
+
+            @Override
+            public void cancel() {
+                resume.countDown();
+            }
+        };
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            Future<LuaRuntime.Failure> result = executor.submit(() ->
+                    assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context, interaction)));
+            assertTrue(waiting.await(5, TimeUnit.SECONDS));
+            assertThrows(ScriptExecutionCoordinator.BusyException.class, () -> runtime.execute(context));
+            world.capabilityCommand(wizard, "objectrevoke", "#" + library, "script.approved_library *");
+            resume.countDown();
+            assertTrue(result.get(5, TimeUnit.SECONDS).getMessage().contains("authority was revoked"));
+        } finally {
+            resume.countDown();
+        }
+    }
+
+    @Test
     public void exitOwnerAuthorityRequiresExplicitEligiblePublicationAndResetsOnTransfer() throws Exception {
         loadFixture();
         UUID wizard = objectId("Wizard");
@@ -3422,7 +3722,7 @@ public class DatabaseWorldIntegrationTest {
                 "I don't see that here.");
         assertEquals(List.of("Exit authority set to exit-owner."),
                 world.scriptCommand(explorer, "authority", "#" + exit, "exit-owner"));
-        assertEquals(World.MoveResult.UNAVAILABLE, world.move(explorer, "delegated").result());
+        assertEquals(World.MoveResult.AUTHORITY_UNAVAILABLE, world.move(explorer, "delegated").result());
         assertThrowsScriptError(() -> world.scriptCommand(wizard, "publish-delegated", "#" + script, ""),
                 "Permission denied");
         world.capabilityCommand(wizard, "grant", "Wizard", "script.publish_delegated object:#" + script);
@@ -3432,7 +3732,7 @@ public class DatabaseWorldIntegrationTest {
         assertThrows(SQLException.class, () -> execute(admin,
                 "UPDATE script_revisions SET delegated_publisher=NULL WHERE script_id='" + script + "'"));
         world.scriptCommand(wizard, "publish", "#" + script, "ordinary");
-        assertEquals(World.MoveResult.UNAVAILABLE, world.move(explorer, "delegated").result());
+        assertEquals(World.MoveResult.AUTHORITY_UNAVAILABLE, world.move(explorer, "delegated").result());
         world.scriptCommand(wizard, "publish-delegated", "#" + script, "trusted-again");
         world.capabilityCommand(wizard, "revoke", "Wizard", "script.publish_delegated object:#" + script);
         assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "Property access denied.\n", ""),
@@ -3482,7 +3782,7 @@ public class DatabaseWorldIntegrationTest {
                 world.scriptCommand(wizard, "authority", "#" + exit, ""));
         assertEquals(new World.MoveOutcome(World.MoveResult.SCRIPT, "legacy\n", ""), world.move(wizard, "legacy"));
         world.scriptCommand(wizard, "authority", "#" + exit, "exit-owner");
-        assertEquals(World.MoveResult.UNAVAILABLE, world.move(wizard, "legacy").result());
+        assertEquals(World.MoveResult.AUTHORITY_UNAVAILABLE, world.move(wizard, "legacy").result());
     }
 
     @Test
@@ -3630,7 +3930,7 @@ public class DatabaseWorldIntegrationTest {
         world.scriptCommand(explorer, "publish", "#" + script, "");
         assertEquals(World.MoveResult.SCRIPT_LIMIT, world.move(wizard, "run").result());
         execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
-        assertEquals(World.MoveResult.UNAVAILABLE, world.move(wizard, "run").result());
+        assertEquals(World.MoveResult.AUTHORITY_UNAVAILABLE, world.move(wizard, "run").result());
     }
 
     @Test(timeout = 60000)
@@ -4744,7 +5044,7 @@ public class DatabaseWorldIntegrationTest {
                     "@propset here=dbref:reference:#999", "@propset here=lock:x:me")) {
                 assertTrue(invalid, command(client, invalid).contains("Invalid property:"));
             }
-            assertTrue(command(client, "@set here=WIZARD").contains("Invalid flag: That flag requires a persona."));
+            assertTrue(command(client, "@set here=WIZARD").contains("Invalid flag: That flag requires a persona or script."));
             assertTrue(command(client, "ex here=/zero").contains("int /zero:0"));
             assertTrue(command(client, "ex here=/reference").contains("Garden(#5R)"));
             command(client, "@set here=/Case:parent");
@@ -5342,8 +5642,17 @@ public class DatabaseWorldIntegrationTest {
     }
 
     private static WorldAuthorization blockingPropertyAuthorization(CountDownLatch entered, CountDownLatch release) {
-        DatabaseAuthorization delegate = new DatabaseAuthorization();
+        return blockingPropertyAuthorization(entered, release, new DatabaseAuthorization());
+    }
+
+    private static WorldAuthorization blockingPropertyAuthorization(CountDownLatch entered, CountDownLatch release,
+            WorldAuthorization delegate) {
         return new WorldAuthorization() {
+            @Override
+            public WorldAuthorization forScript(boolean wizardAuthority) {
+                return blockingPropertyAuthorization(entered, release, delegate.forScript(wizardAuthority));
+            }
+
             @Override
             public boolean allows(UUID actor, UUID target, String action) {
                 return delegate.allows(actor, target, action);

@@ -294,17 +294,21 @@ for the registered-name or UUID form.
 Resolving a name is **not** library approval. On the first load of a UUID,
 the object must be an enabled script with a published Lua revision and either
 have the same owner as the selected top-level principal or have the public
-`script.approved_library` policy and pass the authorization check. Library
-code runs with the top-level script's authority, context, and limits.
-Approval is attached to the script object, not a revision: publication and
-ownership changes do not clear it, so approval trusts future writers as well.
+`script.approved_library` policy and pass the authorization check. Invoker
+mode requires that policy even for same-owner libraries, and also requires
+`script.invoker_allowed` on each library. Library code runs with the
+top-level script's authority, context, and limits. Approval is attached to
+the script object, not a revision: it trusts future writers until revoked or
+the script changes owner.
 
 The module cache is per execution and keyed by resolved UUID. Aliases for the
 same UUID share a module. A named lookup is resolved again before checking
 the cache; if its registration changes it can resolve to a different UUID.
-An already cached module is returned without rechecking library approval or
-publication, and revocation does not unload it. The next execution checks
-again. Name resolution and library loading are separate database operations,
+An already cached module is returned without reloading it. Approval and
+wizard eligibility of imported code are rechecked on subsequent world
+operations and before successful completion; a revoked approval does not unload
+code, but prevents further use of execution authority. Name resolution and
+library loading are separate database operations,
 not a snapshot of the whole module graph. Preserve these boundaries when
 adding languages, delegated authority, caching, or registry inheritance;
 see [Lua libraries](user/lua.md#libraries) for operational details.
@@ -331,8 +335,8 @@ authority; public object effects are manageable by controllers only for
 capabilities explicitly marked owner-manageable. Grant managers and
 unquelled wizards can manage all applicable object capabilities. A wizard can set or clear QUELL on themselves; while set,
 wizard-derived authority is suppressed, though independent grants still
-apply. WIZARD, BUILDER and QUELL are restricted to personas; a wizard cannot
-remove their own WIZARD flag.
+apply. WIZARD applies to personas and scripts; BUILDER and QUELL are
+restricted to personas. A wizard cannot remove their own WIZARD flag.
 
 Property, flag, building, and script editing operations serialize with
 capability changes and building mutations in this process and other instances
@@ -451,12 +455,12 @@ target type for property access. They apply to existing and future objects and
 are checked per operation. Individual objects cannot override a default.
 Property defaults can name a recipient object or type, or be public, with
 independent read/write, path, subtree, and protected-path scopes. Script
-property operations match both the script and its effective owner principal.
+property operations match both the script and its effective principal.
 Named property recipients lose their defaults on ownership transfer or
 deletion; property default changes are included in the existing issuer audit.
 Delegating management of type defaults is not implemented.
-Library approval and registration environment trust remain individual-object
-decisions and are excluded from type defaults.
+Library approval, invoker approval, and registration environment trust remain
+individual-object decisions and are excluded from type defaults.
 Property grants target named objects or the invoking persona; type defaults
 are a separate source of authority. Ownership transfer of a target or named recipient revokes affected
 grants and object-specific delegations; transferring the delegate revokes their
@@ -544,9 +548,11 @@ by someone with both normal publication permission and
 Ordinary publication creates an ineligible revision, and an ineligible
 revision on an exit-owner exit is unavailable rather than falling back.
 Removing the publisher's capability does not revoke already-published
-eligibility. Transferring an exit resets its mode to script-owner; an
-already-running execution retains its selected principal. Caller-context
-authority is not implemented. See [commands](builtin-commands.md#program).
+eligibility. Invoker mode selects the invoking persona and requires separate
+script and exit approval, described below. Transferring an exit resets its
+mode to script-owner; an already-running execution retains its selected
+principal, but invoker-mode executions lose authorization if the mode changes.
+See [commands](builtin-commands.md#program).
 The revision retains its publisher UUID, but publication and exit-mode changes
 are not recorded in the capability grant history.
 The initiating persona remains distinct from the effective principal, and
@@ -595,16 +601,17 @@ depends on the applicable policy.
 Module imports and nested calls must not bypass these boundaries. In
 particular, importing a library must not make an untrusted author's code run
 under someone else's authority. The experimental Lua loader permits the
-effective principal's libraries or explicitly approved scripts, and applies that
-same rule to nested imports; see [Lua](user/lua.md#libraries). Approval trusts
-future writers and revisions of the whole script until it is revoked. Trust
+effective principal's libraries or explicitly approved scripts in owner modes;
+invoker mode requires both approvals for every library, including nested
+imports. See [Lua](user/lua.md#libraries). Approval trusts future writers and
+revisions of the whole script until it is revoked or ownership changes. Trust
 and invocation checks for other module graphs, explicit calls, callbacks,
 and language bridges need further design. This is not a commitment to
 reproduce legacy SETUID/HARDUID flag behavior.
 
-#### Planned invoker authority and wizard execution
+#### Invoker authority and wizard execution
 
-**Agreed direction, not implemented:** Treat a wizard persona much like a Unix
+**Implemented strategy:** Treat a wizard persona much like a Unix
 root account: administrators should use mortal personas for ordinary work and
 reserve wizard authority for operations that actually need it. Provide narrow
 server-enforced grants for ordinary workflows rather than giving a mortal a
@@ -614,14 +621,14 @@ scoped grant instead. Grants are additive and can themselves be powerful;
 granting broad administrative capabilities is not least privilege merely
 because they are not derived from WIZARD.
 
-Add an explicit invoker execution mode, in which the invoking persona is the
+Invoker execution mode uses the invoking persona as the
 effective principal. This is not safe merely because the invoker is a mortal:
 the program can exercise that persona's permissions. It requires both:
 
-1. An object-level approval for the script to run with invoker authority,
-   managed only by grant managers or appropriately authorized delegates.
-2. Explicit selection of invoker mode on each exit, by a manager or
-   appropriately authorized delegate.
+1. The public `script.invoker_allowed` object policy on the script, managed by
+   grant managers or personas holding `script.approve_invoker` for it.
+2. Explicit selection of invoker mode on each exit, by a grant manager or a
+   persona holding `exit.manage_invoker` for that exit.
 
 This approval is separate from the existing revision-level eligibility for
 exit-owner execution and from library approval. Approval trusts the people
@@ -669,18 +676,19 @@ invocations fail until the script obtains the necessary approval again.
 Preserve a program's W bit on a wizard-to-wizard transfer, but clear it on
 transfer to a non-wizard so it cannot become effective again through a later
 transfer. These are separate decisions: even a wizard-to-wizard transfer
-removes library and invoker approvals. The current library approval does
-**not** yet have this transfer behavior.
+removes library and invoker approvals.
 
-Revocation of required invoker or library approval, or loss of wizard
-eligibility, must prevent a running or suspended execution from continuing to
-use the lost authority, including through an already-loaded library. Recheck
-server-held authorization rather than relying on Lua tables or module cache
-state. Previously committed world changes are not rolled back. Exact
-interruption and reporting mechanics, concurrent changes, owner eligibility
-for groups and changes to an owner's wizard status need implementation design
-and tests. Existing running-execution and cache behavior described above
-remains in effect until this is implemented.
+The server checks required invoker and library approvals and wizard
+eligibility before world operations, on interactive input, and before
+successful completion. Once a loss is observed, the execution cannot regain
+authority even if approval is restored. This includes libraries whose
+initialization was attempted: they may have modified shared Lua state before
+failing. Checks are coordinated with in-game authorization changes; they
+cannot undo already committed operations or immediately interrupt blocked
+host work. Wizard eligibility is fixed at invocation: adding W later does
+not elevate a running execution. A wizard-owned script or library means one
+owned by a PERSONA with WIZARD, not a GROUP; losing that owner flag makes a
+wizard execution ineligible.
 
 Details of group permissions and authority for scheduled jobs remain open.
 An initial context, authorized property-read path, GraalJS runtime

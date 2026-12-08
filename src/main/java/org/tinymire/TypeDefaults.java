@@ -109,8 +109,9 @@ final class TypeDefaults {
         if (definition.name().equals("object.hide_contents")) {
             throw new IllegalArgumentException("Hide contents requires an individual object policy.");
         }
-        if (definition.name().equals("script.approve_library")) {
-            throw new IllegalArgumentException("Use a principal grant for script.approve_library.");
+        if (List.of("script.approve_library", "script.approve_invoker", "exit.manage_invoker")
+                .contains(definition.name())) {
+            throw new IllegalArgumentException("Use a principal grant for " + definition.name() + ".");
         }
         if (definition.targetType() != null && !definition.targetType().equals(type)) {
             throw new IllegalArgumentException("Target has the wrong type for this capability.");
@@ -295,7 +296,8 @@ final class TypeDefaults {
     }
 
     private static void rejectIndividualTrust(String capability) {
-        if (List.of("script.approved_library", "registration.environment").contains(capability)) {
+        if (List.of("script.approved_library", "script.invoker_allowed", "registration.environment")
+                .contains(capability)) {
             throw new IllegalArgumentException("That capability requires individual object trust.");
         }
     }

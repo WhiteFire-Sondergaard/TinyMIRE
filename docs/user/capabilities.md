@@ -154,7 +154,10 @@ capability must allow object scope.
 | `build.create` | Create rooms, things, exits, actions, and scripts. Source, destination, and other command checks still apply. | Principal `global`; manager only. WIZARD and the PERSONA BUILDER flag also allow creation. |
 | `script.publish_delegated` | Publish an eligible script revision using `@program #publish-delegated`, allowing an exit to select exit-owner authority. Normal publication permission is also required, even for a WIZARD. | Principal `global`, `object:<script>`, or `group:<group>`, or script object policy/default; manager only. |
 | `script.approve_library` | Let a persona grant or revoke public library approval for scripts in scope. It does not itself approve a library. | PERSONA principal, `global`, `object:<script>`, or `group:<group>`; manager only. |
-| `script.approved_library` | Permit a differently owned script to be loaded as a Lua library. The approval is for the script object, not a particular revision. | Public `*` policy on an individual SCRIPT only; managed by a manager or a persona with `script.approve_library` for it. No type default or direct principal grant. |
+| `script.approved_library` | Approve a script as a Lua library. Invoker mode requires this even for a same-owner library. Approval is for the script object, not a particular revision. | Public `*` policy on an individual SCRIPT only; managed by a manager or a persona with `script.approve_library` for it. No type default or direct principal grant. |
+| `script.approve_invoker` | Let a persona grant or revoke invoker-execution approval for scripts in scope. | PERSONA principal, `global`, `object:<script>`, or `group:<group>`; manager only. |
+| `script.invoker_allowed` | Approve a script or Lua library to run with invoker authority. | Public `*` policy on an individual SCRIPT only; managed by a manager or a persona with `script.approve_invoker` for it. No type default or direct principal grant. |
+| `exit.manage_invoker` | Let a persona select invoker mode for exits in scope. | PERSONA principal, `global`, `object:<exit>`, or `group:<group>`; manager only. |
 | `registration.environment` | Trust registrations on an environment room or thing owned by someone else when matching registered names. Same-owner ancestors are eligible independently for ordinary matching; Lua library lookup has a separate context. | Public `*` policy on an individual ROOM or THING only; manager only. No type default or direct principal grant. |
 | `exit.dispatch_priority` | Let an EXIT outrank ordinary matching exits during command dispatch, even from a more distant environment. | EXIT principal, `global`; manager only. |
 | `exit.override_builtin` | Let an EXIT intercept the exact name or explicit alias of an eligible built-in. Protected built-ins remain protected. | EXIT principal, `global`; manager only. |
@@ -233,7 +236,7 @@ recorded on published revisions. Transferring an exit resets its mode to
 `script-owner`; a running invocation keeps its selected principal. Every
 world operation still checks current permissions. See
 [`@program`](../builtin-commands.md#program) for the full workflow.
-Caller-context execution is not implemented.
+Invoker execution has separate requirements described below.
 
 For Lua, a library owned by the selected principal can be loaded without
 public approval. Otherwise a manager or authorized approver can approve it:
@@ -244,29 +247,43 @@ public approval. Otherwise a manager or authorized approver can approve it:
 @capability #objectrevoke #99=script.approved_library *
 ```
 
-Approval remains across future publications **and ownership changes**. It
+Approval remains across future publications but is cleared on ownership change. It
 allows approved code to run with importing scripts' authority, so consider
 who can change the library. Revocation does not unload a library already
-imported in a running execution. See [Lua libraries](lua.md#libraries).
+imported, but the next authority check prevents further authorized use.
+See [Lua libraries](lua.md#libraries).
 Registration environment approval, by contrast, is removed on ownership
 change.
 
-#### Planned invoker mode and wizard authority
+#### Invoker mode and wizard authority
 
 The intended strategy is to use mortal personas and narrowly scoped grants
 for ordinary work, reserving wizard personas for administrative operations.
-An approved invoker mode will require separate authorization for the script,
-the exit, and every library. Wizard-derived authority will additionally require
+Invoker mode requires separate authorization for the script, the exit, and
+every library. Wizard-derived authority additionally requires
 an unquelled wizard invoker and wizard-owned, W-enabled code throughout the
-execution. An exit whose script is no longer eligible will stay linked but
-fail with an error instead of silently changing authority. Script ownership
-transfers will clear library and invoker approvals.
+execution. An exit whose script is no longer eligible stays linked but
+fails with an error instead of silently changing authority. Script ownership
+transfers clear library and invoker approvals.
 
-**These changes are not implemented.** In particular, current wizard-owned
-scripts can still run with their owner's wizard authority, and library
-approval still survives ownership transfer. See the
-[security design](../security.md#planned-invoker-authority-and-wizard-execution)
-for the complete plan and open details.
+For example, a grant manager can approve script `#42`, enable invoker mode on
+exit `#43`, and approve library `#99` for both roles:
+
+```text
+@capability #objectgrant #42=script.invoker_allowed *
+@program #authority #43=invoker
+@capability #objectgrant #99=script.approved_library *
+@capability #objectgrant #99=script.invoker_allowed *
+```
+
+The manager can instead delegate scoped `script.approve_invoker` and
+`exit.manage_invoker` permissions. To permit wizard authority, an unquelled
+wizard must also set `@set #42=WIZARD` and `@set #99=WIZARD`; each script
+and library must be owned by a wizard persona. W does not grant wizard
+authority to a mortal invoker or to an owner-mode execution. An invocation
+without W runs without wizard-derived authority, but retains independent
+grants. See [security](../security.md#invoker-authority-and-wizard-execution)
+for details and revocation behavior.
 
 ## Property access grants
 
@@ -469,8 +486,8 @@ explicit new-room parent:
 ```
 
 The capability must support object scope and the target type. The public-only
-rule for `exit.accept_arguments` still applies. `script.approved_library` and
-`registration.environment` are individual trust decisions and cannot be
+rule for `exit.accept_arguments` still applies. `script.approved_library`,
+`script.invoker_allowed`, and `registration.environment` are individual trust decisions and cannot be
 configured as type defaults.
 
 ### Property defaults

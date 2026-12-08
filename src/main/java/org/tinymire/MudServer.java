@@ -697,6 +697,7 @@ final class MudServer implements Closeable {
                 case AMBIGUOUS -> player.sendLine("More than one exit has that name.");
                 case UNAVAILABLE -> player.sendLine("That exit has no supported destination.");
                 case DENIED -> player.sendLine("The experimental policy denied that move.");
+                case AUTHORITY_UNAVAILABLE -> player.sendLine(outcome.error());
                 case SCRIPT -> {
                     sendScriptOutput(player, outcome.standard(), "");
                     sendScriptOutput(player, outcome.error(), "[script stderr] ");

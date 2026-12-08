@@ -46,9 +46,12 @@ references are UUID strings, and arrays and dictionaries are PostgreSQL JSON
 text. In particular, do not convert large integers to JavaScript `Number`
 when exactness matters.
 
-The script runs as its owner by default, or as the exit owner when explicitly
-configured for an eligible revision. Each read checks the selected principal's
-current activity and property permissions, including grants to the script.
+The script runs as its owner by default, or as the exit owner or invoker when
+explicitly configured and authorized. Wizard-derived authority is available
+only in eligible invoker executions; see
+[invoker mode](user/capabilities.md#invoker-mode-and-wizard-authority).
+Each read checks the selected principal's current activity and property
+permissions, including grants to the script.
 Private and hidden property access may therefore be denied even to a script
 invoked by a WIZARD. Denial and invalid arguments throw catchable exceptions;
 database failures are logged and exposed as `Unable to read property.`

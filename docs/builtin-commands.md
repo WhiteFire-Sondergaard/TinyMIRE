@@ -274,7 +274,9 @@ capability effects. BUILDER therefore requires grant management authority.
 Controllers may manage the catalog's owner-manageable object capabilities;
 grant managers and unquelled wizards may manage all object capabilities.
 WIZARD remains restricted to unquelled wizards. A wizard can set or clear QUELL on themselves; QUELL
-suppresses wizard-derived permissions. WIZARD, BUILDER and QUELL apply only to
+suppresses wizard-derived permissions. WIZARD applies to personas and scripts;
+on a script it is only an opt-in gate for eligible invoker-mode wizard
+execution, not a grant of authority. BUILDER and QUELL apply only to
 personas. A wizard cannot clear their own WIZARD flag.
 
 ## `@propset`
@@ -482,7 +484,7 @@ objects do not execute yet.
 @program #show <script>=<label-or-#uuid>[=<start> [<end>]]
 @program #publish <script>[=<label>]
 @program #publish-delegated <script>[=<label>]
-@program #authority <exit>[=script-owner|exit-owner]
+@program #authority <exit>[=script-owner|exit-owner|invoker]
 @program #restore <script>=<label-or-#uuid>
 @program #drop <script>=<label-or-#uuid>
 ```
@@ -571,8 +573,15 @@ for the saved draft, even if another persona edited it.
 An exit controller can inspect or change its authority using `#authority`.
 The default is `script-owner`; `exit-owner` selects the exit's owner, which
 may be a group. An exit-owner exit cannot run an ineligible revision.
-Transferring the exit resets its mode to `script-owner`; running executions
-retain their original principal. Operations still check current permissions.
+`invoker` selects the invoking persona. It requires the public
+`script.invoker_allowed` policy on the linked script, and can be selected
+only by a grant manager or a persona with `exit.manage_invoker` for the exit.
+Invoker-mode Lua libraries also need library and invoker approval; wizard
+authority requires additional W and ownership checks. Transferring the exit
+resets its mode to `script-owner`; running executions retain their original
+principal but must still satisfy current authorization. An incompatible mode
+fails with an error without unlinking or falling back. See
+[invoker mode](user/capabilities.md#invoker-mode-and-wizard-authority).
 
 For example:
 
@@ -637,6 +646,9 @@ The initial catalog contains:
 | `script.publish_delegated` | global, object, group | Publish scripts eligible for exit-owner authority; object scope requires a script target. |
 | `script.approve_library` | global, object, group | Permit a persona to manage library approval for scripts in scope. |
 | `script.approved_library` | object | Mark a script as an approved Lua library through a public object policy. |
+| `script.approve_invoker` | global, object, group | Permit a persona to manage invoker approval for scripts in scope. |
+| `script.invoker_allowed` | object | Approve a script or Lua library for invoker execution through a public object policy. |
+| `exit.manage_invoker` | global, object, group | Permit a persona to select invoker mode for exits in scope. |
 | `registration.environment` | object | Trust a room or thing's registrations through a public object policy. |
 | `exit.dispatch_priority` | global | Let an exit outrank ordinary matching exits at any depth. |
 | `exit.override_builtin` | global | Permit an exit to intercept the exact name or explicit alias of an eligible built-in. |
@@ -738,7 +750,7 @@ Target defaults give a named principal or everyone an object policy on every
 target of the specified type. The usual capability type and scope checks
 apply. A principal default for SCRIPT applies when the script object itself
 is checked as principal; it does not select a script's execution authority.
-`script.approved_library` and `registration.environment` remain
+`script.approved_library`, `script.invoker_allowed`, and `registration.environment` remain
 individual-object trust decisions and cannot be type defaults.
 
 Property type defaults grant read or write access on targets of the specified
@@ -764,8 +776,14 @@ capability default changes appear in the general audit.
 principal grants. A persona with `script.approve_library` for a script may
 grant or revoke that policy; a grant manager or unquelled WIZARD may also
 manage it. `script.approve_library` itself uses principal grants, not object
-policies. Approval covers future published revisions until revoked. See
+policies. Approval covers future published revisions until revoked or the
+script changes owner. See
 [Lua libraries](user/lua.md#libraries) for loading and trust rules.
+
+`script.invoker_allowed` likewise requires a public individual-script policy.
+A grant manager or persona holding `script.approve_invoker` for the script can
+manage it. `script.approve_invoker` and `exit.manage_invoker` use principal
+grants, not object policies.
 
 The server-maintained flag map currently gives BUILDER `build.create`,
 LINK_OK the applicable link and room-parent permissions, ABODE non-exit

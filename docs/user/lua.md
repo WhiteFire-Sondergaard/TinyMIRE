@@ -6,17 +6,12 @@ For runtime research, embedding details, and unfinished development work, see
 [Lua development and runtime evaluation](../lua.md).
 
 Scripts normally run with their owner's authority, not the invoking persona's.
-Delegated exit-owner execution has separate publication and permission
-requirements; see [`@program`](../builtin-commands.md#program) and
-[capabilities and property grants](capabilities.md). Object handles identify
-objects but do not grant permission to use them.
-
-**Planned, not yet implemented:** Invoker-mode execution will require explicit
-approval for the script, each library, and the exit; wizard authority will
-also require wizard ownership and W bits. Script ownership transfers will
-clear library and invoker approvals. See the
-[security design](../security.md#planned-invoker-authority-and-wizard-execution);
-the current behavior below remains in effect.
+Exit-owner and invoker execution require separate approvals; see
+[`@program`](../builtin-commands.md#program) and
+[capabilities and property grants](capabilities.md). Wizard authority is
+available only in invoker mode, subject to the
+[wizard execution rules](../security.md#invoker-authority-and-wizard-execution).
+Object handles identify objects but do not grant permission to use them.
 
 ## Creating and running scripts
 
@@ -108,8 +103,12 @@ environment. A selected invalid or missing reference fails without falling
 through. Bare names, dbrefs, version labels, filesystem paths, `package`, and
 Lua's normal searchers are unsupported.
 
-The library must have the same owner UUID as the effective principal, including
-group owners, or have the public `script.approved_library` object policy.
+In script-owner or exit-owner mode, the library must have the same owner UUID
+as the effective principal, including group owners, or have the public
+`script.approved_library` object policy. Invoker mode requires both
+`script.approved_library` and `script.invoker_allowed` policies for every
+library, including same-owner and nested libraries. A wizard execution also
+requires every library to be wizard-owned and have W set.
 The same principal is used for nested imports; an approved library
 cannot bring in its owner's other unapproved libraries. Code in a library
 runs with the top-level script's authority and shares its `world`, `context`,
@@ -157,16 +156,21 @@ that persona can mark it:
 
 Grant managers and unquelled WIZARDs can also manage the approval directly.
 Approval applies to the script object, not a particular revision: future
-publications and ownership changes do not clear it. Approve only scripts whose
-future writers are trusted to run code with importing scripts' authority.
+publications do not clear it, but ownership transfer does. Approve only scripts
+whose future writers are trusted to run code with importing scripts' authority.
+For invoker-mode use, also grant `script.invoker_allowed` to the library; see
+[invoker mode](capabilities.md#invoker-mode-and-wizard-authority).
 
 Each execution has its own module cache. The first successful `require` of
 each UUID resolves and initializes its then-current published revision; later
-imports in that execution return the same value without rechecking approval.
+imports in that execution return the same value without reloading it.
 Revisions are not snapshotted as a whole graph at invocation. A later
 execution resolves again, so publication, disabling, ownership changes, or
-approval revocation affect its first import. Revocation does not unload code
-already imported. A module returning `nil` yields `true`; other first return
+approval revocation affect its first import. Approval and wizard eligibility
+are rechecked on world operations, interactive input, and successful
+completion, including for previously imported libraries. Revocation does not
+unload code already imported, but an observed loss of required approval
+prevents further authorized operations. A module returning `nil` yields `true`; other first return
 values, including `false`, are cached. The canonical UUID is passed as the
 module chunk's first argument. Cycles, invalid UUIDs, unavailable libraries,
 syntax and runtime errors raise catchable Lua errors; failed loads are not
@@ -222,7 +226,8 @@ instead. An optional second argument is the canonical UUID of an origin whose
 `/_reg` properties the script principal may read; matching then uses that
 object's own context. Registered-name lookup using the default invoker also
 requires permission to read that invoker's `/_reg`. Global `*persona` lookup
-uses the script principal's privileges, not the invoker's.
+uses the selected principal's privileges, which are the invoker's only in
+invoker mode.
 
 `world:match_filtered(text, types[, originUuid])` uses the same selector and
 permissions, but considers only the requested object types. `types` is a
@@ -264,9 +269,9 @@ Object handles have read-only methods:
 | `object:unparse()` | Name and, when permitted, `(#dbref<type><flags>)`; without identity access, `#dbref` alone. |
 
 These are live reads using the effective principal's current permissions.
-Locality is relative to the script object in script-owner mode or the exit
-in exit-owner mode, not the invoking persona. Controllers and unquelled
-WIZARDs can read their controlled objects. Additional identity, relationship,
+Locality is relative to the script object in script-owner mode, the exit in
+exit-owner mode, or the invoker in invoker mode. Controllers and eligible
+unquelled WIZARDs can read their controlled objects. Additional identity, relationship,
 and flag grants are separate; an object's non-USER owner and dbref are
 readable without those grants. Related USER objects are never returned.
 Access denial, including a missing target, raises `Object access denied.`
@@ -291,7 +296,7 @@ result. Separate calls are not a single world snapshot.
 `object:prop_read(path, default)` returns the native value or the supplied
 default when absent (otherwise `nil`). An empty string, zero or false is
 present. Reads and mutations check the selected principal's current authority
-and grants to the script, not the invoker's general authority.
+and grants to the script. The invoker is the principal only in invoker mode.
 Approved libraries use the top-level script's grants. Denials raise a catchable
 `Property access denied.` error.
 An invoker-scoped grant applies only to the invoking persona object and its
@@ -305,7 +310,7 @@ readable property's native value and its source object handle, or `nil, nil`
 when no readable value exists. Inaccessible candidates are skipped; invalid
 paths and database failures raise errors. Empty strings, zero and false count
 as values. The lookup uses the effective principal's current permissions and
-grants to the script, not the invoker's authority. It checks up to 256 objects
+grants to the script. It checks up to 256 objects
 in the location chain; cycles and longer chains raise errors. A source handle
 does not grant further access.
 
@@ -572,7 +577,7 @@ print(context:status("command.arguments")) -- available
 | `initiator` | The invoking persona. |
 | `location` | The invoking persona's location captured when execution starts; withheld if hidden from the principal. |
 | `script` | The script object; `script.revisionId` is the pinned revision UUID and `script.owner` is its owner at invocation. |
-| `authority.principal`, `authority.mode` | The selected principal and `"scriptOwner"` or `"exitOwner"`. Property operations check current principal permissions and applicable script grants. |
+| `authority.principal`, `authority.mode` | The selected principal and `"scriptOwner"`, `"exitOwner"`, or `"invoker"`. Property operations check current principal permissions and applicable script grants. |
 | `process.id` | The generated execution UUID, not a world object. |
 | `event` | Not applicable to the currently supported exit invocation. |
 | `command.line` | The full accepted Telnet input line, before command parsing, without its line terminator. It is unavailable if input was truncated or rejected. Telnet processing can transform input, for example by expanding tabs. |

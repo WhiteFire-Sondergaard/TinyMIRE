@@ -632,8 +632,11 @@ final class LuaNative {
                 ContextType.STRING, ContextStatus.AVAILABLE);
         object(fields, "script.owner", execution.frame().revision().owner(), ContextStatus.AVAILABLE);
         object(fields, "authority.principal", execution.frame().principal(), ContextStatus.AVAILABLE);
-        add(fields, "authority.mode", execution.frame().authorityMode() == ExecutionContext.AuthorityMode.EXIT_OWNER
-                ? "exitOwner" : "scriptOwner", ContextType.STRING, ContextStatus.AVAILABLE);
+        add(fields, "authority.mode", switch (execution.frame().authorityMode()) {
+            case SCRIPT_OWNER -> "scriptOwner";
+            case EXIT_OWNER -> "exitOwner";
+            case INVOKER -> "invoker";
+        }, ContextType.STRING, ContextStatus.AVAILABLE);
         add(fields, "process.id", execution.process().id().toString(), ContextType.STRING, ContextStatus.AVAILABLE);
         add(fields, "event", null, ContextType.STRING,
                 execution.exitInvocation() ? ContextStatus.NOT_APPLICABLE : ContextStatus.UNAVAILABLE);

@@ -34,7 +34,7 @@ CREATE TABLE tinymire_schema_version (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
     version INTEGER NOT NULL CHECK (version >= 1)
 );
-INSERT INTO tinymire_schema_version (version) VALUES (2);
+INSERT INTO tinymire_schema_version (version) VALUES (3);
 
 CREATE FUNCTION advance_schema_version(expected_version INTEGER) RETURNS VOID AS $$
 DECLARE
@@ -386,6 +386,9 @@ INSERT INTO capability_definitions (name, description, target_type, principal_ty
     ('script.publish_delegated', 'Publish scripts eligible for delegated authority', 'SCRIPT', NULL),
     ('script.approve_library', 'Manage library approval for scripts', 'SCRIPT', 'PERSONA'),
     ('script.approved_library', 'Allow this script to be loaded as a library', 'SCRIPT', NULL),
+    ('script.approve_invoker', 'Manage invoker authority approval for scripts', 'SCRIPT', 'PERSONA'),
+    ('script.invoker_allowed', 'Allow this script to run with invoker authority', 'SCRIPT', NULL),
+    ('exit.manage_invoker', 'Manage invoker authority mode on exits', 'EXIT', 'PERSONA'),
     ('registration.environment', 'Trust registrations on this environment object', NULL, NULL),
     ('build.create', 'Create world objects', NULL, NULL),
     ('exit.dispatch_priority', 'Prioritize this exit over ordinary matching exits', NULL, 'EXIT'),
@@ -399,6 +402,10 @@ INSERT INTO capability_allowed_scopes (capability, scope_kind) VALUES
     ('script.publish_delegated', 'GROUP_OWNED'),
     ('script.approve_library', 'GLOBAL'), ('script.approve_library', 'OBJECT'),
     ('script.approve_library', 'GROUP_OWNED'), ('script.approved_library', 'OBJECT'),
+    ('script.approve_invoker', 'GLOBAL'), ('script.approve_invoker', 'OBJECT'),
+    ('script.approve_invoker', 'GROUP_OWNED'), ('script.invoker_allowed', 'OBJECT'),
+    ('exit.manage_invoker', 'GLOBAL'), ('exit.manage_invoker', 'OBJECT'),
+    ('exit.manage_invoker', 'GROUP_OWNED'),
     ('registration.environment', 'OBJECT'),
     ('exit.dispatch_priority', 'GLOBAL'), ('exit.override_builtin', 'GLOBAL'),
     ('room.randomize_exit_ambiguity', 'GLOBAL');
@@ -667,7 +674,7 @@ DECLARE
 BEGIN
     SELECT target_type, principal_type INTO expected_target, expected_principal
     FROM capability_definitions WHERE name=NEW.capability;
-    IF NEW.capability IN ('script.approved_library', 'registration.environment') THEN
+    IF NEW.capability IN ('script.approved_library', 'script.invoker_allowed', 'registration.environment') THEN
         RAISE EXCEPTION 'Capability % requires individual object trust', NEW.capability;
     END IF;
     IF TG_TABLE_NAME='principal_capability_type_defaults' THEN
@@ -682,7 +689,7 @@ BEGIN
             RAISE EXCEPTION 'Target has the wrong type for capability %', NEW.capability;
         END IF;
     ELSE
-        IF NEW.capability='script.approve_library' OR NOT EXISTS
+        IF NEW.capability IN ('script.approve_library', 'script.approve_invoker', 'exit.manage_invoker') OR NOT EXISTS
             (SELECT 1 FROM capability_allowed_scopes
              WHERE capability=NEW.capability AND scope_kind='OBJECT') THEN
             RAISE EXCEPTION 'Object policy is not allowed for capability %', NEW.capability;
@@ -707,6 +714,35 @@ CREATE TRIGGER before_change_principal_capability_type_default
 CREATE TRIGGER before_change_object_capability_type_default
     BEFORE INSERT OR UPDATE ON object_capability_type_defaults
     FOR EACH ROW EXECUTE FUNCTION check_capability_type_default();
+
+CREATE FUNCTION check_script_approval_capability() RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.capability IN ('script.approved_library', 'script.invoker_allowed') THEN
+        IF TG_TABLE_NAME <> 'object_capability_policies' THEN
+            RAISE EXCEPTION 'Capability % requires an individual object policy', NEW.capability;
+        END IF;
+        IF NEW.principal_id IS NOT NULL THEN
+            RAISE EXCEPTION 'Capability % requires a public policy', NEW.capability;
+        END IF;
+    ELSIF NEW.capability IN ('script.approve_library', 'script.approve_invoker', 'exit.manage_invoker')
+          AND TG_TABLE_NAME IN ('object_capability_policies', 'object_capability_type_defaults') THEN
+        RAISE EXCEPTION 'Capability % requires a principal grant', NEW.capability;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER before_change_script_approval_policy
+    BEFORE INSERT OR UPDATE ON object_capability_policies
+    FOR EACH ROW EXECUTE FUNCTION check_script_approval_capability();
+CREATE TRIGGER before_change_script_approval_grant
+    BEFORE INSERT OR UPDATE ON capability_grants
+    FOR EACH ROW EXECUTE FUNCTION check_script_approval_capability();
+CREATE TRIGGER before_change_script_approval_principal_default
+    BEFORE INSERT OR UPDATE ON principal_capability_type_defaults
+    FOR EACH ROW EXECUTE FUNCTION check_script_approval_capability();
+CREATE TRIGGER before_change_script_approval_object_default
+    BEFORE INSERT OR UPDATE ON object_capability_type_defaults
+    FOR EACH ROW EXECUTE FUNCTION check_script_approval_capability();
 
 CREATE FUNCTION check_hide_contents_policy() RETURNS TRIGGER AS $$
 BEGIN
@@ -917,6 +953,24 @@ CREATE TRIGGER after_change_registration_environment_owner
     AFTER UPDATE OF owner_id ON objects
     FOR EACH ROW EXECUTE FUNCTION trg_revoke_registration_environment();
 
+CREATE FUNCTION revoke_script_trust_on_owner_change() RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.object_type='SCRIPT' AND OLD.owner_id IS DISTINCT FROM NEW.owner_id THEN
+        DELETE FROM object_capability_policies
+        WHERE object_id=NEW.id AND capability IN ('script.approved_library', 'script.invoker_allowed');
+        IF NOT EXISTS (SELECT 1 FROM objects WHERE id=NEW.owner_id AND object_type='PERSONA'
+                       AND 'WIZARD'::object_flag_enum=ANY(flags)) THEN
+            UPDATE objects SET flags=array_remove(flags, 'WIZARD'::object_flag_enum)
+            WHERE id=NEW.id AND 'WIZARD'::object_flag_enum=ANY(flags);
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER after_change_script_trust_owner
+    AFTER UPDATE OF owner_id ON objects
+    FOR EACH ROW EXECUTE FUNCTION revoke_script_trust_on_owner_change();
+
 -- Rooms & global environments (Object Type: ROOM / R)
 CREATE TABLE IF NOT EXISTS rooms (
     object_id UUID PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
@@ -938,7 +992,7 @@ CREATE TABLE world_settings (
 -- and ordered via `objects.location_order`.
 CREATE TABLE IF NOT EXISTS exits (
     object_id UUID PRIMARY KEY REFERENCES objects(id) ON DELETE CASCADE,
-    authority_mode TEXT NOT NULL DEFAULT 'SCRIPT_OWNER' CHECK (authority_mode IN ('SCRIPT_OWNER', 'EXIT_OWNER'))
+    authority_mode TEXT NOT NULL DEFAULT 'SCRIPT_OWNER' CHECK (authority_mode IN ('SCRIPT_OWNER', 'EXIT_OWNER', 'INVOKER'))
 );
 
 CREATE FUNCTION reset_exit_authority_on_owner_change() RETURNS TRIGGER AS $$

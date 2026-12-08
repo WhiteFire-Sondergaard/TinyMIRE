@@ -13,6 +13,7 @@ import org.casbin.jcasbin.model.Model;
 
 final class DatabaseAuthorization implements WorldAuthorization {
     private final Enforcer enforcer;
+    private final boolean wizardAuthority;
 
     private record Facts(boolean active, boolean targetValid, boolean wizard, boolean manager,
             boolean owner, boolean member, boolean granted, boolean ownerManageable, boolean selfWizard) { }
@@ -22,7 +23,17 @@ final class DatabaseAuthorization implements WorldAuthorization {
     }
 
     DatabaseAuthorization(Enforcer enforcer) {
+        this(enforcer, true);
+    }
+
+    private DatabaseAuthorization(Enforcer enforcer, boolean wizardAuthority) {
         this.enforcer = Objects.requireNonNull(enforcer);
+        this.wizardAuthority = wizardAuthority;
+    }
+
+    @Override
+    public WorldAuthorization forScript(boolean wizardAuthority) {
+        return new DatabaseAuthorization(enforcer, wizardAuthority);
     }
 
     private static Enforcer createEnforcer() {
@@ -85,6 +96,9 @@ final class DatabaseAuthorization implements WorldAuthorization {
         enforcer.addPolicy("capability.has", "script.publish_delegated", "grant");
         enforcer.addPolicy("capability.has", "script.approve_library", "grant");
         enforcer.addPolicy("capability.has", "script.approved_library", "grant");
+        enforcer.addPolicy("capability.has", "script.approve_invoker", "grant");
+        enforcer.addPolicy("capability.has", "script.invoker_allowed", "grant");
+        enforcer.addPolicy("capability.has", "exit.manage_invoker", "grant");
         enforcer.addPolicy("capability.has", "registration.environment", "grant");
         enforcer.addPolicy("capability.has", "build.create", "wizard");
         enforcer.addPolicy("capability.has", "build.create", "grant");
@@ -283,9 +297,9 @@ final class DatabaseAuthorization implements WorldAuthorization {
                 if (!rows.next()) {
                     throw new SQLException("Unable to load capability authorization facts");
                 }
-                return new Facts(rows.getBoolean(1), rows.getBoolean(2), rows.getBoolean(3), rows.getBoolean(4),
+                return new Facts(rows.getBoolean(1), rows.getBoolean(2), wizardAuthority && rows.getBoolean(3), rows.getBoolean(4),
                         rows.getBoolean(5), rows.getBoolean(6), rows.getBoolean(7), rows.getBoolean(8),
-                        rows.getBoolean(9));
+                        wizardAuthority && rows.getBoolean(9));
             }
         }
     }

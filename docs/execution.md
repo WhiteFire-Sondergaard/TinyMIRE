@@ -99,12 +99,11 @@ channel. The server retains authority-bearing context separately from any
 read-only view exposed to code. API calls authorize the actual operation and
 target; actor information does not itself grant authority.
 
-The prototype supports script-owner authority by default and opt-in
-exit-owner authority for eligible revisions, as described in
-[security](security.md#script-and-exit-authority). Caller-context authority
-is not implemented; its planned approvals and wizard restrictions are in
-[security](security.md#planned-invoker-authority-and-wizard-execution).
-Nested invocation remains to be designed.
+The prototype supports script-owner authority by default, exit-owner
+authority for eligible revisions, and separately approved invoker authority.
+Wizard-derived authority requires invoker mode and additional checks; see
+[security](security.md#invoker-authority-and-wizard-execution). Nested
+invocation remains to be designed.
 An execution retains its selected principal even if the script or triggering
 object changes owners; each API call still evaluates current permissions and
 object ownership, which can either grant or remove access during the run.
@@ -112,7 +111,8 @@ object ownership, which can either grant or remove access during the run.
 The internal foundation can construct a process identity and initial frame
 from an active persona, optional existing trigger, and an enabled script's
 published revision. It snapshots the revision's source and language and
-selects the script or exit owner as principal, including group owners. Its internal
+selects the script owner, exit owner, or invoker as principal. Owners can
+include groups. Its internal
 property read checks the principal and current jCasbin policy using stable
 UUIDs and reports denial with a typed exception.
 
@@ -152,7 +152,7 @@ Cancellation cannot guarantee immediate interruption of
 a blocked host call. Lua supports the restricted in-world library loading
 described in [Lua](user/lua.md#libraries); JavaScript modules and separately
 authorized nested script invocations are not implemented. The experiment
-does not provide reviewed OS isolation, scheduling, or caller-context authority.
+does not provide reviewed OS isolation, scheduling, or nested script calls.
 
 The prototype script editor and Lua `read()` route input separately from
 ordinary commands, before command parsing strips leading whitespace or

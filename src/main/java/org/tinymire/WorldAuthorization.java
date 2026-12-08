@@ -7,6 +7,10 @@ import java.util.UUID;
 interface WorldAuthorization {
     boolean allows(UUID actor, UUID target, String action);
 
+    default WorldAuthorization forScript(boolean wizardAuthority) {
+        throw new IllegalStateException("Authorization policy does not support script authority.");
+    }
+
     default boolean allows(Connection connection, UUID actor, UUID target, String action) throws SQLException {
         return allows(actor, target, action);
     }

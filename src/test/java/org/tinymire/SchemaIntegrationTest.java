@@ -79,19 +79,201 @@ public class SchemaIntegrationTest {
 
     @Test
     public void migrationVersionChecksAreOrderedAndTransactional() throws Exception {
-        assertEquals(2, scalar("SELECT version FROM tinymire_schema_version"));
+        assertEquals(3, scalar("SELECT version FROM tinymire_schema_version"));
         assertTransactionFails("INSERT INTO tinymire_schema_version (version) VALUES (1)");
-        assertTransactionFails("SELECT advance_schema_version(3)");
-        assertEquals(2, scalar("SELECT version FROM tinymire_schema_version"));
-        assertTransactionFails("SELECT advance_schema_version(2); CREATE TABLE migration_probe (id INTEGER); SELECT 1/0");
-        assertEquals(2, scalar("SELECT version FROM tinymire_schema_version"));
+        assertTransactionFails("SELECT advance_schema_version(4)");
+        assertEquals(3, scalar("SELECT version FROM tinymire_schema_version"));
+        assertTransactionFails("SELECT advance_schema_version(3); CREATE TABLE migration_probe (id INTEGER); SELECT 1/0");
+        assertEquals(3, scalar("SELECT version FROM tinymire_schema_version"));
         assertEquals(0, scalar("SELECT count(*) FROM pg_class WHERE oid=to_regclass('migration_probe')"));
-        execute("BEGIN; SELECT advance_schema_version(2); CREATE TABLE migration_probe (id INTEGER); COMMIT");
-        assertEquals(3, scalar("SELECT version FROM tinymire_schema_version"));
-        assertTransactionFails("SELECT advance_schema_version(2)");
-        assertEquals(3, scalar("SELECT version FROM tinymire_schema_version"));
-        execute("DELETE FROM tinymire_schema_version");
+        execute("BEGIN; SELECT advance_schema_version(3); CREATE TABLE migration_probe (id INTEGER); COMMIT");
+        assertEquals(4, scalar("SELECT version FROM tinymire_schema_version"));
         assertTransactionFails("SELECT advance_schema_version(3)");
+        assertEquals(4, scalar("SELECT version FROM tinymire_schema_version"));
+        execute("DELETE FROM tinymire_schema_version");
+        assertTransactionFails("SELECT advance_schema_version(4)");
+    }
+
+    @Test
+    public void invokerAuthoritySchemaEnforcesTrustAndTransferRules() throws Exception {
+        invokerAuthorityFixtures();
+        assertInvokerAuthorityRules();
+    }
+
+    @Test
+    public void invokerAuthorityMigrationIsAtomicAndPreservesExistingTrust() throws Exception {
+        execute("""
+            DROP TRIGGER before_change_script_approval_policy ON object_capability_policies;
+            DROP TRIGGER before_change_script_approval_grant ON capability_grants;
+            DROP TRIGGER before_change_script_approval_principal_default ON principal_capability_type_defaults;
+            DROP TRIGGER before_change_script_approval_object_default ON object_capability_type_defaults;
+            DROP FUNCTION check_script_approval_capability();
+            DROP TRIGGER after_change_script_trust_owner ON objects;
+            DROP FUNCTION revoke_script_trust_on_owner_change();
+            ALTER TABLE exits DROP CONSTRAINT exits_authority_mode_check;
+            ALTER TABLE exits ADD CONSTRAINT exits_authority_mode_check
+                CHECK (authority_mode IN ('SCRIPT_OWNER', 'EXIT_OWNER'));
+            DELETE FROM capability_allowed_scopes WHERE capability IN
+                ('script.invoker_allowed', 'script.approve_invoker', 'exit.manage_invoker');
+            DELETE FROM capability_definitions WHERE name IN
+                ('script.invoker_allowed', 'script.approve_invoker', 'exit.manage_invoker');
+            UPDATE tinymire_schema_version SET version=2;
+            """);
+        invokerAuthorityFixtures();
+        execute("""
+            INSERT INTO object_capability_policies (object_id, capability, principal_id)
+            SELECT s.id, 'script.approved_library', p.id FROM objects s, objects p
+            WHERE s.dbref=13 AND p.dbref=2
+            """);
+        try {
+            execute(resource("/db/migrate-2-to-3.sql"));
+            fail("Migration must reject malformed existing library trust");
+        } catch (SQLException expected) {
+            execute("ROLLBACK");
+        }
+        assertEquals(2, scalar("SELECT version FROM tinymire_schema_version"));
+        execute("DELETE FROM object_capability_policies WHERE capability='script.approved_library' "
+                + "AND principal_id IS NOT NULL");
+        execute("""
+            CREATE FUNCTION revoke_script_trust_on_owner_change() RETURNS TRIGGER AS $$
+            BEGIN RETURN NEW; END; $$ LANGUAGE plpgsql
+            """);
+        try {
+            execute(resource("/db/migrate-2-to-3.sql"));
+            fail("Migration must roll back after a late failure");
+        } catch (SQLException expected) {
+            execute("ROLLBACK");
+        }
+        assertEquals(2, scalar("SELECT version FROM tinymire_schema_version"));
+        assertEquals(0, scalar("SELECT count(*) FROM capability_definitions WHERE name='script.invoker_allowed'"));
+        assertTransactionFails("UPDATE exits SET authority_mode='INVOKER' "
+                + "WHERE object_id=(SELECT id FROM objects WHERE dbref=14)");
+        execute("DROP FUNCTION revoke_script_trust_on_owner_change()");
+        execute(resource("/db/migrate-2-to-3.sql"));
+        assertEquals(3, scalar("SELECT version FROM tinymire_schema_version"));
+        assertEquals(1, scalar("SELECT count(*) FROM object_capability_policies "
+                + "WHERE capability='script.approved_library' AND principal_id IS NULL"));
+        try {
+            execute(resource("/db/migrate-2-to-3.sql"));
+            fail("Migration must reject an already upgraded schema");
+        } catch (SQLException expected) {
+            execute("ROLLBACK");
+        }
+        assertInvokerAuthorityRules();
+    }
+
+    private void invokerAuthorityFixtures() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute("""
+            BEGIN;
+            INSERT INTO objects (dbref, object_type, name, owner_id, flags) VALUES
+              (10, 'PERSONA', 'OtherWizard', (SELECT id FROM objects WHERE dbref=3), ARRAY['WIZARD']::object_flag_enum[]),
+              (11, 'PERSONA', 'Mortal', (SELECT id FROM objects WHERE dbref=3), '{}'),
+              (12, 'GROUP', 'team', (SELECT id FROM objects WHERE dbref=2), '{}'),
+              (13, 'SCRIPT', 'test script', (SELECT id FROM objects WHERE dbref=2), ARRAY['WIZARD']::object_flag_enum[]),
+              (14, 'EXIT', 'test exit', (SELECT id FROM objects WHERE dbref=2), '{}');
+            INSERT INTO personas (object_id, home_id)
+              SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects WHERE dbref IN (10, 11);
+            INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=12;
+            INSERT INTO scripts (object_id) SELECT id FROM objects WHERE dbref=13;
+            INSERT INTO exits (object_id) SELECT id FROM objects WHERE dbref=14;
+            INSERT INTO exit_links (exit_id, destination_id, link_order)
+              SELECT e.id, s.id, 0 FROM objects e, objects s WHERE e.dbref=14 AND s.dbref=13;
+            INSERT INTO object_capability_policies (object_id, capability, granted_by)
+              SELECT s.id, 'script.approved_library', p.id FROM objects s, objects p
+              WHERE s.dbref=13 AND p.dbref=2;
+            COMMIT
+            """);
+    }
+
+    private void assertInvokerAuthorityRules() throws Exception {
+        for (String policy : List.of("script.approved_library", "script.invoker_allowed")) {
+            assertTransactionFails("INSERT INTO capability_grants (principal_id, capability, scope_kind, scope_object_id) "
+                    + "SELECT p.id, '" + policy + "', 'OBJECT', s.id FROM objects p, objects s "
+                    + "WHERE p.dbref=2 AND s.dbref=13");
+            assertTransactionFails("INSERT INTO object_capability_policies (object_id, capability, principal_id) "
+                    + "SELECT s.id, '" + policy + "', p.id FROM objects p, objects s "
+                    + "WHERE p.dbref=2 AND s.dbref=13");
+            assertTransactionFails("INSERT INTO object_capability_policies (object_id, capability) "
+                    + "SELECT id, '" + policy + "' FROM objects WHERE dbref=1");
+            assertTransactionFails("INSERT INTO principal_capability_type_defaults "
+                    + "(principal_type, capability, scope_kind, scope_object_id) "
+                    + "SELECT 'PERSONA', '" + policy + "', 'OBJECT', id FROM objects WHERE dbref=13");
+            assertTransactionFails("INSERT INTO object_capability_type_defaults (target_type, capability) "
+                    + "VALUES ('SCRIPT', '" + policy + "')");
+        }
+        assertTransactionFails("""
+            UPDATE object_capability_policies SET principal_id=(SELECT id FROM objects WHERE dbref=2)
+            WHERE capability='script.approved_library'
+            """);
+        for (String manager : List.of("script.approve_library", "script.approve_invoker", "exit.manage_invoker")) {
+            int target = manager.startsWith("exit.") ? 14 : 13;
+            execute("INSERT INTO capability_grants (principal_id, capability, scope_kind, scope_object_id) "
+                    + "SELECT p.id, '" + manager + "', 'OBJECT', t.id FROM objects p, objects t "
+                    + "WHERE p.dbref=2 AND t.dbref=" + target);
+            execute("INSERT INTO capability_grants (principal_id, capability, scope_kind) "
+                    + "SELECT id, '" + manager + "', 'GLOBAL' FROM objects WHERE dbref=2");
+            execute("INSERT INTO capability_grants (principal_id, capability, scope_kind, scope_group_id) "
+                    + "SELECT p.id, '" + manager + "', 'GROUP_OWNED', g.id FROM objects p, objects g "
+                    + "WHERE p.dbref=2 AND g.dbref=12");
+            execute("INSERT INTO principal_capability_type_defaults (principal_type, capability, scope_kind) "
+                    + "VALUES ('PERSONA', '" + manager + "', 'GLOBAL')");
+            assertTransactionFails("INSERT INTO principal_capability_type_defaults "
+                    + "(principal_type, capability, scope_kind) VALUES ('SCRIPT', '" + manager + "', 'GLOBAL')");
+            assertTransactionFails("INSERT INTO capability_grants (principal_id, capability, scope_kind) "
+                    + "SELECT id, '" + manager + "', 'GLOBAL' FROM objects WHERE dbref=13");
+            assertTransactionFails("INSERT INTO capability_grants (principal_id, capability, scope_kind, scope_object_id) "
+                    + "SELECT p.id, '" + manager + "', 'OBJECT', t.id FROM objects p, objects t "
+                    + "WHERE p.dbref=2 AND t.dbref=1");
+            assertTransactionFails("INSERT INTO object_capability_policies (object_id, capability) "
+                    + "SELECT id, '" + manager + "' FROM objects WHERE dbref=" + target);
+            assertTransactionFails("INSERT INTO object_capability_type_defaults (target_type, capability) "
+                    + "VALUES ('" + (target == 14 ? "EXIT" : "SCRIPT") + "', '" + manager + "')");
+        }
+        assertTransactionFails("""
+            UPDATE capability_grants SET capability='script.invoker_allowed'
+            WHERE capability='script.approve_invoker' AND scope_kind='OBJECT'
+            """);
+        execute("""
+            INSERT INTO object_capability_policies (object_id, capability, granted_by)
+              SELECT s.id, 'script.invoker_allowed', p.id FROM objects s, objects p
+              WHERE s.dbref=13 AND p.dbref=2;
+            UPDATE exits SET authority_mode='INVOKER' WHERE object_id=(SELECT id FROM objects WHERE dbref=14);
+            UPDATE objects SET owner_id=owner_id WHERE dbref=13;
+            """);
+        assertEquals(2, scalar("SELECT count(*) FROM object_capability_policies "
+                + "WHERE capability IN ('script.approved_library', 'script.invoker_allowed')"));
+        execute("SELECT set_config('tinymire.capability_actor', (SELECT id::text FROM objects WHERE dbref=2), false)");
+        execute("UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=10) WHERE dbref=13");
+        assertEquals(0, scalar("SELECT count(*) FROM object_capability_policies "
+                + "WHERE capability IN ('script.approved_library', 'script.invoker_allowed')"));
+        assertEquals(1, scalar("SELECT count(*) FROM objects WHERE dbref=13 AND 'WIZARD'=ANY(flags)"));
+        assertEquals(2, scalar("SELECT count(*) FROM capability_grant_history WHERE event='REVOKE' "
+                + "AND capability IN ('script.approved_library', 'script.invoker_allowed') "
+                + "AND changed_by=(SELECT id FROM objects WHERE dbref=2)"));
+        execute("""
+            INSERT INTO object_capability_policies (object_id, capability)
+              SELECT id, c FROM objects CROSS JOIN
+              (VALUES ('script.approved_library'), ('script.invoker_allowed')) AS v(c) WHERE dbref=13;
+            UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=11) WHERE dbref=13;
+            UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=2) WHERE dbref=13;
+            """);
+        assertEquals(0, scalar("SELECT count(*) FROM object_capability_policies "
+                + "WHERE capability IN ('script.approved_library', 'script.invoker_allowed')"));
+        assertEquals(0, scalar("SELECT count(*) FROM objects WHERE dbref=13 AND 'WIZARD'=ANY(flags)"));
+        assertEquals(1, scalar("SELECT count(*) FROM capability_grant_history WHERE event='FLAG_CLEAR' "
+                + "AND source_id=(SELECT id FROM objects WHERE dbref=13) AND details->>'flag'='WIZARD' "
+                + "AND changed_by=(SELECT id FROM objects WHERE dbref=2)"));
+        execute("UPDATE objects SET flags=ARRAY['WIZARD', 'DARK']::object_flag_enum[] WHERE dbref=13");
+        execute("UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=12) WHERE dbref=13");
+        assertEquals(1, scalar("SELECT count(*) FROM objects WHERE dbref=13 "
+                + "AND NOT ('WIZARD'=ANY(flags)) AND 'DARK'=ANY(flags)"));
+        assertEquals(1, scalar("SELECT count(*) FROM exits e JOIN exit_links l ON l.exit_id=e.object_id "
+                + "WHERE e.object_id=(SELECT id FROM objects WHERE dbref=14) "
+                + "AND e.authority_mode='INVOKER' AND l.destination_id=(SELECT id FROM objects WHERE dbref=13)"));
+        execute("UPDATE objects SET owner_id=(SELECT id FROM objects WHERE dbref=11) WHERE dbref=14");
+        assertEquals(1, scalar("SELECT count(*) FROM exits WHERE object_id=(SELECT id FROM objects WHERE dbref=14) "
+                + "AND authority_mode='SCRIPT_OWNER'"));
     }
 
     @Test
@@ -138,16 +320,16 @@ public class SchemaIntegrationTest {
         CountDownLatch attemptingMigration = new CountDownLatch(1);
         connection.setAutoCommit(false);
         try {
-            execute("SELECT advance_schema_version(2)");
+            execute("SELECT advance_schema_version(3)");
             Future<Boolean> second = executor.submit(() -> {
                 try (Connection other = database.connect(); Statement statement = other.createStatement()) {
                     statement.execute("SET search_path TO " + schema + ", public");
                     attemptingMigration.countDown();
                     try {
-                        statement.execute("SELECT advance_schema_version(2)");
+                        statement.execute("SELECT advance_schema_version(3)");
                         return false;
                     } catch (SQLException expected) {
-                        return expected.getMessage().contains("expected 2, found 3");
+                        return expected.getMessage().contains("expected 3, found 4");
                     }
                 }
             });
@@ -160,7 +342,7 @@ public class SchemaIntegrationTest {
             }
             connection.commit();
             assertTrue(second.get(5, TimeUnit.SECONDS));
-            assertEquals(3, scalar("SELECT version FROM tinymire_schema_version"));
+            assertEquals(4, scalar("SELECT version FROM tinymire_schema_version"));
         } finally {
             connection.rollback();
             connection.setAutoCommit(true);

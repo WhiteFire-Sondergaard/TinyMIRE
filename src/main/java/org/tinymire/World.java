@@ -31,7 +31,7 @@ interface World {
         default void databaseFailure() { }
     }
     enum MoveResult {
-        MOVED, NOT_FOUND, AMBIGUOUS, UNAVAILABLE, DENIED,
+        MOVED, NOT_FOUND, AMBIGUOUS, UNAVAILABLE, DENIED, AUTHORITY_UNAVAILABLE,
         SCRIPT, SCRIPT_ABORTED, SCRIPT_FAILED, SCRIPT_LIMIT, SCRIPT_BUSY, SCRIPT_TIMEOUT
     }
     record MoveOutcome(MoveResult result, String standard, String error) {

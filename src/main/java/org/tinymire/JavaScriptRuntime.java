@@ -39,8 +39,8 @@ final class JavaScriptRuntime {
         return execute(execution, null);
     }
 
-    Output execute(ExecutionContext execution, World.ScriptInteraction interaction) {
-        Objects.requireNonNull(execution);
+    Output execute(ExecutionContext template, World.ScriptInteraction interaction) {
+        ExecutionContext execution = Objects.requireNonNull(template).forRun();
         Cancellation cancellation = new Cancellation();
         return coordinator.execute(() -> {
             try {
@@ -85,6 +85,13 @@ final class JavaScriptRuntime {
             try {
                 context.getBindings("js").putMember("world", new WorldAccess(world, execution, cancellation, interaction));
                 context.eval("js", revision.source());
+                try {
+                    world.validateScriptAuthority(execution);
+                } catch (SQLException e) {
+                    LOG.log(Level.WARNING, "Unable to validate JavaScript execution authority", e);
+                    if (interaction != null) interaction.databaseFailure();
+                    throw new IllegalStateException("Unable to validate execution authority.", e);
+                }
                 return new Output(output.toString(StandardCharsets.UTF_8), error.toString(StandardCharsets.UTF_8));
             } finally {
                 cancellation.unregister();

@@ -319,9 +319,9 @@ native-operation risks.
 
 If a Lua exit reports `That exit has no supported destination.`, check that
 Lua is enabled in the running server's configuration. The same message can
-also mean that the exit has no single supported destination, the script is
-disabled or has no published revision, the selected principal is unavailable,
-or an exit-owner exit points to a revision not eligible for delegated execution.
+also mean that the exit has no single supported destination, or the script is
+disabled or has no published revision. Incompatible authority modes and
+unavailable principals produce a separate authority error.
 Use `examine <exit>` to inspect its destinations and
 `@program #versions <script>` to check the published revision.
 

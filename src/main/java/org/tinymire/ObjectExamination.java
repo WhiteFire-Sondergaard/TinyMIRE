@@ -84,19 +84,25 @@ final class ObjectExamination {
 
     static Target resolve(Connection connection, UUID actor, UUID principal, String target, Set<World.ObjectType> types)
             throws SQLException {
+        return resolve(connection, actor, principal, target, types, true);
+    }
+
+    static Target resolve(Connection connection, UUID actor, UUID principal, String target, Set<World.ObjectType> types,
+            boolean wizardAuthority) throws SQLException {
         if (types.isEmpty()) {
             throw new IllegalArgumentException("Specify at least one object type.");
         }
         Array allowed = connection.createArrayOf("object_type_enum",
                 types.stream().map(Enum::name).toArray(String[]::new));
         try {
-            return resolve(connection, actor, principal, target, allowed);
+            return resolve(connection, actor, principal, target, allowed, wizardAuthority);
         } finally {
             allowed.free();
         }
     }
 
-    private static Target resolve(Connection connection, UUID actor, UUID principal, String target, Array types)
+    private static Target resolve(Connection connection, UUID actor, UUID principal, String target, Array types,
+            boolean wizardAuthority)
             throws SQLException {
         String expression;
         Object value;
@@ -109,12 +115,13 @@ final class ObjectExamination {
         } else if (target.startsWith("#")) {
             return reference(connection, target.substring(1), types);
         } else if (target.startsWith("$")) {
-            Target registered = RegistrationLookup.object(connection, actor, principal, target.substring(1));
+            Target registered = RegistrationLookup.object(connection, actor, principal, target.substring(1),
+                    wizardAuthority);
             if (registered.error() != null) return registered;
             expression = "?";
             value = registered.id();
         } else if (target.startsWith("*")) {
-            return playerName(connection, principal, target.substring(1), types);
+            return playerName(connection, principal, target.substring(1), types, wizardAuthority);
         } else {
             return localName(connection, actor, target, types);
         }
@@ -242,7 +249,9 @@ final class ObjectExamination {
         }
     }
 
-    private static Target playerName(Connection connection, UUID actor, String name, Array types) throws SQLException {
+    private static Target playerName(Connection connection, UUID actor, String name, Array types,
+            boolean wizardAuthority) throws SQLException {
+        if (!wizardAuthority) return new Target(null, "I don't see that here.");
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT p.id FROM objects p JOIN objects actor ON actor.id=?
                 WHERE p.object_type='PERSONA' AND lower(p.name)=lower(?)

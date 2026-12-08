@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -65,13 +66,14 @@ final class LuaRuntime {
         return execute(execution, interaction, interaction == null ? null : interaction::databaseFailure);
     }
 
-    Output execute(ExecutionContext execution, World.ScriptInteraction interaction, Runnable databaseFailure) {
-        Objects.requireNonNull(execution);
+    Output execute(ExecutionContext template, World.ScriptInteraction interaction, Runnable databaseFailure) {
+        ExecutionContext execution = Objects.requireNonNull(template).forRun();
         if (execution.frame().revision().language() != World.ScriptLanguage.LUA) {
             throw new IllegalArgumentException("The published revision is not Lua.");
         }
         LuaNative.Cancellation cancellation = nativeLibrary.new Cancellation();
         AtomicBoolean aborted = new AtomicBoolean();
+        AtomicReference<SQLException> inputAuthorityFailure = new AtomicReference<>();
         LuaNative.PropertyReader propertyReader = new LuaNative.PropertyReader() {
             @Override
             public Optional<DatabaseWorld.ScriptProperty> read(UUID target, String path) throws SQLException {
@@ -146,11 +148,13 @@ final class LuaRuntime {
                     propertyReader, cancellation,
                     LuaNative.contextFields(execution, locationVisible), id -> world.readLuaLibrary(execution, id),
                     interaction == null ? null : output -> {
+                        validateInputAuthority(execution, inputAuthorityFailure);
                         interaction.output(output);
                         control.beginInput();
                         try {
                             while (true) {
                                 World.ScriptInput line = interaction.readLine();
+                                validateInputAuthority(execution, inputAuthorityFailure);
                                 if (line == null) {
                                     aborted.set(true);
                                     return null;
@@ -170,7 +174,21 @@ final class LuaRuntime {
                         }
                     }, (library, name, origin, types) -> world.matchScriptObject(execution, library, name, origin, types),
                     databaseFailure);
+            if (inputAuthorityFailure.get() != null) {
+                LOG.log(Level.WARNING, "Unable to validate Lua input authority", inputAuthorityFailure.get());
+                if (databaseFailure != null) databaseFailure.run();
+                throw new Failure("Unable to validate execution authority.", false);
+            }
             if (aborted.get()) throw new Aborted();
+            try {
+                world.validateScriptAuthority(execution);
+            } catch (ScriptPermissionException e) {
+                throw new Failure(e.getMessage(), false);
+            } catch (SQLException e) {
+                LOG.log(Level.WARNING, "Unable to validate Lua execution authority", e);
+                if (databaseFailure != null) databaseFailure.run();
+                throw new Failure("Unable to validate execution authority.", false);
+            }
             return switch (result.status()) {
                 case LuaNative.OK -> new Output(result.output(), "");
                 case LuaNative.MEMORY, LuaNative.BUDGET, LuaNative.OUTPUT_LIMIT ->
@@ -182,5 +200,16 @@ final class LuaRuntime {
             cancellation.cancel();
             if (interaction != null) interaction.cancel();
         });
+    }
+
+    private void validateInputAuthority(ExecutionContext execution, AtomicReference<SQLException> failure)
+            throws SQLException {
+        try {
+            world.validateScriptAuthority(execution);
+        } catch (SQLException e) {
+            failure.compareAndSet(null, e);
+            execution.invalidateAuthority();
+            throw e;
+        }
     }
 }

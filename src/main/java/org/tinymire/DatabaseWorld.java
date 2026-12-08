@@ -67,18 +67,18 @@ final class DatabaseWorld implements World {
                     """);
                     ResultSet rows = versionTable.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing schema version; expected version 2");
+                    throw new SQLException("Missing schema version; expected version 3");
                 }
             }
             try (PreparedStatement version = connection.prepareStatement(
                     "SELECT version FROM tinymire_schema_version WHERE singleton");
                     ResultSet rows = version.executeQuery()) {
                 if (!rows.next()) {
-                    throw new SQLException("Missing schema version row; expected version 2");
+                    throw new SQLException("Missing schema version row; expected version 3");
                 }
                 int actual = rows.getInt(1);
-                if (actual != 2) {
-                    throw new SQLException("Unsupported schema version " + actual + "; expected version 2");
+                if (actual != 3) {
+                    throw new SQLException("Unsupported schema version " + actual + "; expected version 3");
                 }
             }
             try (PreparedStatement auth = connection.prepareStatement("""
@@ -192,6 +192,32 @@ final class DatabaseWorld implements World {
                     """); ResultSet rows = authority.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
                     throw new SQLException("Missing exit authority; schema does not match the current version");
+                }
+            }
+            try (PreparedStatement invokerAuthority = connection.prepareStatement("""
+                    SELECT (SELECT count(*) FROM capability_definitions d
+                      JOIN capability_allowed_scopes s ON s.capability=d.name
+                      WHERE NOT d.owner_manageable
+                        AND ((d.name='script.approve_invoker' AND d.target_type='SCRIPT'
+                              AND d.principal_type='PERSONA'
+                              AND s.scope_kind IN ('GLOBAL', 'OBJECT', 'GROUP_OWNED'))
+                          OR (d.name='exit.manage_invoker' AND d.target_type='EXIT'
+                              AND d.principal_type='PERSONA'
+                              AND s.scope_kind IN ('GLOBAL', 'OBJECT', 'GROUP_OWNED'))
+                          OR (d.name='script.invoker_allowed' AND d.target_type='SCRIPT'
+                              AND d.principal_type IS NULL AND s.scope_kind='OBJECT'))) = 7
+                      AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='objects'::regclass
+                        AND tgname='after_change_script_trust_owner' AND NOT tgisinternal)
+                      AND (SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND
+                        ((tgrelid='object_capability_policies'::regclass AND tgname='before_change_script_approval_policy')
+                         OR (tgrelid='capability_grants'::regclass AND tgname='before_change_script_approval_grant')
+                         OR (tgrelid='principal_capability_type_defaults'::regclass
+                             AND tgname='before_change_script_approval_principal_default')
+                         OR (tgrelid='object_capability_type_defaults'::regclass
+                             AND tgname='before_change_script_approval_object_default'))) = 4
+                    """); ResultSet rows = invokerAuthority.executeQuery()) {
+                if (!rows.next() || !rows.getBoolean(1)) {
+                    throw new SQLException("Missing invoker authority policies; schema does not match the current version");
                 }
             }
             try (PreparedStatement dispatchCapabilities = connection.prepareStatement("""
@@ -370,8 +396,12 @@ final class DatabaseWorld implements World {
                             "SELECT object_type FROM objects WHERE id=?")) {
                         query.setObject(1, target.id());
                         try (ResultSet rows = query.executeQuery()) {
-                            if (!rows.next() || !rows.getString(1).equals("PERSONA")) {
-                                throw new IllegalArgumentException("That flag requires a persona.");
+                            if (!rows.next() || !(rows.getString(1).equals("PERSONA")
+                                    || command.flag() == FlagCommand.Flag.WIZARD
+                                        && rows.getString(1).equals("SCRIPT"))) {
+                                throw new IllegalArgumentException(command.flag() == FlagCommand.Flag.WIZARD
+                                        ? "That flag requires a persona or script."
+                                        : "That flag requires a persona.");
                             }
                         }
                     }
@@ -435,16 +465,17 @@ final class DatabaseWorld implements World {
     record EnvironmentProperty(UUID source, ScriptProperty property) { }
 
     private WorldAuthorization scriptPropertyAuthorization(ExecutionContext context) {
+        WorldAuthorization scoped = authorization.forScript(context.wizardAuthority());
         return new WorldAuthorization() {
             @Override
             public boolean allows(UUID actor, UUID target, String action) {
-                return authorization.allows(actor, target, action);
+                return scoped.allows(actor, target, action);
             }
 
             @Override
             public boolean allowsProperty(Connection connection, UUID actor, UUID target, String path, String action)
                     throws SQLException {
-                return authorization.allowsScriptProperty(connection, actor, context.frame().revision().script(),
+                return scoped.allowsScriptProperty(connection, actor, context.frame().revision().script(),
                         context.process().invoker(), target, path, action);
             }
         };
@@ -455,9 +486,13 @@ final class DatabaseWorld implements World {
     static final class PropertySizeException extends IllegalArgumentException { }
 
     private ObjectInformation objectInformation(Connection connection, ExecutionContext context) {
-        UUID origin = context.frame().authorityMode() == ExecutionContext.AuthorityMode.EXIT_OWNER
-                ? context.process().trigger() : context.frame().revision().script();
-        return new ObjectInformation(connection, authorization, context.frame().principal(), origin);
+        UUID origin = switch (context.frame().authorityMode()) {
+            case SCRIPT_OWNER -> context.frame().revision().script();
+            case EXIT_OWNER -> context.process().trigger();
+            case INVOKER -> context.process().invoker();
+        };
+        return new ObjectInformation(connection, authorization.forScript(context.wizardAuthority()),
+                context.frame().principal(), origin);
     }
 
     Optional<ScriptProperty> readScriptObjectInformation(ExecutionContext context, UUID target,
@@ -466,7 +501,7 @@ final class DatabaseWorld implements World {
             configureScriptConnection(connection);
             try {
                 lockAuthorization(connection);
-                ExecutionContext.requirePrincipal(connection, context.frame().principal());
+                context.requireAuthority(connection);
                 Optional<ScriptProperty> value = objectInformation(connection, context).read(target, operation);
                 connection.commit();
                 return value;
@@ -487,7 +522,7 @@ final class DatabaseWorld implements World {
             configureScriptConnection(connection);
             try {
                 lockAuthorization(connection);
-                ExecutionContext.requirePrincipal(connection, context.frame().principal());
+                context.requireAuthority(connection);
                 if (location == null) {
                     connection.commit();
                     return true;
@@ -528,6 +563,24 @@ final class DatabaseWorld implements World {
         }
     }
 
+    void validateScriptAuthority(ExecutionContext context) throws SQLException {
+        try (Connection connection = database.connect()) {
+            configureScriptConnection(connection);
+            try {
+                lockAuthorization(connection);
+                context.requireAuthority(connection);
+                connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
     Optional<ScriptProperty> readScriptProperty(ExecutionContext context, UUID target, String path)
             throws SQLException {
         return scriptProperty(context, target, path, false);
@@ -546,7 +599,7 @@ final class DatabaseWorld implements World {
             try {
                 lockAuthorization(connection);
                 UUID principal = context.frame().principal();
-                ExecutionContext.requirePrincipal(connection, principal);
+                context.requireAuthority(connection);
                 try (PreparedStatement query = connection.prepareStatement(
                         "SELECT 1 FROM objects WHERE id=? AND object_type <> 'USER'")) {
                     query.setObject(1, target);
@@ -608,7 +661,7 @@ final class DatabaseWorld implements World {
             try {
                 lockAuthorization(connection);
                 UUID principal = context.frame().principal();
-                ExecutionContext.requirePrincipal(connection, principal);
+                context.requireAuthority(connection);
                 Set<UUID> visited = new HashSet<>();
                 UUID current = target;
                 boolean start = true;
@@ -662,7 +715,7 @@ final class DatabaseWorld implements World {
             try {
                 lockAuthorization(connection);
                 UUID principal = context.frame().principal();
-                ExecutionContext.requirePrincipal(connection, principal);
+                context.requireAuthority(connection);
                 try (PreparedStatement query = connection.prepareStatement(
                         "SELECT 1 FROM objects WHERE id=? AND object_type <> 'USER'")) {
                     query.setObject(1, target);
@@ -694,7 +747,7 @@ final class DatabaseWorld implements World {
             try {
                 lockAuthorization(connection);
                 UUID principal = context.frame().principal();
-                ExecutionContext.requirePrincipal(connection, principal);
+                context.requireAuthority(connection);
                 try (PreparedStatement query = connection.prepareStatement(
                         "SELECT 1 FROM objects WHERE id=? AND object_type <> 'USER'")) {
                     query.setObject(1, target);
@@ -727,7 +780,7 @@ final class DatabaseWorld implements World {
             try {
                 lockAuthorization(connection);
                 UUID principal = context.frame().principal();
-                ExecutionContext.requirePrincipal(connection, principal);
+                context.requireAuthority(connection);
                 try (PreparedStatement lock = connection.prepareStatement(
                         "SELECT id FROM objects WHERE id=? AND object_type <> 'USER' FOR UPDATE")) {
                     lock.setObject(1, target);
@@ -832,7 +885,7 @@ final class DatabaseWorld implements World {
             try {
                 lockAuthorization(connection);
                 UUID principal = context.frame().principal();
-                ExecutionContext.requirePrincipal(connection, principal);
+                context.requireAuthority(connection);
                 try (PreparedStatement lock = connection.prepareStatement("""
                         SELECT id FROM objects WHERE id IN (?, ?) AND object_type <> 'USER'
                         ORDER BY id FOR UPDATE
@@ -867,7 +920,7 @@ final class DatabaseWorld implements World {
             configureScriptConnection(connection);
             try {
                 lockAuthorization(connection);
-                ExecutionContext.requirePrincipal(connection, context.frame().principal());
+                context.requireAuthority(connection);
                 if (substitution && PronounService.usesObjectName(input)
                         && !objectInformation(connection, context).canIdentity(target)) {
                     throw new ScriptPermissionException("Pronoun access denied.");
@@ -893,7 +946,7 @@ final class DatabaseWorld implements World {
             try {
                 lockAuthorization(connection);
                 UUID principal = context.frame().principal();
-                ExecutionContext.requirePrincipal(connection, principal);
+                context.requireAuthority(connection);
                 try (PreparedStatement query = connection.prepareStatement(
                         "SELECT 1 FROM objects WHERE id=? AND object_type <> 'USER'")) {
                     query.setObject(1, target);
@@ -922,7 +975,11 @@ final class DatabaseWorld implements World {
             try {
                 lockAuthorization(connection);
                 UUID principal = context.frame().principal();
-                ExecutionContext.requirePrincipal(connection, principal);
+                context.requireAuthority(connection);
+                if (!context.libraryEligible(connection, library)) {
+                    connection.commit();
+                    return Optional.empty();
+                }
                 Optional<String> source;
                 boolean sameOwner;
                 try (PreparedStatement query = connection.prepareStatement("""
@@ -949,6 +1006,7 @@ final class DatabaseWorld implements World {
                         && !authorization.hasCapability(connection, principal, "script.approved_library", library)) {
                     source = Optional.empty();
                 }
+                if (source.isPresent()) context.addLibrary(library);
                 connection.commit();
                 return source;
             } catch (SQLException | RuntimeException e) {
@@ -973,17 +1031,19 @@ final class DatabaseWorld implements World {
             configureScriptConnection(connection);
             try {
                 lockAuthorization(connection);
-                ExecutionContext.requirePrincipal(connection, context.frame().principal());
+                context.requireAuthority(connection);
                 UUID subject = origin == null ? context.process().invoker() : origin;
                 if ((origin != null || (!library && name.startsWith("$")))
-                        && !authorization.allowsBaseProperty(connection, context.frame().principal(),
+                        && !authorization.forScript(context.wizardAuthority()).allowsBaseProperty(
+                                connection, context.frame().principal(),
                                 subject, "/_reg", "read_property")) {
                     throw new ScriptPermissionException("Match origin access denied.");
                 }
                 ObjectExamination.Target result = library
                         ? RegistrationLookup.library(connection, context.frame().revision().script(),
                                 context.frame().revision().owner(), name)
-                        : ObjectExamination.resolve(connection, subject, context.frame().principal(), name, types);
+                        : ObjectExamination.resolve(connection, subject, context.frame().principal(), name, types,
+                                context.wizardAuthority());
                 connection.commit();
                 return result;
             } catch (SQLException | RuntimeException e) {
@@ -1474,7 +1534,8 @@ final class DatabaseWorld implements World {
                                 input == null ? null : new ExecutionContext.Command(input, matchedName, arguments), true);
                     } catch (ScriptPermissionException e) {
                         connection.rollback();
-                        return new MoveOutcome(MoveResult.UNAVAILABLE);
+                        return new MoveOutcome(MoveResult.AUTHORITY_UNAVAILABLE, "", e.getMessage()
+                                + " Contact an authorized administrator.");
                     }
                     connection.commit();
                 } else {
@@ -1531,6 +1592,9 @@ final class DatabaseWorld implements World {
                     "", e.getMessage());
         } catch (LuaRuntime.Aborted e) {
             return new MoveOutcome(MoveResult.SCRIPT_ABORTED);
+        } catch (ScriptPermissionException e) {
+            return new MoveOutcome(MoveResult.AUTHORITY_UNAVAILABLE, "", e.getMessage()
+                    + " Contact an authorized administrator.");
         } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException e) {
             LOG.log(Level.WARNING, "Unable to initialize or run script", e);
             return new MoveOutcome(MoveResult.SCRIPT_FAILED);

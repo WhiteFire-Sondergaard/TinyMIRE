@@ -149,13 +149,23 @@ final class ScriptCommands {
         ObjectExamination.Target resolved = ObjectExamination.resolve(connection, actor, target,
                 Set.of(World.ObjectType.EXIT));
         if (resolved.error() != null) throw new IllegalArgumentException(resolved.error());
-        authorize(connection, authorization, actor, resolved.id(), "link");
         String mode = switch (argument.toLowerCase(Locale.ROOT)) {
             case "" -> null;
             case "script-owner" -> "SCRIPT_OWNER";
             case "exit-owner" -> "EXIT_OWNER";
-            default -> throw new IllegalArgumentException("Use @program #authority <exit>[=script-owner|exit-owner].");
+            case "invoker" -> "INVOKER";
+            default -> throw new IllegalArgumentException(
+                    "Use @program #authority <exit>[=script-owner|exit-owner|invoker].");
         };
+        if ("INVOKER".equals(mode) || mode == null) {
+            if (!(mode == null && authorization.allows(connection, actor, resolved.id(), "link"))
+                    && !authorization.hasCapability(connection, actor, "grant.manage", null)
+                    && !authorization.hasCapability(connection, actor, "exit.manage_invoker", resolved.id())) {
+                throw new IllegalArgumentException("Permission denied.");
+            }
+        } else {
+            authorize(connection, authorization, actor, resolved.id(), "link");
+        }
         if (mode == null) {
             try (PreparedStatement query = connection.prepareStatement(
                     "SELECT authority_mode FROM exits WHERE object_id=?")) {
