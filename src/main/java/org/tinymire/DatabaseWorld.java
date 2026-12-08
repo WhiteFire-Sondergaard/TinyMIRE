@@ -351,8 +351,11 @@ final class DatabaseWorld implements World {
             try {
                 lockAuthorization(connection);
                 requirePersona(connection, actor, false);
-                List<String> result = ObjectExamination.listObjects(connection, actor, command, argument,
-                        authorization);
+                List<String> result = switch (command) {
+                    case "@find", "@owned", "@contents", "@entrances" ->
+                            ObjectSearch.execute(connection, actor, command, argument, authorization);
+                    default -> ObjectExamination.listObjects(connection, actor, command, argument, authorization);
+                };
                 connection.commit();
                 return result;
             } catch (SQLException | RuntimeException e) {

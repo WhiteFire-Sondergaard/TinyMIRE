@@ -68,7 +68,8 @@ final class DatabaseAuthorization implements WorldAuthorization {
             enforcer.addPolicy(action, "*", "wizard");
             enforcer.addPolicy(action, "*", "owner");
         }
-        for (String action : List.of("property.read.hidden", "property.write.hidden", "flag.privileged", "chown")) {
+        for (String action : List.of("property.read.hidden", "property.write.hidden", "flag.privileged", "chown",
+                "search.global")) {
             enforcer.addPolicy(action, "*", "wizard");
         }
         for (String action : List.of("property.read.public", "property.read.owner", "property.read.hidden",

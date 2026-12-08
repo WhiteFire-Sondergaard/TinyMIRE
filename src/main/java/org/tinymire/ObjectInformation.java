@@ -110,6 +110,10 @@ final class ObjectInformation {
         return controls(target.id()) || grant("object.read_flags", target.id());
     }
 
+    boolean canFlags(UUID id) throws SQLException {
+        return canFlags(object(id));
+    }
+
     private boolean hidden(UUID container) throws SQLException {
         return container != null && grant("object.hide_contents", container);
     }

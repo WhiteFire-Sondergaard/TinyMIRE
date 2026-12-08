@@ -144,6 +144,17 @@ The `inventory` and `@exits` built-ins use these same visibility checks.
 has its `object.read_relationships` grant; permission to list a room's exits
 alone does not reveal their destinations.
 
+The advanced searches `@find`, `@owned`, `@contents`, and `@entrances` use
+the same visibility-aware object displays and columns. `@find` is restricted
+to persona-owned and owned-group objects unless the caller is an unquelled
+wizard. Selecting an owner with `@owned`, or a source/target with `@contents`
+or `@entrances`, requires control. Account ownership and ordinary group
+membership do not expand search scope. USER accounts are excluded. Search
+filters also require permission to read the attributes they inspect, so
+counts cannot disclose hidden types, flags, or link state. See the
+[search reference](builtin-commands.md#object-searches-find-owned-contents-and-entrances)
+for scope, output, and work limits.
+
 | Attribute | Controlled object | Local, uncontrolled | Inside controlled container | Target of controlled object's link | Other remote object |
 |---|---|---|---|---|---|
 | UUID, dbref | Yes | Yes | Yes | Yes | Yes |

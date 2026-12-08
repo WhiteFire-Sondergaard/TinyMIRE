@@ -35,7 +35,7 @@ aliases, and prefixes, even when a prefix is ambiguous.
 
 The current overridable built-ins are `help`, `look`, `go`, `say`, `pose`,
 `examine`, and `inventory`. The protected built-ins are `connect`, `home`, `@exits`,
-`@name`, `@chown`, `@set`, `@propset`,
+`@name`, `@chown`, `@find`, `@owned`, `@contents`, `@entrances`, `@set`, `@propset`,
 `@describe`, `@success`, `@osuccess`, `@fail`, `@ofail`, `@drop`, `@odrop`,
 `@action`, `@create`, `@dig`, `@open`, `@link`, `@unlink`, `@teleport`,
 `@attach`, `@program`, `@capability`, `@register`, and `quit`. For maintainers, this policy
@@ -60,6 +60,10 @@ multiword exit names. `go <exit>` remains available without an override grant.
 | `examine [<object>][=<properties>]` | After connecting |
 | `inventory` | After connecting |
 | `@exits [<object>]` | After connecting |
+| `@find [<pattern>][=<filters>[=<output>]]` | After connecting |
+| `@owned [<owner>][=<filters>[=<output>]]` | After connecting |
+| `@contents [<object>][=<filters>[=<output>]]` | After connecting |
+| `@entrances [<object>][=<filters>[=<output>]]` | After connecting |
 | `@name <object>=<name>` | After connecting |
 | `@chown <object>[=<player>]` | After connecting; unquelled WIZARD only |
 | `@set <object>=<property>:<value>` | After connecting |
@@ -332,8 +336,110 @@ Names and flags use the same visibility-aware display as `examine`.
 Inventory and exit listings fail explicitly above 4,096 result lines
 (excluding the heading), and normal response-output limits still apply.
 
-`@e` is now ambiguous between `@examine` and `@exits`. The explicit alias
+`@e` is ambiguous between `@examine`, `@exits`, and `@entrances`. The explicit alias
 `@ex` still means `examine`; use `@exi` to abbreviate `@exits`.
+
+## Object searches: `@find`, `@owned`, `@contents`, and `@entrances`
+
+```text
+@find workshop
+@find {red|blue} apple=T!D=owners
+@owned
+@owned Explorer=R=count
+@contents here=E=links
+@contents me==locations
+@entrances here=E!U
+```
+
+These commands share a filter parser, output modes, visibility checks, and
+limits. Every successful search, including an empty one or count-only output,
+ends with `***End of List***` and `<number> objects found.`.
+
+| Command | Search scope |
+| --- | --- |
+| `@find` | Objects owned by the selected persona or by groups that persona owns. An unquelled wizard searches all non-USER objects instead. The pattern is matched case-insensitively with implicit leading and trailing `*`; an empty pattern matches all objects in scope. |
+| `@owned` | Objects owned by a selected persona or group, including objects owned by that persona's groups. Defaults to the invoking persona, even for wizards. Selecting another owner requires control of that owner; ordinary group membership is insufficient. Wizards may select a remote persona by name. Use `me`, an object reference, or a registration for other owner selectors. |
+| `@contents` | Direct contents of a controlled object, defaulting to `here`. Includes child rooms and attached exits, unlike `inventory`; does not recurse into containers or inherited environment exits. |
+| `@entrances` | Objects with explicit exit destinations, persona/thing homes, or room drop-tos referring to a controlled target, defaulting to `here`. Each referring object appears once, including exits with repeated links. Containment, room parents, property references, and symbolic `HOME` links are not entrances. |
+
+`@contents` and `@entrances` require control, not just locality or a
+relationship-read grant on the target. No search expands persona ownership
+through its USER account or includes alternate personas' objects. USER
+accounts are never candidates or selectable owners. An explicit unauthorized
+owner is rejected rather than silently replaced with the caller.
+
+Name patterns use the same wildcard syntax as property patterns: `*`, `?`,
+character classes, word alternatives such as `{red|blue}` or `{^red|blue}`,
+and backslash escaping. For object names, `/` is an ordinary character, not
+a directory separator.
+
+### Shared filters
+
+Filters are case-insensitive, compact letters after the first `=`:
+
+| Filter | Meaning |
+| --- | --- |
+| `R`, `T`, `E`, `P`, `F`, `G` | ROOM, THING, EXIT, PERSONA, SCRIPT, GROUP. `F` retains the legacy program selector; `S` is a flag. |
+| `A`, `B`, `C`, `D`, `H`, `J`, `L`, `M`, `Q`, `S`, `W`, `Z` | Require ABODE, BUILDER, CHOWN_OK, DARK, HAVEN, JUMP_OK, LINK_OK, MUCKER, QUELL, STICKY, WIZARD, ZONE respectively. |
+| `U` | Unlinked: a room without a drop-to, an exit without destinations, or a script/group. Personas and things are always linked through their homes. |
+| `!` | Negate the next filter: exclude a type, require a flag clear, or use `!U` for linked objects. Whitespace is ignored, including after `!`; `!!` cancels the negation. |
+
+Filters are conjoined. The last positive type selector wins, while excluded
+types accumulate; `RT` therefore selects things, not rooms or things.
+The last link selector wins. Contradictory flag requirements match nothing.
+`M` checks the current boolean MUCKER flag, not a legacy privilege level;
+`Z` checks ZONE, not the retired ZOMBIE feature.
+
+Unknown filters and unsupported legacy options fail explicitly. Numeric
+MUCKER levels (`0`–`3`), aging (`@`), memory-size filters (`~`, `^`),
+KILL_OK (`K`), and VEHICLE (`V`) are not supported.
+
+### Shared output modes and visibility
+
+An optional second `=` selects `owners`, `locations`, `links`, or `count`.
+Omitting it, or leaving it empty, lists objects without an extra column.
+Mode names accept prefixes; as in the legacy parser, `l` means `locations`
+and `li` means `links`. Use `==count` for count-only output without filters.
+Unsupported modes, including legacy memory `size`, are errors.
+
+`links` shows room drop-tos, persona/thing homes, or exit destinations.
+Exits display `*UNLINKED*`, `*HOME*`, or `*METALINKED*` for no destination,
+a single HOME destination, or multiple destinations respectively.
+Absent references display `*NOTHING*`; other object types display `N/A`.
+
+Names and flags use existing visibility-aware object displays. Unreadable
+location/link columns display `(hidden)` and persona account owners display
+`(account hidden)`. Type/name filters require identity access, flag filters
+require flag-read access, and link-state filters require relationship-read
+access on each candidate. Candidates lacking the required access are omitted,
+including from counts; filters cannot be used to probe hidden metadata.
+
+Results are ordered by dbref, except `@contents`, which lists direct contents
+in newest-arrival order followed by attached exits in newest-arrival order.
+Listings fail rather than truncate above 4,096 objects or 256 KiB of formatted
+object lines. `count` is not limited to 4,096 matches. All modes have a
+100,000-candidate work limit after database filters, a shared wildcard-work
+budget, and a five-second timeout on the candidate database query. Normal
+client response-output limits still apply.
+
+`@f` is ambiguous between `@fail` and `@find`; use `@fa` or `@fi`.
+The explicit alias `@c` still means `@create`.
+
+### Legacy evidence and intentional differences
+
+Behavior was checked against the local TinyMUCK-Tapestries checkout
+`/home/wfire/Tap/Code/muck_master/` at commit
+`2c08baef12b496bf14809cce4d2d71369a0d5e40`, with the inspected files unchanged:
+`src/look.c:938–1554` defines the shared parser, formatter, and commands;
+`src/smatch.c:111–278` defines wildcard semantics; `src/create.c:478–522`
+confirms child rooms are in legacy contents. The defaults in
+`include/defaults.h:52,75` are 90-day aging and zero lookup cost. This is
+source evidence, not a claim about a deployed world's configuration.
+
+TinyMIRE intentionally has no lookup currency charge or obsolete size/level
+emulation, includes its owned-group model, hides account and unauthorized
+metadata, rejects unknown options, and deduplicates entrances. No historical
+checkout evidence elsewhere in these documents is replaced by this comparison.
 
 ## `@name`
 

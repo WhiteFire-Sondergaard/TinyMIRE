@@ -41,6 +41,10 @@ final class MudServer implements Closeable {
             new CommandMatcher.Command("examine", false, List.of("@examine", "@ex"), true),
             new CommandMatcher.Command("inventory", false, List.of(), true),
             new CommandMatcher.Command("@exits", false, List.of()),
+            new CommandMatcher.Command("@find", false, List.of()),
+            new CommandMatcher.Command("@owned", false, List.of()),
+            new CommandMatcher.Command("@contents", false, List.of()),
+            new CommandMatcher.Command("@entrances", false, List.of()),
             new CommandMatcher.Command("@name", false, List.of()),
             new CommandMatcher.Command("@chown", false, List.of()),
             new CommandMatcher.Command("@set", false, List.of()),
@@ -336,7 +340,7 @@ final class MudServer implements Closeable {
                 player.sendLine(player.actor == null
                         ? "Commands: help, connect <persona> <password>, quit"
                         : "Commands: help, look, go, home, say, pose, examine, inventory, @exits, @name, @chown, "
-                                + "@set, @propset, @action, @create, @dig, "
+                                + "@find, @owned, @contents, @entrances, @set, @propset, @action, @create, @dig, "
                                 + "@open, @link, @unlink, @teleport, @attach, @program, @capability, @register, "
                                 + "@describe, @success, @osuccess, @fail, @ofail, @drop, @odrop, quit");
                 break;
@@ -365,6 +369,10 @@ final class MudServer implements Closeable {
                 break;
             case "inventory":
             case "@exits":
+            case "@find":
+            case "@owned":
+            case "@contents":
+            case "@entrances":
                 listObjects(player, match.command(), argument);
                 break;
             case "@set":

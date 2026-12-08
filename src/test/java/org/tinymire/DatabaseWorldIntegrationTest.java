@@ -5381,6 +5381,227 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
+    public void objectSearchScopesIncludeOwnedGroupsButNotAccountsAltsOrMembership() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        world.capabilityCommand(wizard, "grant", "Explorer", "build.create global");
+        world.build(explorer, "@create", "ScopeItem personal");
+        world.build(wizard, "@create", "ScopeItem wizard");
+        execute(admin, """
+                WITH created AS (
+                    INSERT INTO objects (object_type, name, owner_id)
+                    VALUES ('GROUP', 'SearchGroup', '%s'), ('GROUP', 'OtherSearchGroup', '%s') RETURNING id
+                ) INSERT INTO groups (object_id) SELECT id FROM created;
+                WITH created AS (
+                    INSERT INTO objects (object_type, name, owner_id, location_id)
+                    SELECT 'PERSONA', 'SearchAlt', owner_id, location_id FROM objects WHERE id='%s'
+                    RETURNING id, location_id
+                ) INSERT INTO personas (object_id, home_id) SELECT id, location_id FROM created;
+                WITH created AS (
+                    INSERT INTO objects (object_type, name, owner_id, location_id)
+                    SELECT 'THING', 'ScopeItem ' || name, id, '%s' FROM objects
+                    WHERE name IN ('SearchGroup', 'OtherSearchGroup', 'SearchAlt') RETURNING id
+                ) INSERT INTO things (object_id, home_id) SELECT id, '%s' FROM created;
+                INSERT INTO group_members (group_id, persona_id)
+                    SELECT id, '%s' FROM objects WHERE name='OtherSearchGroup';
+                """.formatted(explorer, wizard, explorer, wizard, objectId("Garden"), explorer));
+        assertEquals(4, world.listObjects(explorer, "@find", "ScopeItem=T").size());
+        assertEquals(List.of("***End of List***", "2 objects found."),
+                world.listObjects(explorer, "@owned", "=T=count"));
+        assertEquals(List.of("***End of List***", "5 objects found."),
+                world.listObjects(wizard, "@find", "ScopeItem=T=count"));
+        assertEquals(List.of("***End of List***", "2 objects found."),
+                world.listObjects(wizard, "@owned", "Explorer=T=count"));
+        assertEquals(List.of("***End of List***", "1 objects found."),
+                world.listObjects(explorer, "@owned", "#" + objectId("SearchGroup") + "=T=count"));
+        assertSearchRejected(explorer, "@owned", "Wizard", "Permission denied");
+        assertSearchRejected(explorer, "@owned", "#" + objectId("OtherSearchGroup"), "Permission denied");
+        assertSearchRejected(wizard, "@owned", "#3", "I don't see that here");
+        world.changeFlag(wizard, FlagCommand.parse("me=QUELL"));
+        assertEquals(List.of("***End of List***", "2 objects found."),
+                world.listObjects(wizard, "@find", "ScopeItem=T=count"));
+        assertSearchRejected(wizard, "@owned", "Explorer", "Permission denied");
+    }
+
+    @Test
+    public void objectSearchSharesWildcardsFlagLinkFiltersAndOutputModes() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        world.build(wizard, "@dig", "Search room");
+        UUID room = objectId("Search room");
+        for (String name : List.of("Search red apple", "Search blue apple", "Search redwood",
+                "Search path/needle", "Search star*literal")) {
+            world.build(wizard, "@create", name);
+        }
+        world.changeFlag(wizard, FlagCommand.parse("Search red apple=DARK"));
+        world.scriptCommand(wizard, "create", "Search program", "JS");
+        world.build(wizard, "@open", "Search gate=#" + room);
+        world.build(wizard, "@open", "Search free");
+        world.build(wizard, "@open", "Search multi=HOME;#" + room);
+        world.build(wizard, "@action", "Search carried=me");
+        world.build(wizard, "@link", "Search carried=HOME");
+        assertEquals(List.of("***End of List***", "2 objects found."),
+                world.listObjects(wizard, "@find", "SEARCH {red|blue} apple=T=count"));
+        List<String> blue = world.listObjects(wizard, "@find", "Search [bg]*=T!D");
+        assertEquals(3, blue.size());
+        assertTrue(blue.getFirst().startsWith("Search blue apple("));
+        assertEquals("1 objects found.", world.listObjects(wizard, "@find", "path/?eedle=T=count").getLast());
+        assertEquals("1 objects found.", world.listObjects(wizard, "@find", "star\\*literal=T=count").getLast());
+        List<String> linked = world.listObjects(wizard, "@find", "Search=E!U=links");
+        assertEquals("3 objects found.", linked.getLast());
+        assertTrue(linked.stream().anyMatch(line -> line.startsWith("Search gate(") && line.contains("Search room(")));
+        assertTrue(linked.stream().anyMatch(line -> line.contains("*METALINKED*")));
+        assertTrue(linked.stream().anyMatch(line -> line.contains("*HOME*")));
+        List<String> unlinked = world.listObjects(wizard, "@find", "Search=EU=li");
+        assertEquals("1 objects found.", unlinked.getLast());
+        assertTrue(unlinked.getFirst().contains("*UNLINKED*"));
+        assertTrue(world.listObjects(wizard, "@find", "Search=FU=links").getFirst().endsWith("N/A"));
+        assertTrue(world.listObjects(wizard, "@find", "Search=F=owners").getFirst().contains("Wizard("));
+        assertTrue(world.listObjects(wizard, "@find", "Search=T=locations").getFirst().contains("Wizard("));
+        assertTrue(world.listObjects(wizard, "@find", "Wizard=P=owners").getFirst().endsWith("(account hidden)"));
+        assertEquals("1 objects found.", world.listObjects(wizard, "@find", "Search=RU=count").getLast());
+        world.build(wizard, "@link", "#" + room + "=#" + objectId("Garden"));
+        List<String> dropto = world.listObjects(wizard, "@find", "Search=R!U=links");
+        assertEquals("1 objects found.", dropto.getLast());
+        assertTrue(dropto.getFirst().contains("Garden("));
+        world.build(wizard, "@open", "Search account-link");
+        execute(admin, "INSERT INTO exit_links (exit_id, destination_id, link_order)"
+                + " SELECT '" + objectId("Search account-link") + "', id, 0 FROM objects WHERE dbref=3");
+        assertTrue(world.listObjects(wizard, "@find", "Search account-link=E=links")
+                .getFirst().endsWith("(account hidden)"));
+        assertSearchRejected(wizard, "@find", "[unclosed", "Invalid object-name pattern");
+    }
+
+    @Test
+    public void contentsIncludesRoomsAndActionsWhileEntrancesUsesExplicitLinksOnce() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        world.build(wizard, "@dig", "Search destination");
+        UUID target = objectId("Search destination");
+        world.build(wizard, "@dig", "Search child=#" + target);
+        world.build(wizard, "@dig", "Search dropto");
+        world.build(wizard, "@link", reference("Search dropto") + "=#" + target);
+        world.build(wizard, "@create", "Search homed");
+        world.build(wizard, "@link", "Search homed=#" + target);
+        world.build(wizard, "@link", "Explorer=#" + target);
+        world.build(wizard, "@open", "Search repeated=#" + target + ";#" + target);
+        world.build(wizard, "@open", "Search symbolic=HOME");
+        world.build(wizard, "@create", "Search contained");
+        world.build(wizard, "@create", "Search nested");
+        world.build(wizard, "@teleport", "Search nested=Search contained");
+        world.build(wizard, "@teleport", "Search contained=#" + target);
+        world.build(wizard, "@action", "Search attached=#" + target);
+        List<String> contents = world.listObjects(wizard, "@contents", "#" + target);
+        assertEquals("3 objects found.", contents.getLast());
+        assertTrue(contents.get(0).startsWith("Search contained("));
+        assertTrue(contents.get(1).startsWith("Search child("));
+        assertTrue(contents.get(2).startsWith("Search attached("));
+        assertEquals("1 objects found.", world.listObjects(wizard, "@contents", "#" + target + "=R=count").getLast());
+        List<String> entrances = world.listObjects(wizard, "@entrances", "#" + target);
+        assertEquals("4 objects found.", entrances.getLast());
+        for (String name : List.of("Search homed(", "Explorer(", "Search repeated(", "Search dropto(")) {
+            assertEquals(1, entrances.stream().filter(line -> line.startsWith(name)).count());
+        }
+        assertSearchRejected(explorer, "@contents", "#" + target, "Permission denied");
+        world.capabilityCommand(wizard, "objectgrant", "#" + target, "object.read_relationships Explorer");
+        assertSearchRejected(explorer, "@entrances", "#" + target, "Permission denied");
+        world.build(wizard, "@teleport", "#" + target);
+        assertEquals(contents, world.listObjects(wizard, "@contents", "=!P"));
+    }
+
+    @Test
+    public void searchFiltersAndColumnsCannotExposeUnreadableObjectMetadata() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        world.build(wizard, "@dig", "Search private target");
+        UUID target = objectId("Search private target");
+        world.build(wizard, "@chown", "#" + target + "=Explorer");
+        world.build(wizard, "@create", "Search private source");
+        UUID source = objectId("Search private source");
+        world.build(wizard, "@link", "#" + source + "=#" + target);
+        world.changeFlag(wizard, FlagCommand.parse("#" + source + "=DARK"));
+        String selection = "#" + target;
+        List<String> results = world.listObjects(explorer, "@entrances", selection);
+        assertEquals(3, results.size());
+        assertTrue(results.getFirst().matches("#[0-9]+"));
+        assertEquals("0 objects found.", world.listObjects(explorer, "@entrances", selection + "=T=count").getLast());
+        assertEquals("0 objects found.", world.listObjects(explorer, "@entrances", selection + "=D=count").getLast());
+        assertTrue(world.listObjects(explorer, "@entrances", selection + "==locations").getFirst().endsWith("(hidden)"));
+        assertTrue(world.listObjects(explorer, "@entrances", selection + "==links").getFirst().endsWith("(hidden)"));
+        world.capabilityCommand(wizard, "objectgrant", "#" + source, "object.read_identity Explorer");
+        assertEquals("1 objects found.", world.listObjects(explorer, "@entrances", selection + "=T=count").getLast());
+        assertEquals("0 objects found.", world.listObjects(explorer, "@entrances", selection + "=D=count").getLast());
+        world.capabilityCommand(wizard, "objectgrant", "#" + source, "object.read_flags Explorer");
+        assertEquals("1 objects found.", world.listObjects(explorer, "@entrances", selection + "=D=count").getLast());
+        assertEquals("0 objects found.", world.listObjects(explorer, "@entrances", selection + "=!U=count").getLast());
+        world.capabilityCommand(wizard, "objectgrant", "#" + source, "object.read_relationships Explorer");
+        assertEquals("1 objects found.", world.listObjects(explorer, "@entrances", selection + "=!U=count").getLast());
+    }
+
+    @Test(timeout = 120000)
+    public void objectSearchEnforcesExactDisplayLimitsWithoutTruncatingCounts() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID start = objectId("Start/Limbo");
+        execute(admin, """
+                WITH created AS (
+                    INSERT INTO objects (object_type, name, owner_id, location_id)
+                    SELECT 'THING', 'Search limit ' || i, '%s', '%s' FROM generate_series(1, 4096) i RETURNING id
+                ) INSERT INTO things (object_id, home_id) SELECT id, '%s' FROM created
+                """.formatted(wizard, wizard, start));
+        List<String> results = world.listObjects(wizard, "@owned", "=T");
+        assertEquals(4098, results.size());
+        assertEquals("4096 objects found.", results.getLast());
+        world.build(wizard, "@create", "One extra search result");
+        assertThrows(ObjectInformation.Limit.class, () -> world.listObjects(wizard, "@owned", "=T"));
+        assertEquals(List.of("***End of List***", "4097 objects found."),
+                world.listObjects(wizard, "@owned", "=T=count"));
+    }
+
+    @Test(timeout = 15000)
+    public void socketObjectSearchCommandsShareDispatchAndExplicitErrors() throws Exception {
+        loadFixture();
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), world);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (Throwable e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            for (String command : List.of("@find", "@owned", "@contents", "@entrances")) {
+                assertTrue(command(client, command).contains("Connect first"));
+            }
+            command(client, "connect Wizard ignored");
+            command(client, "@c Socket needle");
+            assertTrue(command(client, "@fi needle=T").contains("Socket needle("));
+            assertTrue(command(client, "@ow =T=co").contains("1 objects found."));
+            assertTrue(command(client, "@cont me=T=count").contains("1 objects found."));
+            assertTrue(command(client, "@ent here=E=co").contains("1 objects found."));
+            assertTrue(command(client, "@f").contains("Ambiguous command"));
+            assertTrue(command(client, "@find =1").contains("Unsupported search filter"));
+            assertTrue(command(client, "@find ==size").contains("Unsupported search output mode"));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
+    private void assertSearchRejected(UUID actor, String command, String argument, String message) {
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.listObjects(actor, command, argument))
+                .getMessage().contains(message));
+    }
+
+    @Test
     public void utilityListingsRespectContentsAndDestinationVisibility() throws Exception {
         loadFixture();
         UUID wizard = objectId("Wizard");

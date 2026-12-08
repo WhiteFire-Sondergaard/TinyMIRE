@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -14,6 +15,12 @@ final class PropertyTree {
     record Entry(String path, Value value, boolean directory) { }
     static final class LimitException extends IllegalArgumentException {
         LimitException() { super("Property query limit exceeded"); }
+    }
+
+    static Predicate<String> wildcardMatcher(String pattern, long workLimit) {
+        Pattern expression = compileSegment(pattern);
+        MatchBudget budget = new MatchBudget(workLimit);
+        return text -> expression.matcher(new BudgetSequence(text, budget)).matches();
     }
 
     private static final class Node {
