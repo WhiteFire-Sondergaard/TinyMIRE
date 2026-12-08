@@ -362,7 +362,7 @@ are legacy conventions. Explicit property grants can add narrowly scoped
 exceptions. Subtree deletion
 or clearing is denied atomically if any affected property is not writable.
 Listings filter inaccessible paths and counts. Room `look` intentionally
-displays `/_/desc` as a description without exposing it through direct
+displays `/_/de` as a description without exposing it through direct
 property access. JSON values are not separately filtered inside a visible
 property. Lua directory queries use the same filtering: an implicit directory
 is visible only through a readable descendant, and querying a specifically

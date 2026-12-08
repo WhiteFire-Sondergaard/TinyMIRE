@@ -371,7 +371,7 @@ final class ObjectExamination {
                 FROM objects o
                 LEFT JOIN objects owner ON owner.id=o.owner_id
                 LEFT JOIN objects location ON location.id=o.location_id
-                LEFT JOIN object_properties d ON d.object_id=o.id AND lower(d.prop_path)='/_/desc'
+                LEFT JOIN object_properties d ON d.object_id=o.id AND lower(d.prop_path)='/_/de'
                 LEFT JOIN personas p ON p.object_id=o.id
                 LEFT JOIN things t ON t.object_id=o.id
                 LEFT JOIN rooms r ON r.object_id=o.id
@@ -403,7 +403,7 @@ final class ObjectExamination {
                 output.add("Type: " + type + "  Flags: " + rows.getString(4));
                 output.add("UUID: " + object);
                 boolean canReadDescription = authorization.allowsProperty(
-                        connection, actor, object, "/_/desc", "read_property");
+                        connection, actor, object, "/_/de", "read_property");
                 if (canReadDescription && "STRING".equals(rows.getString(13))) {
                     output.add(rows.getString(14));
                 } else if (canReadDescription && rows.getString(13) != null) {

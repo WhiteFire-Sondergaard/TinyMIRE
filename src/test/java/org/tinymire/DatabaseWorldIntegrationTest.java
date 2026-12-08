@@ -95,7 +95,7 @@ public class DatabaseWorldIntegrationTest {
         assertFalse(authorization.allows(id, id, "delete"));
         execute(admin, """
             UPDATE object_properties SET prop_type='INTEGER', prop_text=NULL, prop_integer=1
-            WHERE prop_path='/_/desc' AND object_id=(SELECT id FROM objects WHERE dbref=1)
+            WHERE prop_path='/_/de' AND object_id=(SELECT id FROM objects WHERE dbref=1)
             """);
         try {
             world.look(actor());
@@ -5018,7 +5018,7 @@ public class DatabaseWorldIntegrationTest {
             assertTrue(command(client, "@set me=NOT_A_FLAG").contains("Invalid flag: Unknown flag."));
             assertTrue(command(client, "@reg #me here=room-test").contains("Property set."));
             assertTrue(command(client, "examine $room-test").contains("Start/Limbo"));
-            assertTrue(command(client, "@s here=Sample//Name/:  text:=  ").contains("Property set."));
+            assertTrue(command(client, "@se here=Sample//Name/:  text:=  ").contains("Property set."));
             assertTrue(command(client, "ex here=/sample/name").contains("str /Sample/Name:  text:=  \r\n"));
             assertTrue(command(client, "@propset here=int:/SAMPLE/name:0").contains("Property set."));
             assertTrue(command(client, "ex here=/sample/name").contains("int /Sample/Name:0"));
@@ -5066,13 +5066,70 @@ public class DatabaseWorldIntegrationTest {
             command(client, "@propset here=erase:/p%q");
             assertTrue(command(client, "ex here=/axb/**").contains("keep"));
             assertTrue(command(client, "ex here=/pZq/**").contains("keep"));
-            command(client, "@set here=/_/desc:");
-            command(client, "@set here=/_/DESC:Changed room");
+            command(client, "@set here=/_/de:");
+            command(client, "@set here=/_/DE:Changed room");
             assertTrue(command(client, "look").contains("Changed room"));
             assertTrue(command(client, "ex here").contains("Changed room"));
             command(client, "@set here=/@protected:value");
             assertTrue(command(client, "@set here=:clear").contains("All properties removed."));
             assertTrue(command(client, "ex here=/**").contains("0 properties listed."));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
+    @Test(timeout = 15000)
+    public void socketMessageSettersUsePropertyPermissionsAndSetSemantics() throws Exception {
+        loadFixture();
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), world);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (Throwable e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server); Socket wizard = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            readUntil(wizard, "Connect with: connect <persona> <password>\r\n");
+            assertTrue(command(client, "@describe me=text").contains("Connect first"));
+            command(client, "connect Explorer ignored");
+            command(wizard, "connect Wizard ignored");
+            String[][] setters = {
+                {"@describe", "de"}, {"@success", "sc"}, {"@osuccess", "osc"},
+                {"@fail", "fl"}, {"@ofail", "ofl"}, {"@drop", "dr"}, {"@odrop", "odr"}
+            };
+            for (String[] setter : setters) {
+                String verb = setter[0];
+                String path = "/_/" + setter[1];
+                assertTrue(verb, command(client, verb + " here=denied").contains("Permission denied."));
+                assertTrue(verb, command(client, verb + " me=  text:=  ").contains("Property set."));
+                assertTrue(verb, command(client, "ex me=" + path).contains("str " + path + ":  text:=  \r\n"));
+                assertTrue(verb, command(client, verb + " me").contains("Invalid property:"));
+                assertTrue(verb, command(client, verb + " =text").contains("Invalid property:"));
+                assertTrue(command(client, "@set me=" + path + "/child:child").contains("Property set."));
+                assertTrue(verb, command(client, verb + " me=").contains("Property tree removed."));
+                assertTrue(command(client, "ex me=" + path + "/**").contains("0 properties listed."));
+            }
+            assertTrue(command(client, "@s me=text").contains("Ambiguous command"));
+            assertTrue(command(client, "@d me=text").contains("Ambiguous command"));
+            assertTrue(command(client, "@o me=text").contains("Ambiguous command"));
+            assertTrue(command(client, "@SUCC me=^42").contains("Property set."));
+            assertTrue(command(client, "ex me=/_/sc").contains("int /_/sc:42"));
+            assertTrue(command(wizard, "@set here=/_/desc:Obsolete description").contains("Property set."));
+            assertTrue(command(wizard, "@des here=Changed room").contains("Property set."));
+            assertTrue(command(client, "look").contains("Changed room"));
+            assertFalse(command(client, "look").contains("Obsolete description"));
+            assertTrue(command(wizard, "ex here").contains("Changed room"));
+            assertFalse(command(wizard, "ex here").contains("Obsolete description"));
+            assertTrue(command(wizard, "@describe here=").contains("Property tree removed."));
+            assertFalse(command(client, "look").contains("Changed room"));
+            assertFalse(command(client, "look").contains("Obsolete description"));
         } finally {
             server.close();
             serverThread.join(3000);
@@ -5360,12 +5417,12 @@ public class DatabaseWorldIntegrationTest {
             assertTrue(command(client, "@dig Test").contains("Connect first"));
             command(client, "connect Explorer ignored");
             assertTrue(command(client, "help").contains("@teleport"));
-            assertTrue(command(client, "@d Den").contains("Room created:"));
+            assertTrue(command(client, "@di Den").contains("Room created:"));
             String room = reference("Den");
             assertTrue(command(client, "@c Token").contains("Thing created:"));
             assertTrue(command(client, "@act tap=Token").contains("Action created:"));
             assertTrue(command(client, "@att " + reference("tap") + "=here").contains("Action attached."));
-            assertTrue(command(client, "@o door;d=" + room).contains("Exit created:"));
+            assertTrue(command(client, "@op door;d=" + room).contains("Exit created:"));
             assertTrue(command(client, "go d").contains("Room: Den"));
             assertTrue(command(client, "@tel HOME").contains("Teleported."));
             assertTrue(command(client, "@un door").contains("Exit unlinked."));
@@ -5536,7 +5593,7 @@ public class DatabaseWorldIntegrationTest {
         assertTrue(root.contains("str /both/:parent value"));
         assertEquals("4 properties listed.", root.getLast());
 
-        assertEquals(List.of("str /_/desc:A quiet starting room with a path north.", "1 property listed."),
+        assertEquals(List.of("str /_/de:A quiet starting room with a path north.", "1 property listed."),
                 world.examine(actor(), "#1", "/_/"));
         assertEquals(List.of("dir /_prefs/:(no value)", "1 property listed."),
                 world.examine(actor(), "#1", "/_pref*"));

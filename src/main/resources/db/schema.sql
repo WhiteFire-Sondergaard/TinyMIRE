@@ -1120,7 +1120,7 @@ $$ LANGUAGE plpgsql;
 -- 6. Normalized Property Tree
 -- ============================================================================
 
--- Stores hierarchical MUCK properties (e.g., '/_/desc', '/_prefs/color', '/_/lock/basic').
+-- Stores hierarchical MUCK properties (e.g., '/_/de', '/_prefs/color', '/_/lock/basic').
 -- Normalized rows allow atomic single-property updates and fast cross-object property
 -- searches without rewriting large JSON documents.
 CREATE TABLE IF NOT EXISTS object_properties (

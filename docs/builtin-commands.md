@@ -35,6 +35,7 @@ aliases, and prefixes, even when a prefix is ambiguous.
 
 The current overridable built-ins are `help`, `look`, `go`, `say`, `pose`, and
 `examine`. The protected built-ins are `connect`, `@set`, `@propset`,
+`@describe`, `@success`, `@osuccess`, `@fail`, `@ofail`, `@drop`, `@odrop`,
 `@action`, `@create`, `@dig`, `@open`, `@link`, `@unlink`, `@teleport`,
 `@attach`, `@program`, `@capability`, `@register`, and `quit`. For maintainers, this policy
 is declared by the `overridable` value in the command table in
@@ -57,6 +58,13 @@ multiword exit names. `go <exit>` remains available without an override grant.
 | `examine [<object>][=<properties>]` | After connecting |
 | `@set <object>=<property>:<value>` | After connecting |
 | `@propset <object>=<type>:<property>:<value>` | After connecting |
+| `@describe <object>=<message>` | After connecting |
+| `@success <object>=<message>` | After connecting |
+| `@osuccess <object>=<message>` | After connecting |
+| `@fail <object>=<message>` | After connecting |
+| `@ofail <object>=<message>` | After connecting |
+| `@drop <object>=<message>` | After connecting |
+| `@odrop <object>=<message>` | After connecting |
 | `@action <name>[;<alias>...]=<source>` | After connecting |
 | `@create <name>` | After connecting |
 | `@dig <name>[=<parent>]` | After connecting |
@@ -105,7 +113,7 @@ look
 ```
 
 Displays the persona, current room, its description, and its exits. Room
-descriptions come from the `STRING` property `/_/desc`; MPI and scripts are
+descriptions come from the `STRING` property `/_/de`; MPI and scripts are
 not evaluated.
 
 ## `go`
@@ -200,7 +208,7 @@ examine me
 examine north
 examine #1
 examine here=/
-examine here=/_/desc
+examine here=/_/de
 examine here=/_/*
 examine here=/_/**
 ```
@@ -244,12 +252,12 @@ use type prefixes; newer property types use prototype-specific prefixes.
 Property listings omit paths the caller cannot read; their counts include
 only visible entries. See [property access](security.md#property-access).
 Room `look` separately displays the room description even though its
-`/_/desc` property is private.
+`/_/de` property is private.
 
 ## `@set`
 
 ```text
-@set here=/_/desc:A quiet room.
+@set here=/_/de:A quiet room.
 @set me=score:^42
 @set me=score:^0
 @set me=notes:
@@ -278,6 +286,44 @@ suppresses wizard-derived permissions. WIZARD applies to personas and scripts;
 on a script it is only an opt-in gate for eligible invoker-mode wizard
 execution, not a grant of authority. BUILDER and QUELL apply only to
 personas. A wizard cannot clear their own WIZARD flag.
+
+## Message setters
+
+```text
+@describe here=A quiet room.
+@success north=You head north.
+@osuccess north=heads north.
+@fail north=You cannot go that way.
+@ofail north=cannot go that way.
+@drop north=You arrive.
+@odrop north=arrives.
+```
+
+These are shortcuts for `@set <object>=<property>:<message>`:
+
+| Command | Property |
+| --- | --- |
+| `@describe` | `/_/de` |
+| `@success` | `/_/sc` |
+| `@osuccess` | `/_/osc` |
+| `@fail` | `/_/fl` |
+| `@ofail` | `/_/ofl` |
+| `@drop` | `/_/dr` |
+| `@odrop` | `/_/odr` |
+
+Object matching, permissions, value handling, and subtree deletion are the
+same as `@set`. Text after `=` is preserved, including spaces, colons, and
+additional equals signs. An empty message deletes the property and its
+descendants; `^42` stores an integer, just as with `@set`.
+Only descriptions are currently displayed; the other messages are stored
+but not evaluated during movement. MPI and scripts are not evaluated.
+
+Descriptions use `/_/de`, not the former `/_/desc`. Existing disposable
+worlds must move descriptions to the corrected property explicitly; there is
+no fallback to or automatic rename of the old property.
+
+The new commands make `@s`, `@d`, and `@o` ambiguous. Use `@se`, `@di`, and
+`@op` to abbreviate `@set`, `@dig`, and `@open`, respectively.
 
 ## `@propset`
 

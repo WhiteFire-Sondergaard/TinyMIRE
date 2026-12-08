@@ -7,6 +7,20 @@ import org.junit.Test;
 
 public class PropertyCommandTest {
     @Test
+    public void messageShortcutsUseSetSemanticsAndPreserveTheEntireValue() {
+        assertEquals(PropertyCommand.parse("here=/_/de:  text:=  ", false),
+                PropertyCommand.parseMessage("here=  text:=  ", "/_/de"));
+        assertEquals(PropertyCommand.parse("me=/_/sc:^42", false),
+                PropertyCommand.parseMessage("me=^42", "/_/sc"));
+        assertEquals(PropertyCommand.Operation.DELETE,
+                PropertyCommand.parseMessage("me=", "/_/fl").operation());
+        for (String invalid : new String[] {"", "here", "=text", "  =text"}) {
+            assertThrows(invalid, IllegalArgumentException.class,
+                    () -> PropertyCommand.parseMessage(invalid, "/_/de"));
+        }
+    }
+
+    @Test
     public void parsesLegacyAndTypedFormsWithoutTrimmingValues() {
         assertEquals(new PropertyCommand("here", "/Folder/Name", PropertyCommand.Operation.SET,
                 PropertyCommand.Type.STRING, "  text:=  "),

@@ -188,7 +188,7 @@ examine me
 examine north
 examine #1
 examine here=/
-examine here=/_/desc
+examine here=/_/de
 examine here=/_/*
 examine here=/_/**
 ```
@@ -241,7 +241,7 @@ accept arguments, including after multiword names; see the
 Single links to rooms and `HOME` links to the persona's home room work.
 Active personas can also invoke a single JavaScript or enabled Lua script destination.
 Unlinked, multiple-destination, other non-room, and ambiguous exits are rejected.
-Descriptions are read as `STRING` properties from `/_/desc`; MPI and scripts
+Descriptions are read as `STRING` properties from `/_/de`; MPI and scripts
 are not evaluated. jCasbin is called through a small server interface, but
 the prototype policy permits every `look`, `move`, and `examine`: it does **not** enforce
 locks, zone restrictions, blocking, events, arrival/departure messages,

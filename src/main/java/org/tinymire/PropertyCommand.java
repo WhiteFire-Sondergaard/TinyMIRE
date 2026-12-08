@@ -7,6 +7,14 @@ record PropertyCommand(String target, String path, Operation operation, Type typ
     enum Operation { SET, DELETE, DELETE_VALUE, CLEAR }
     enum Type { STRING, INTEGER, FLOAT, BOOLEAN, REFERENCE, ARRAY, DICTIONARY }
 
+    static PropertyCommand parseMessage(String argument, String path) {
+        int equals = argument.indexOf('=');
+        if (equals < 0) {
+            throw new IllegalArgumentException("Specify an object and '='.");
+        }
+        return parse(argument.substring(0, equals + 1) + path + ":" + argument.substring(equals + 1), false);
+    }
+
     static PropertyCommand parse(String argument, boolean typed) {
         int equals = argument.indexOf('=');
         if (equals < 0 || argument.substring(0, equals).trim().isEmpty()) {

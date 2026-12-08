@@ -1329,7 +1329,7 @@ final class DatabaseWorld implements World {
                     FROM objects player
                     JOIN objects room ON room.id = player.location_id AND room.object_type = 'ROOM'
                     LEFT JOIN object_properties description
-                        ON description.object_id = room.id AND lower(description.prop_path) = '/_/desc'
+                        ON description.object_id = room.id AND lower(description.prop_path) = '/_/de'
                     WHERE player.id = ?
                     """)) {
                 statement.setObject(1, actor);

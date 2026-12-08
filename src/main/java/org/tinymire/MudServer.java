@@ -40,6 +40,13 @@ final class MudServer implements Closeable {
             new CommandMatcher.Command("examine", false, List.of("@examine", "@ex"), true),
             new CommandMatcher.Command("@set", false, List.of()),
             new CommandMatcher.Command("@propset", false, List.of()),
+            new CommandMatcher.Command("@describe", false, List.of()),
+            new CommandMatcher.Command("@success", false, List.of()),
+            new CommandMatcher.Command("@osuccess", false, List.of()),
+            new CommandMatcher.Command("@fail", false, List.of()),
+            new CommandMatcher.Command("@ofail", false, List.of()),
+            new CommandMatcher.Command("@drop", false, List.of()),
+            new CommandMatcher.Command("@odrop", false, List.of()),
             new CommandMatcher.Command("@action", false, List.of()),
             new CommandMatcher.Command("@create", false, List.of("@c")),
             new CommandMatcher.Command("@dig", false, List.of()),
@@ -324,7 +331,8 @@ final class MudServer implements Closeable {
                 player.sendLine(player.actor == null
                         ? "Commands: help, connect <persona> <password>, quit"
                         : "Commands: help, look, go, say, pose, examine, @set, @propset, @action, @create, @dig, "
-                                + "@open, @link, @unlink, @teleport, @attach, @program, @capability, @register, quit");
+                                + "@open, @link, @unlink, @teleport, @attach, @program, @capability, @register, "
+                                + "@describe, @success, @osuccess, @fail, @ofail, @drop, @odrop, quit");
                 break;
             case "connect":
                 connect(player, argument);
@@ -348,7 +356,28 @@ final class MudServer implements Closeable {
                 break;
             case "@set":
             case "@propset":
-                changeProperty(player, rawArgument, match.command().equals("@propset"));
+                changeProperty(player, rawArgument, match.command().equals("@propset"), null);
+                break;
+            case "@describe":
+                changeProperty(player, rawArgument, false, "/_/de");
+                break;
+            case "@success":
+                changeProperty(player, rawArgument, false, "/_/sc");
+                break;
+            case "@osuccess":
+                changeProperty(player, rawArgument, false, "/_/osc");
+                break;
+            case "@fail":
+                changeProperty(player, rawArgument, false, "/_/fl");
+                break;
+            case "@ofail":
+                changeProperty(player, rawArgument, false, "/_/ofl");
+                break;
+            case "@drop":
+                changeProperty(player, rawArgument, false, "/_/dr");
+                break;
+            case "@odrop":
+                changeProperty(player, rawArgument, false, "/_/odr");
                 break;
             case "@action":
             case "@create":
@@ -408,9 +437,9 @@ final class MudServer implements Closeable {
         }
     }
 
-    private void changeProperty(Player player, String argument, boolean typed) throws IOException {
+    private void changeProperty(Player player, String argument, boolean typed, String messagePath) throws IOException {
         int equals = argument.indexOf('=');
-        boolean flag = !typed && equals >= 0 && argument.indexOf(':', equals + 1) < 0;
+        boolean flag = messagePath == null && !typed && equals >= 0 && argument.indexOf(':', equals + 1) < 0;
         try {
             if (flag) {
                 FlagCommand command = FlagCommand.parse(argument);
@@ -424,7 +453,9 @@ final class MudServer implements Closeable {
                     player.sendLine(safeText(world.changeFlag(player.actor, command)));
                 }
             } else {
-                PropertyCommand command = PropertyCommand.parse(argument, typed);
+                PropertyCommand command = messagePath == null
+                        ? PropertyCommand.parse(argument, typed)
+                        : PropertyCommand.parseMessage(argument, messagePath);
                 player.sendLine(safeText(world.changeProperty(player.actor, command)));
             }
         } catch (IllegalArgumentException e) {
