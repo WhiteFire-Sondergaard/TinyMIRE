@@ -33,8 +33,9 @@ an exit named `south;s` without a grant, while `s` still abbreviates `say`
 when no exit matches. Protected built-ins reserve their exact names, explicit
 aliases, and prefixes, even when a prefix is ambiguous.
 
-The current overridable built-ins are `help`, `look`, `go`, `say`, `pose`, and
-`examine`. The protected built-ins are `connect`, `@set`, `@propset`,
+The current overridable built-ins are `help`, `look`, `go`, `say`, `pose`,
+`examine`, and `inventory`. The protected built-ins are `connect`, `@exits`,
+`@name`, `@chown`, `@set`, `@propset`,
 `@describe`, `@success`, `@osuccess`, `@fail`, `@ofail`, `@drop`, `@odrop`,
 `@action`, `@create`, `@dig`, `@open`, `@link`, `@unlink`, `@teleport`,
 `@attach`, `@program`, `@capability`, `@register`, and `quit`. For maintainers, this policy
@@ -56,6 +57,10 @@ multiword exit names. `go <exit>` remains available without an override grant.
 | `say <text>` | After connecting |
 | `pose <text>` | After connecting |
 | `examine [<object>][=<properties>]` | After connecting |
+| `inventory` | After connecting |
+| `@exits [<object>]` | After connecting |
+| `@name <object>=<name>` | After connecting |
+| `@chown <object>[=<player>]` | After connecting; unquelled WIZARD only |
 | `@set <object>=<property>:<value>` | After connecting |
 | `@propset <object>=<type>:<property>:<value>` | After connecting |
 | `@describe <object>=<message>` | After connecting |
@@ -253,6 +258,82 @@ Property listings omit paths the caller cannot read; their counts include
 only visible entries. See [property access](security.md#property-access).
 Room `look` separately displays the room description even though its
 `/_/de` property is private.
+
+## `inventory`
+
+```text
+inventory
+inv
+i
+```
+
+Lists objects directly carried by the selected persona, newest arrivals first.
+Attached exits/actions, room children, and USER accounts are excluded. Objects
+inside carried containers are not expanded. An empty inventory is reported
+explicitly. This command does not accept arguments.
+
+## `@exits`
+
+```text
+@exits
+@exits here
+@exits me
+@exits Box
+```
+
+Lists exits/actions directly attached to the selected object, newest arrivals
+first, with each exit's destinations in link order. Omitting the object selects
+the current room. Inherited environment exits are not included. `HOME` and
+unlinked exits are shown explicitly.
+
+The existing object-information visibility rules apply. Listing exits requires
+control, a relationship-read grant on the source, or the current room.
+Destinations require control of or a relationship-read grant on each exit;
+otherwise `Destination: (hidden)` is shown, even if the exit is unlinked.
+Names and flags use the same visibility-aware display as `examine`.
+Inventory and exit listings fail explicitly above 4,096 result lines
+(excluding the heading), and normal response-output limits still apply.
+
+`@e` is now ambiguous between `@examine` and `@exits`. The explicit alias
+`@ex` still means `examine`; use `@exi` to abbreviate `@exits`.
+
+## `@name`
+
+```text
+@name Box=Wooden box
+@name north=archway;arch
+```
+
+Renames a controlled object without changing its identity, location, owner,
+properties, or links. Unquelled wizards may rename other people's objects.
+USER accounts and personas cannot be renamed, including by wizards.
+Names use the same validation as building commands, including validation of
+each semicolon-separated exit alias. Renaming an exit replaces all its aliases.
+
+## `@chown`
+
+```text
+@chown Box
+@chown Box=Explorer
+@chown Box=*Explorer
+@chown Box=#7
+```
+
+Only unquelled wizards may change ownership, including on their own objects.
+Omitting `=<player>` selects the invoking wizard; an explicitly empty owner is
+an error. A new owner must be an active persona with an active USER account.
+Bare player names match globally and case-insensitively; persona references,
+registrations, `*name`, and `me` are also accepted. GROUP and USER recipients
+are not supported.
+
+ROOM, THING, EXIT, SCRIPT, and GROUP targets are supported; USER and PERSONA
+targets are not. Ownership changes preserve location, homes, and links, but
+run the existing transfer rules: affected property grants and delegations are
+revoked, registration environment approval is removed, script library/invoker
+approvals are revoked, and transferred exits reset to script-owner authority.
+A transferred script loses WIZARD when its new owner is not a wizard.
+Grant revocations are audited with the invoking wizard as the actor.
+Non-wizard transfer permissions remain unresolved.
 
 ## `@set`
 

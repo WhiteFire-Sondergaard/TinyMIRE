@@ -345,6 +345,28 @@ final class DatabaseWorld implements World {
     }
 
     @Override
+    public List<String> listObjects(UUID actor, String command, String argument) throws SQLException {
+        try (Connection connection = database.connect()) {
+            connection.setAutoCommit(false);
+            try {
+                lockAuthorization(connection);
+                requirePersona(connection, actor, false);
+                List<String> result = ObjectExamination.listObjects(connection, actor, command, argument,
+                        authorization);
+                connection.commit();
+                return result;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        }
+    }
+
+    @Override
     public String changeProperty(UUID actor, PropertyCommand command) throws SQLException {
         try (Connection connection = database.connect()) {
             connection.setAutoCommit(false);

@@ -38,6 +38,10 @@ final class MudServer implements Closeable {
             new CommandMatcher.Command("say", false, List.of(), true),
             new CommandMatcher.Command("pose", false, List.of(), true),
             new CommandMatcher.Command("examine", false, List.of("@examine", "@ex"), true),
+            new CommandMatcher.Command("inventory", false, List.of(), true),
+            new CommandMatcher.Command("@exits", false, List.of()),
+            new CommandMatcher.Command("@name", false, List.of()),
+            new CommandMatcher.Command("@chown", false, List.of()),
             new CommandMatcher.Command("@set", false, List.of()),
             new CommandMatcher.Command("@propset", false, List.of()),
             new CommandMatcher.Command("@describe", false, List.of()),
@@ -330,7 +334,8 @@ final class MudServer implements Closeable {
             case "help":
                 player.sendLine(player.actor == null
                         ? "Commands: help, connect <persona> <password>, quit"
-                        : "Commands: help, look, go, say, pose, examine, @set, @propset, @action, @create, @dig, "
+                        : "Commands: help, look, go, say, pose, examine, inventory, @exits, @name, @chown, "
+                                + "@set, @propset, @action, @create, @dig, "
                                 + "@open, @link, @unlink, @teleport, @attach, @program, @capability, @register, "
                                 + "@describe, @success, @osuccess, @fail, @ofail, @drop, @odrop, quit");
                 break;
@@ -353,6 +358,10 @@ final class MudServer implements Closeable {
                 break;
             case "examine":
                 examine(player, argument);
+                break;
+            case "inventory":
+            case "@exits":
+                listObjects(player, match.command(), argument);
                 break;
             case "@set":
             case "@propset":
@@ -387,6 +396,8 @@ final class MudServer implements Closeable {
             case "@unlink":
             case "@teleport":
             case "@attach":
+            case "@name":
+            case "@chown":
                 build(player, match.command(), argument);
                 break;
             case "@program":
@@ -688,6 +699,20 @@ final class MudServer implements Closeable {
             LOG.log(Level.WARNING, "Unable to look in experimental world", e);
             criticalAlerts.databaseFailure();
             player.sendLine("Unable to load the room; see server log.");
+        }
+    }
+
+    private void listObjects(Player player, String command, String argument) throws IOException {
+        try {
+            for (String line : world.listObjects(player.actor, command, argument)) {
+                player.sendLine(safeText(line));
+            }
+        } catch (IllegalArgumentException e) {
+            player.sendLine("Unable to list objects: " + safeText(e.getMessage()));
+        } catch (SQLException e) {
+            LOG.log(Level.WARNING, "Unable to list world objects", e);
+            criticalAlerts.databaseFailure();
+            player.sendLine("Unable to list objects; see server log.");
         }
     }
 

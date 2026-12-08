@@ -418,7 +418,9 @@ them; no such protection is currently wired into the starter.
   authorization policy, event system, or script lifecycle exists.
 - The prototype checks persona and owner activity during selection and world
   commands, but deactivation does not disconnect sessions, stop work, or
-  notify users. Authorization of transfer and recycling is not implemented.
+  notify users. The `@chown` command authorizes individual world-object and
+  group transfers for unquelled wizards only, with active persona recipients;
+  non-wizard transfer permissions and recycling authorization are not implemented.
 - Stored functions do not inspect or repair references inside JSON.
   Dedicated reference properties remain dangling when their target is recycled.
 - Foreign keys do not provide all desired locality, home, type, cycle, or

@@ -49,13 +49,17 @@ final class PropertyGrants {
         }
     }
 
-    static List<String> command(Connection connection, UUID actor, String option, String targetText, String argument,
-            WorldAuthorization authorization) throws SQLException {
+    static void setActor(Connection connection, UUID actor) throws SQLException {
         try (PreparedStatement audit = connection.prepareStatement(
                 "SELECT set_config('tinymire.property_grant_actor', ?, true)")) {
             audit.setString(1, actor.toString());
             audit.execute();
         }
+    }
+
+    static List<String> command(Connection connection, UUID actor, String option, String targetText, String argument,
+            WorldAuthorization authorization) throws SQLException {
+        setActor(connection, actor);
         return switch (option) {
             case "propgrant" -> grant(connection, actor, targetText, argument, authorization);
             case "proprevoke" -> revoke(connection, actor, targetText, argument, authorization);

@@ -11,7 +11,11 @@ import java.util.UUID;
 final class ObjectInformation {
     static final int MAX_RESULTS = 4096;
     static final int MAX_BYTES = 256 * 1024;
-    static final class Limit extends IllegalArgumentException { }
+    static final class Limit extends IllegalArgumentException {
+        Limit() {
+            super("Object information limit exceeded.");
+        }
+    }
 
     enum Operation {
         NAME, TYPE, DBREF, OWNER, LOCATION, CONTENTS, EXITS, FLAGS, DESTINATIONS, HOME, DROP_TO, UNPARSE
@@ -132,8 +136,16 @@ final class ObjectInformation {
                 || grant("object.read_relationships", target.id()));
     }
 
+    boolean canCollection(UUID id, boolean contents) throws SQLException {
+        return canCollection(object(id), contents);
+    }
+
+    boolean canRelationships(UUID id) throws SQLException {
+        return controls(id) || grant("object.read_relationships", id);
+    }
+
     private void requireRelationships(ObjectData target) throws SQLException {
-        if (!controls(target.id()) && !grant("object.read_relationships", target.id())) {
+        if (!canRelationships(target.id())) {
             throw new ScriptPermissionException("Object access denied.");
         }
     }

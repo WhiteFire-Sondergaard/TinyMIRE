@@ -57,6 +57,7 @@ interface World {
         return move(actor, name, requireBuiltinOverride, input);
     }
     List<String> examine(UUID actor, String target, String pattern) throws SQLException;
+    List<String> listObjects(UUID actor, String command, String argument) throws SQLException;
     String changeProperty(UUID actor, PropertyCommand command) throws SQLException;
     String changeFlag(UUID actor, FlagCommand command) throws SQLException;
     String build(UUID actor, String command, String argument) throws SQLException;

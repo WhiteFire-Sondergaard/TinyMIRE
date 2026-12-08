@@ -52,8 +52,65 @@ final class Building {
             }
             case "@attach" -> attach(connection, actor, first, second, authorization);
             case "@teleport" -> teleport(connection, actor, first, second, parts.length == 2, authorization);
+            case "@name" -> {
+                if (parts.length != 2) throw new IllegalArgumentException("Use @name <object>=<name>.");
+                yield rename(connection, actor, first, second, authorization);
+            }
+            case "@chown" -> chown(connection, actor, first,
+                    parts.length == 1 ? "me" : required(second, "Specify a new owner."), authorization);
             default -> throw new IllegalArgumentException("Unknown building command.");
         };
+    }
+
+    private static String rename(Connection connection, UUID actor, String name, String replacement,
+            WorldAuthorization authorization) throws SQLException {
+        ObjectInfo target = resolve(connection, actor, required(name, "Specify an object to rename."),
+                World.ObjectType.values());
+        if (target.type().equals("PERSONA")) {
+            throw new IllegalArgumentException("Renaming personas is not supported.");
+        }
+        authorize(connection, authorization, actor, target.id(), "rename");
+        replacement = validName(replacement, target.type().equals("EXIT"));
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE objects SET name=?, updated_at=clock_timestamp() WHERE id=?")) {
+            update.setString(1, replacement);
+            update.setObject(2, target.id());
+            if (update.executeUpdate() != 1) throw new SQLException("Rename target no longer exists");
+        }
+        return "Name set.";
+    }
+
+    private static String chown(Connection connection, UUID actor, String name, String ownerName,
+            WorldAuthorization authorization) throws SQLException {
+        authorize(connection, authorization, actor, actor, "chown");
+        ObjectInfo target = resolve(connection, actor, required(name, "Specify an object to change ownership."),
+                World.ObjectType.ROOM, World.ObjectType.THING, World.ObjectType.EXIT,
+                World.ObjectType.SCRIPT, World.ObjectType.GROUP);
+        String selector = ownerName.equalsIgnoreCase("me") || ownerName.equalsIgnoreCase("here")
+                || ownerName.startsWith("#") || ownerName.startsWith("$") || ownerName.startsWith("*")
+                ? ownerName : "*" + ownerName;
+        ObjectInfo owner = resolve(connection, actor, selector, World.ObjectType.PERSONA);
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT 1 FROM personas p JOIN objects o ON o.id=p.object_id
+                JOIN users u ON u.object_id=o.owner_id
+                WHERE p.object_id=? AND p.is_active AND u.is_active
+                """)) {
+            query.setObject(1, owner.id());
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) {
+                    throw new IllegalArgumentException("The new owner must be an active persona with an active account.");
+                }
+            }
+        }
+        CapabilityAudit.setActor(connection, actor);
+        PropertyGrants.setActor(connection, actor);
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE objects SET owner_id=?, updated_at=clock_timestamp() WHERE id=?")) {
+            update.setObject(1, owner.id());
+            update.setObject(2, target.id());
+            if (update.executeUpdate() != 1) throw new SQLException("Ownership target no longer exists");
+        }
+        return "Owner changed.";
     }
 
     private static String dig(Connection connection, UUID actor, String name, String parentName,

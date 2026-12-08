@@ -125,6 +125,13 @@ transaction strategy. Failure to obtain required facts should not become a
 grant. Direct database access must be appropriately restricted, since SQL
 operations do not check in-world permissions.
 
+The `@name` built-in requires object control (or unquelled wizard authority)
+and excludes USER accounts and personas. `@chown` is restricted to unquelled
+wizards, excludes USER/PERSONA targets, and accepts only active persona owners
+with active accounts. It uses the same transaction locks as grant mutations
+and invokes the existing ownership-transfer revocation and authority-reset
+triggers. It does not expose a non-wizard transfer permission.
+
 ### Object-information visibility
 
 **Current experimental behavior:** The following matrix summarizes
@@ -132,6 +139,10 @@ the Lua object-information reads. Columns describe the object being
 queried; situations can overlap, and an applicable grant can add access.
 See [extension object information](extensions.md#object-information-read-policy)
 and the [Lua guide](user/lua.md#object-information) for operations and limits.
+The `inventory` and `@exits` built-ins use these same visibility checks.
+`@exits` marks destinations hidden unless the caller controls the exit or
+has its `object.read_relationships` grant; permission to list a room's exits
+alone does not reveal their destinations.
 
 | Attribute | Controlled object | Local, uncontrolled | Inside controlled container | Target of controlled object's link | Other remote object |
 |---|---|---|---|---|---|

@@ -64,11 +64,11 @@ final class DatabaseAuthorization implements WorldAuthorization {
         enforcer.addPolicy("invoke_script", "*", "active");
         for (String action : List.of("property.read.owner", "property.write.owner", "flag.ordinary",
                 "create_exit", "link", "unlink", "teleport", "attach", "read_script", "edit_script",
-                "publish_script", "drop_script_revision")) {
+                "publish_script", "drop_script_revision", "rename")) {
             enforcer.addPolicy(action, "*", "wizard");
             enforcer.addPolicy(action, "*", "owner");
         }
-        for (String action : List.of("property.read.hidden", "property.write.hidden", "flag.privileged")) {
+        for (String action : List.of("property.read.hidden", "property.write.hidden", "flag.privileged", "chown")) {
             enforcer.addPolicy(action, "*", "wizard");
         }
         for (String action : List.of("property.read.public", "property.read.owner", "property.read.hidden",

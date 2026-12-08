@@ -4946,7 +4946,8 @@ public class DatabaseWorldIntegrationTest {
                 assertTrue(command(client, "connect Wizard ignored").contains("Already connected"));
                 assertTrue(command(client, "examine here").contains("Owner: Wizard"));
                 assertTrue(command(client, "ex here").contains("Owner: Wizard"));
-                assertTrue(command(client, "@e here").contains("Owner: Wizard"));
+                assertTrue(command(client, "@e here").contains("Ambiguous command"));
+                assertTrue(command(client, "@ex here").contains("Owner: Wizard"));
                 assertTrue(command(client, "examine #1RAL").contains("Owner: Wizard"));
                 assertTrue(command(client, "examine #" + roomId).contains("Owner: Wizard"));
                 assertTrue(command(client, "examine north").contains("Owner: Wizard"));
@@ -5275,6 +5276,178 @@ public class DatabaseWorldIntegrationTest {
         assertEquals(List.of("/foo:set_property", "/foo:delete_property_tree",
                 ":clear_properties", "/foo:delete_property_value"), requests);
         assertEquals(List.of("Owner: Wizard"), world.examine(actor, "here", "/foo/**"));
+    }
+
+    @Test
+    public void utilityListingsRespectContentsAndDestinationVisibility() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID garden = objectId("Garden");
+        UUID south = objectId("south");
+        assertEquals(List.of("You aren't carrying anything."), world.listObjects(wizard, "inventory", ""));
+        world.build(wizard, "@create", "Older item");
+        world.build(wizard, "@create", "Newer item");
+        world.build(wizard, "@create", "Nested item");
+        world.build(wizard, "@teleport", "Nested item=Newer item");
+        world.build(wizard, "@action", "gesture=me");
+        world.build(wizard, "@link", "gesture=HOME");
+        List<String> inventory = world.listObjects(wizard, "inventory", "");
+        assertEquals(3, inventory.size());
+        assertEquals("You are carrying:", inventory.getFirst());
+        assertTrue(inventory.get(1).startsWith("Newer item("));
+        assertTrue(inventory.get(2).startsWith("Older item("));
+        assertEquals(List.of("Exits:", "north", "Destination: (hidden)"),
+                world.listObjects(explorer, "@exits", ""));
+        assertEquals(List.of("Permission denied."), world.listObjects(explorer, "@exits", "#" + garden));
+        world.capabilityCommand(wizard, "objectgrant", "#" + garden, "object.read_relationships Explorer");
+        assertEquals("Destination: (hidden)", world.listObjects(explorer, "@exits", "#" + garden).getLast());
+        world.capabilityCommand(wizard, "objectgrant", "#" + south, "object.read_relationships Explorer");
+        assertTrue(world.listObjects(explorer, "@exits", "#" + garden).getLast().startsWith("Destination: Start/Limbo"));
+        assertEquals("*HOME*", world.listObjects(wizard, "@exits", "me").getLast().substring("Destination: ".length()));
+        assertEquals(List.of("No exits."), world.listObjects(wizard, "@exits", "Newer item"));
+        world.build(wizard, "@open", "unlinked");
+        world.build(wizard, "@open", "multiple=HOME;#" + garden);
+        List<String> exits = world.listObjects(wizard, "@exits", "");
+        assertTrue(exits.contains("Destination: (unlinked)"));
+        assertTrue(exits.contains("Destination: *HOME*"));
+        assertTrue(exits.stream().anyMatch(line -> line.startsWith("Destination: Garden(")));
+        assertEquals(List.of("I don't see that here."), world.listObjects(wizard, "@exits", "#999999"));
+        assertThrows(IllegalArgumentException.class, () -> world.listObjects(wizard, "inventory", "here"));
+    }
+
+    @Test
+    public void renamingRequiresControlAndPreservesObjectIdentityAndExitAliases() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        world.capabilityCommand(wizard, "grant", "Explorer", "build.create global");
+        world.build(explorer, "@create", "Original item");
+        UUID item = objectId("Original item");
+        assertEquals("Name set.", world.build(explorer, "@name", "Original item=Renamed item"));
+        assertEquals(item, objectId("Renamed item"));
+        assertBuildRejected(explorer, "@name", "north=stolen", "Permission denied");
+        assertBuildRejected(wizard, "@name", "me=RenamedWizard", "Renaming personas is not supported");
+        assertBuildRejected(wizard, "@name", "#3=RenamedUser", "I don't see that here");
+        for (String invalid : List.of("here", "#bad", "Bad !word", "", "a=b")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> world.build(explorer, "@name", "#" + item + "=" + invalid));
+        }
+        assertEquals(item, objectId("Renamed item"));
+        UUID north = objectId("north");
+        assertBuildRejected(wizard, "@name", "north=gate;;g", "Invalid object name");
+        assertEquals("Name set.", world.build(wizard, "@name", "north=gate;g"));
+        assertEquals(north, objectId("gate;g"));
+        assertEquals(World.MoveResult.MOVED, world.move(explorer, "g").result());
+        assertEquals("Garden", world.look(explorer).name());
+    }
+
+    @Test
+    public void chownIsWizardOnlyAndRevokesTransferSensitiveAuthority() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID script = publishJavaScript("Transfer script", wizard, wizard, "").frame().revision().script();
+        world.changeFlag(wizard, FlagCommand.parse("#" + script + "=WIZARD"));
+        world.capabilityCommand(wizard, "objectgrant", "#" + script, "script.approved_library *");
+        world.capabilityCommand(wizard, "objectgrant", "#" + script, "script.invoker_allowed *");
+        world.build(wizard, "@open", "transfer-exit=#" + script);
+        UUID exit = objectId("transfer-exit");
+        world.scriptCommand(wizard, "authority", "#" + exit, "invoker");
+        world.capabilityCommand(wizard, "propgrant", "#" + script, "read Explorer exact /public");
+        assertBuildRejected(explorer, "@chown", "#" + script, "Permission denied");
+        world.capabilityCommand(wizard, "grant", "Explorer", "grant.manage global");
+        assertBuildRejected(explorer, "@chown", "#" + script, "Permission denied");
+        world.changeFlag(wizard, FlagCommand.parse("me=QUELL"));
+        assertBuildRejected(wizard, "@chown", "#" + script, "Permission denied");
+        world.changeFlag(wizard, FlagCommand.parse("me=!QUELL"));
+        for (String invalid : List.of("#" + script + "=", "#" + script + "=#3", "me=Explorer",
+                "#" + script + "=here")) {
+            assertThrows(IllegalArgumentException.class, () -> world.build(wizard, "@chown", invalid));
+        }
+        execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
+        assertBuildRejected(wizard, "@chown", "#" + script + "=Explorer", "active persona");
+        execute(admin, "UPDATE personas SET is_active=true WHERE object_id='" + explorer + "'");
+        execute(admin, "UPDATE users SET is_active=false WHERE object_id=(SELECT owner_id FROM objects WHERE id='"
+                + explorer + "')");
+        assertBuildRejected(wizard, "@chown", "#" + script + "=Explorer", "active account");
+        execute(admin, "UPDATE users SET is_active=true WHERE object_id=(SELECT owner_id FROM objects WHERE id='"
+                + explorer + "')");
+        assertEquals("Owner changed.", world.build(wizard, "@chown", "#" + script + "=Explorer"));
+        ObjectInformation info = new ObjectInformation(admin, new DatabaseAuthorization(), explorer, explorer);
+        assertEquals(explorer.toString(), info.read(script, ObjectInformation.Operation.OWNER).orElseThrow().value());
+        assertEquals("[]", info.read(script, ObjectInformation.Operation.FLAGS).orElseThrow().value());
+        try (PreparedStatement query = admin.prepareStatement("""
+                SELECT (SELECT count(*) FROM object_capability_policies WHERE object_id=?),
+                       (SELECT count(*) FROM property_access_grants WHERE target_id=?),
+                       (SELECT count(*) FROM capability_grant_history
+                        WHERE details->>'object_id'=? AND event='REVOKE' AND changed_by=?),
+                       (SELECT count(*) FROM property_grant_history
+                        WHERE details->>'target_id'=? AND event='REVOKE' AND changed_by=?)
+                """)) {
+            query.setObject(1, script);
+            query.setObject(2, script);
+            query.setString(3, script.toString());
+            query.setObject(4, wizard);
+            query.setString(5, script.toString());
+            query.setObject(6, wizard);
+            try (ResultSet rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                assertEquals(0, rows.getInt(1));
+                assertEquals(0, rows.getInt(2));
+                assertEquals(2, rows.getInt(3));
+                assertEquals(1, rows.getInt(4));
+            }
+        }
+        assertEquals("Owner changed.", world.build(wizard, "@chown", "#" + exit + "=*Explorer"));
+        assertEquals(List.of("Exit authority: script-owner."),
+                world.scriptCommand(wizard, "authority", "#" + exit, ""));
+        assertEquals("Owner changed.", world.build(wizard, "@chown", "#" + script));
+        assertEquals(wizard.toString(), info.read(script, ObjectInformation.Operation.OWNER).orElseThrow().value());
+    }
+
+    @Test(timeout = 15000)
+    public void socketUtilityCommandsDispatchAndValidateArguments() throws Exception {
+        loadFixture();
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), world);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (Throwable e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            for (String command : List.of("inventory", "@exits here", "@name here=Room", "@chown here")) {
+                assertTrue(command(client, command).contains("Connect first"));
+            }
+            command(client, "connect Wizard ignored");
+            assertTrue(command(client, "i").contains("You aren't carrying anything."));
+            assertTrue(command(client, "inventory here").contains("Use inventory without arguments."));
+            assertTrue(command(client, "@create Utility item").contains("Thing created:"));
+            assertTrue(command(client, "@n Utility item=Renamed utility").contains("Name set."));
+            assertTrue(command(client, "inv").contains("Renamed utility("));
+            assertTrue(command(client, "@exi").contains("Destination: Garden("));
+            assertTrue(command(client, "@ex here").contains("Owner: Wizard"));
+            assertTrue(command(client, "@ch Renamed utility=Explorer").contains("Owner changed."));
+            assertTrue(command(client, "ex Renamed utility").contains("Owner: Explorer"));
+            assertTrue(command(client, "@chown Renamed utility").contains("Owner changed."));
+            assertTrue(command(client, "@name Renamed utility").contains("Use @name"));
+            assertTrue(command(client, "@chown Renamed utility=").contains("Specify a new owner"));
+            try (PreparedStatement update = admin.prepareStatement("UPDATE objects SET name=? WHERE name='Renamed utility'")) {
+                update.setString(1, "x".repeat(ObjectInformation.MAX_BYTES));
+                assertEquals(1, update.executeUpdate());
+            }
+            assertTrue(command(client, "inventory").contains("Object information limit exceeded."));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
     }
 
     @Test

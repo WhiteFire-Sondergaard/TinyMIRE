@@ -597,6 +597,11 @@ public class MudServerTest {
         }
 
         @Override
+        public List<String> listObjects(UUID actor, String command, String argument) {
+            return List.of("No objects.");
+        }
+
+        @Override
         public String changeProperty(UUID actor, PropertyCommand command) {
             return "Property set.";
         }

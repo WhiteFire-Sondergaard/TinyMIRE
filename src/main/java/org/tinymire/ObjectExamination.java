@@ -22,6 +22,56 @@ final class ObjectExamination {
 
     record Target(UUID id, String error) { }
 
+    static List<String> listObjects(Connection connection, UUID actor, String command, String argument,
+            WorldAuthorization authorization) throws SQLException {
+        boolean exits = command.equals("@exits");
+        if (!exits && !command.equals("inventory")) {
+            throw new IllegalArgumentException("Unknown listing command.");
+        }
+        if (!exits && !argument.isEmpty()) {
+            throw new IllegalArgumentException("Use inventory without arguments.");
+        }
+        Target target = exits ? resolve(connection, actor, argument) : new Target(actor, null);
+        if (target.error() != null) return List.of(target.error());
+        ObjectInformation information = new ObjectInformation(connection, authorization, actor, actor);
+        if (!information.canCollection(target.id(), !exits)) {
+            return List.of("Permission denied.");
+        }
+        List<String> output = new ArrayList<>();
+        String filter = exits ? "object_type='EXIT'" : "object_type NOT IN ('ROOM', 'EXIT', 'USER')";
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT id FROM objects WHERE location_id=? AND " + filter
+                        + " ORDER BY location_order DESC, id LIMIT 4097")) {
+            query.setObject(1, target.id());
+            try (ResultSet rows = query.executeQuery()) {
+                while (rows.next()) {
+                    if (output.size() >= ObjectInformation.MAX_RESULTS) {
+                        throw new IllegalArgumentException("Object information limit exceeded.");
+                    }
+                    UUID id = rows.getObject(1, UUID.class);
+                    output.add(information.read(id, ObjectInformation.Operation.UNPARSE).orElseThrow().value());
+                    if (exits) {
+                        if (!information.canRelationships(id)) {
+                            output.add("Destination: (hidden)");
+                        } else {
+                            int before = output.size();
+                            appendDestinations(connection, id, output, information);
+                            if (output.size() == before) output.add("Destination: (unlinked)");
+                        }
+                        if (output.size() > ObjectInformation.MAX_RESULTS) {
+                            throw new IllegalArgumentException("Object information limit exceeded.");
+                        }
+                    }
+                }
+            }
+        }
+        if (output.isEmpty()) {
+            return List.of(exits ? "No exits." : "You aren't carrying anything.");
+        }
+        output.addFirst(exits ? "Exits:" : "You are carrying:");
+        return output;
+    }
+
     static List<String> examine(Connection connection, UUID actor, String target, String pattern,
             WorldAuthorization authorization) throws SQLException {
         Target resolved = resolve(connection, actor, target);
