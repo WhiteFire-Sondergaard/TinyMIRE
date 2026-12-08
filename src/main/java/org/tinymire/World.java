@@ -44,6 +44,7 @@ interface World {
     Optional<UUID> authenticate(String name, String password, InetAddress address) throws SQLException;
     boolean isWizard(UUID persona) throws SQLException;
     Room look(UUID actor) throws SQLException;
+    RoomAudience goHome(UUID actor) throws SQLException;
     MoveOutcome move(UUID actor, String name) throws SQLException;
     default MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride) throws SQLException {
         return requireBuiltinOverride ? new MoveOutcome(MoveResult.NOT_FOUND) : move(actor, name);

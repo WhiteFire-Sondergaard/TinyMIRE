@@ -1291,8 +1291,13 @@ final class DatabaseWorld implements World {
 
     @Override
     public RoomAudience roomAudience(UUID actor) throws SQLException {
-        try (Connection connection = database.connect();
-                PreparedStatement query = connection.prepareStatement("""
+        try (Connection connection = database.connect()) {
+            return roomAudience(connection, actor);
+        }
+    }
+
+    private RoomAudience roomAudience(Connection connection, UUID actor) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement("""
                         SELECT speaker.name, room.object_id, recipient.id
                         FROM objects speaker
                         JOIN personas sp ON sp.object_id=speaker.id AND sp.is_active
@@ -1325,6 +1330,47 @@ final class DatabaseWorld implements World {
                     throw new IllegalArgumentException("Permission denied.");
                 }
                 return new RoomAudience(room, name, List.copyOf(recipients));
+            }
+        }
+    }
+
+    @Override
+    public RoomAudience goHome(UUID actor) throws SQLException {
+        try (Connection connection = database.connect()) {
+            connection.setAutoCommit(false);
+            try {
+                lockAuthorization(connection);
+                requirePersona(connection, actor, true);
+                UUID home;
+                try (PreparedStatement query = connection.prepareStatement("""
+                        SELECT r.object_id FROM personas p
+                        JOIN rooms r ON r.object_id=p.home_id WHERE p.object_id=?
+                        """)) {
+                    query.setObject(1, actor);
+                    try (ResultSet rows = query.executeQuery()) {
+                        if (!rows.next()) throw new IllegalArgumentException("Your home is not a room.");
+                        home = rows.getObject(1, UUID.class);
+                    }
+                }
+                if (!authorization.allows(actor, home, "move")) {
+                    throw new IllegalArgumentException("Permission denied.");
+                }
+                RoomAudience departure = roomAudience(connection, actor);
+                try (PreparedStatement update = connection.prepareStatement(
+                        "UPDATE objects SET location_id=? WHERE id=?")) {
+                    update.setObject(1, home);
+                    update.setObject(2, actor);
+                    if (update.executeUpdate() != 1) throw new SQLException("Persona no longer exists");
+                }
+                connection.commit();
+                return departure;
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
             }
         }
     }

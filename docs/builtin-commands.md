@@ -34,7 +34,7 @@ when no exit matches. Protected built-ins reserve their exact names, explicit
 aliases, and prefixes, even when a prefix is ambiguous.
 
 The current overridable built-ins are `help`, `look`, `go`, `say`, `pose`,
-`examine`, and `inventory`. The protected built-ins are `connect`, `@exits`,
+`examine`, and `inventory`. The protected built-ins are `connect`, `home`, `@exits`,
 `@name`, `@chown`, `@set`, `@propset`,
 `@describe`, `@success`, `@osuccess`, `@fail`, `@ofail`, `@drop`, `@odrop`,
 `@action`, `@create`, `@dig`, `@open`, `@link`, `@unlink`, `@teleport`,
@@ -54,6 +54,7 @@ multiword exit names. `go <exit>` remains available without an override grant.
 | `connect <persona> <password>` | Before connecting |
 | `look` | After connecting |
 | `go <exit>` | After connecting |
+| `home` | After connecting |
 | `say <text>` | After connecting |
 | `pose <text>` | After connecting |
 | `examine [<object>][=<properties>]` | After connecting |
@@ -120,6 +121,43 @@ look
 Displays the persona, current room, its description, and its exits. Room
 descriptions come from the `STRING` property `/_/de`; MPI and scripts are
 not evaluated.
+
+## `home`
+
+```text
+home
+```
+
+Moves the selected persona directly to their configured home room, then
+displays that room. It does not require teleport permissions on the source
+or destination. Carried objects stay carried, nested contents stay in their
+containers, and attached actions stay attached; objects are deliberately not
+sent to their own homes.
+
+Other connected personas in the departure room receive:
+
+```text
+Persona goes home.
+```
+
+`Persona` is replaced by the departing persona's name. All connections using
+that persona receive these four lines in order:
+
+```text
+There's no place like home...
+There's no place like home...
+There's no place like home...
+You wake up back home.
+```
+
+No arrival announcement is sent to the destination room. Messages are sent
+only after the movement commits, using the departure-room audience captured
+with the move. Delivery remains best-effort. The command also works when
+already home. An invalid home or denied movement leaves the persona in place
+and sends no home messages.
+
+`home` accepts no arguments and cannot be intercepted by exits. `h` is
+ambiguous between `help` and `home`; use `he` or `ho`.
 
 ## `go`
 

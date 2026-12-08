@@ -98,6 +98,20 @@ final class MessagingService {
         }
     }
 
+    synchronized void home(UUID actor, World.RoomAudience departure) {
+        String text = departure.speaker() + " goes home.";
+        validate(text);
+        for (UUID recipient : departure.recipients()) {
+            if (!recipient.equals(actor)) {
+                deliver(recipient, new OutboundMessage(OutboundMessage.Kind.ROOM, actor, text));
+            }
+        }
+        for (int i = 0; i < 3; i++) {
+            deliver(actor, new OutboundMessage(OutboundMessage.Kind.DIRECT, null, "There's no place like home..."));
+        }
+        deliver(actor, new OutboundMessage(OutboundMessage.Kind.DIRECT, null, "You wake up back home."));
+    }
+
     private void deliver(UUID persona, OutboundMessage message) {
         for (Recipient recipient : sessions.getOrDefault(persona, Set.of())) {
             recipient.deliver(message);

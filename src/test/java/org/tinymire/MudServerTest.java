@@ -128,6 +128,39 @@ public class MudServerTest {
     }
 
     @Test(timeout = 10000)
+    public void homeIsProtectedAndRejectsArguments() throws Exception {
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), new TestWorld("home"));
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            assertTrue(command(client, "home").contains("Connect first"));
+            command(client, "connect Test ignored");
+            assertTrue(command(client, "h").contains("Ambiguous command"));
+            String invalid = command(client, "home elsewhere");
+            assertTrue(invalid.contains("Use home without arguments."));
+            assertFalse(invalid.contains("You wake up"));
+            String response = command(client, "HoM");
+            String messages = "There's no place like home...\r\n".repeat(3) + "You wake up back home.\r\n";
+            assertTrue(response.startsWith(messages));
+            assertTrue(response.contains("Room: Test room"));
+            assertFalse(response.contains("Exit matched."));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
+    @Test(timeout = 10000)
     public void punctuationShortcutsUseTheNormalSpeechCommands() throws Exception {
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), new TestWorld());
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -563,6 +596,11 @@ public class MudServerTest {
         @Override
         public Room look(UUID actor) {
             return new Room("Test", "Test room", null, List.of());
+        }
+
+        @Override
+        public RoomAudience goHome(UUID actor) {
+            return roomAudience(actor);
         }
 
         @Override

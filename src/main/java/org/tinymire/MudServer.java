@@ -35,6 +35,7 @@ final class MudServer implements Closeable {
             new CommandMatcher.Command("connect", false, List.of()),
             new CommandMatcher.Command("look", false, List.of(), true),
             new CommandMatcher.Command("go", false, List.of(), true),
+            new CommandMatcher.Command("home", false, List.of()),
             new CommandMatcher.Command("say", false, List.of(), true),
             new CommandMatcher.Command("pose", false, List.of(), true),
             new CommandMatcher.Command("examine", false, List.of("@examine", "@ex"), true),
@@ -334,7 +335,7 @@ final class MudServer implements Closeable {
             case "help":
                 player.sendLine(player.actor == null
                         ? "Commands: help, connect <persona> <password>, quit"
-                        : "Commands: help, look, go, say, pose, examine, inventory, @exits, @name, @chown, "
+                        : "Commands: help, look, go, home, say, pose, examine, inventory, @exits, @name, @chown, "
                                 + "@set, @propset, @action, @create, @dig, "
                                 + "@open, @link, @unlink, @teleport, @attach, @program, @capability, @register, "
                                 + "@describe, @success, @osuccess, @fail, @ofail, @drop, @odrop, quit");
@@ -351,6 +352,9 @@ final class MudServer implements Closeable {
                 } else {
                     move(player, rawArgument, input);
                 }
+                break;
+            case "home":
+                home(player, argument);
                 break;
             case "say":
             case "pose":
@@ -416,6 +420,24 @@ final class MudServer implements Closeable {
                 player.sendLine("Unknown command. Type help for commands.");
         }
         return true;
+    }
+
+    private void home(Player player, String argument) throws IOException {
+        if (!argument.isEmpty()) {
+            player.sendLine("Use home without arguments.");
+            return;
+        }
+        try {
+            World.RoomAudience departure = world.goHome(player.actor);
+            messaging.home(player.actor, departure);
+            showRoom(player);
+        } catch (IllegalArgumentException e) {
+            player.sendLine("Unable to go home: " + safeText(e.getMessage()));
+        } catch (SQLException e) {
+            LOG.log(Level.WARNING, "Unable to go home", e);
+            criticalAlerts.databaseFailure();
+            player.sendLine("Unable to go home; see server log.");
+        }
     }
 
     private void speak(Player player, String command, String text) throws IOException {

@@ -5139,6 +5139,108 @@ public class DatabaseWorldIntegrationTest {
         assertEquals(null, failure.get());
     }
 
+    @Test
+    public void homeMovesOnlyThePersonaAndDoesNotRequireTeleportPermission() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID start = objectId("Start/Limbo");
+        UUID garden = objectId("Garden");
+        world.capabilityCommand(wizard, "grant", "Explorer", "build.create global");
+        world.build(explorer, "@create", "Keepsake");
+        UUID keepsake = objectId("Keepsake");
+        world.build(wizard, "@link", "#" + keepsake + "=#" + garden);
+        world.build(explorer, "@create", "Nested keepsake");
+        UUID nested = objectId("Nested keepsake");
+        world.build(wizard, "@teleport", "#" + nested + "=#" + keepsake);
+        world.build(explorer, "@action", "carried-action=me");
+        UUID action = objectId("carried-action");
+        assertEquals(World.MoveResult.MOVED, world.move(explorer, "north").result());
+        DatabaseAuthorization policy = new DatabaseAuthorization();
+        assertFalse(policy.hasCapability(admin, explorer, "teleport.destination", garden));
+        World.RoomAudience departure = world.goHome(explorer);
+        assertEquals(garden, departure.room());
+        assertEquals("Explorer", departure.speaker());
+        assertEquals(List.of(explorer), departure.recipients());
+        assertEquals("Start/Limbo", world.look(explorer).name());
+        ObjectInformation info = new ObjectInformation(admin, policy, explorer, explorer);
+        assertEquals(explorer.toString(), info.read(keepsake, ObjectInformation.Operation.LOCATION).orElseThrow().value());
+        assertEquals(garden.toString(), info.read(keepsake, ObjectInformation.Operation.HOME).orElseThrow().value());
+        assertEquals(keepsake.toString(), info.read(nested, ObjectInformation.Operation.LOCATION).orElseThrow().value());
+        assertEquals(explorer.toString(), info.read(action, ObjectInformation.Operation.LOCATION).orElseThrow().value());
+        assertEquals(start, world.goHome(explorer).room());
+        assertEquals("Start/Limbo", world.look(explorer).name());
+
+        assertEquals(World.MoveResult.MOVED, world.move(explorer, "north").result());
+        DatabaseWorld denied = new DatabaseWorld(database,
+                (subject, target, operation) -> !operation.equals("move"));
+        assertEquals("Permission denied.",
+                assertThrows(IllegalArgumentException.class, () -> denied.goHome(explorer)).getMessage());
+        assertEquals("Garden", world.look(explorer).name());
+        execute(admin, "UPDATE personas SET home_id='" + keepsake + "' WHERE object_id='" + explorer + "'");
+        assertEquals("Your home is not a room.",
+                assertThrows(IllegalArgumentException.class, () -> world.goHome(explorer)).getMessage());
+        assertEquals("Garden", world.look(explorer).name());
+    }
+
+    @Test(timeout = 15000)
+    public void socketHomeSendsExactMessagesToTheDepartingRoomAndAllPersonaSessions() throws Exception {
+        loadFixture();
+        execute(admin, """
+                WITH new_persona AS (
+                    INSERT INTO objects (object_type, name, owner_id, location_id)
+                    SELECT 'PERSONA', 'HomeWitness', owner_id, location_id FROM objects WHERE name='Explorer'
+                    RETURNING id, location_id
+                )
+                INSERT INTO personas (object_id, home_id) SELECT id, location_id FROM new_persona
+                """);
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 4), world);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (Throwable e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket sender = connect(server); Socket samePersona = connect(server);
+                Socket sourceWitness = connect(server); Socket destinationWitness = connect(server)) {
+            for (Socket client : List.of(sender, samePersona, sourceWitness, destinationWitness)) {
+                readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            }
+            command(sender, "connect Explorer ignored");
+            command(samePersona, "connect Explorer ignored");
+            command(sourceWitness, "connect Wizard ignored");
+            command(destinationWitness, "connect HomeWitness ignored");
+            command(sender, "go north");
+            command(sourceWitness, "go north");
+            String messages = "There's no place like home...\r\n".repeat(3) + "You wake up back home.\r\n";
+            String response = command(sender, "home");
+            assertTrue(response.startsWith(messages));
+            assertTrue(response.contains("Room: Start/Limbo"));
+            assertEquals(3, response.lines().filter(line -> line.equals("There's no place like home...")).count());
+            assertFalse(response.contains("Explorer goes home."));
+            assertEquals(messages, readUntil(samePersona, "You wake up back home.\r\n"));
+            assertEquals("Explorer goes home.\r\n", readUntil(sourceWitness, "Explorer goes home.\r\n"));
+            assertFalse(command(sourceWitness, "help").contains("home..."));
+            assertFalse(command(destinationWitness, "help").contains("Explorer goes home."));
+            assertTrue(command(samePersona, "look").contains("Room: Start/Limbo"));
+            execute(admin, "UPDATE personas SET home_id=(SELECT id FROM objects WHERE name='Explorer')"
+                    + " WHERE object_id=(SELECT id FROM objects WHERE name='Explorer')");
+            String rejected = command(sender, "home");
+            assertTrue(rejected.contains("Unable to go home: Your home is not a room."));
+            assertFalse(rejected.contains("There's no place like home..."));
+            assertFalse(command(destinationWitness, "help").contains("Explorer goes home."));
+            assertFalse(command(samePersona, "help").contains("You wake up back home."));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
     @Test(timeout = 15000)
     public void socketRoomMessagesReachAllPersonaConnectionsAndStayInRoom() throws Exception {
         loadFixture();
