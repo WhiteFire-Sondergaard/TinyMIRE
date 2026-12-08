@@ -205,13 +205,48 @@ local function split_first_eq(str)
     return str:sub(1, eq_pos - 1), str:sub(eq_pos + 1)
 end
 
+---Resolves a selector string to a TinyMIRE.Object handle via `world:match` / `world:match_filtered`.
+---@param selector string Object name, `#dbref`, or `#uuid`
+---@param types? TinyMIRE.ObjectType[] Optional allowed object types
+---@param origin? string Optional origin object UUID
+---@param custom_matcher? fun(sel: string, types?: TinyMIRE.ObjectType[], origin?: string): any, string?
+---@return any? obj
+---@return string? err
+local function resolve_object_value(selector, types, origin, custom_matcher)
+    local trimmed = selector:match("^%s*(.-)%s*$")
+    if trimmed == "" then
+        return nil, "Object name cannot be empty."
+    end
+
+    local obj, reason
+    if custom_matcher then
+        obj, reason = custom_matcher(trimmed, types, origin)
+    elseif world then
+        if types and #types > 0 then
+            obj, reason = world:match_filtered(trimmed, types, origin)
+        else
+            obj, reason = world:match(trimmed, origin)
+        end
+    else
+        return nil, "Object matching is unavailable in this environment."
+    end
+
+    if not obj then
+        if reason == "ambiguous" then
+            return nil, string.format("I don't know which '%s' you mean.", trimmed)
+        end
+        return nil, string.format("I couldn't find '%s'.", trimmed)
+    end
+    return obj, nil
+end
+
 ---Validates and coerces a raw string option value according to its schema type.
 ---@param opt_name string Canonical option name (used in error messages)
 ---@param opt_def OptionDef Option definition
 ---@param raw_val string Raw string value after `=`
 ---@return any? value Coerced value, or `nil` on validation error
 ---@return string? err Error message if validation failed
-local function coerce_value(opt_name, opt_def, raw_val)
+local function coerce_value(opt_name, opt_def, raw_val, custom_matcher)
     if opt_def.type == "string" then
         return raw_val
     elseif opt_def.type == "integer" then
@@ -219,6 +254,8 @@ local function coerce_value(opt_name, opt_def, raw_val)
             return nil, string.format("Option #%s expects an integer value, got '%s'.", opt_name, raw_val)
         end
         return math.tointeger(raw_val) or tonumber(raw_val)
+    elseif opt_def.type == "object" then
+        return resolve_object_value(raw_val, opt_def.types, opt_def.origin, custom_matcher)
     end
     return raw_val
 end
@@ -415,6 +452,31 @@ local function compute_unique_prefixes(schema_options)
         prefixes[name] = shortest
     end
 
+    if schema.args then
+        for idx, arg_def in ipairs(schema.args) do
+            local raw_arg = result.args[idx]
+            local is_req = (arg_def.required ~= false)
+            if raw_arg == nil or raw_arg == "" then
+                if is_req then
+                    return nil, string.format("Missing required argument <%s>.", arg_def.name)
+                end
+            else
+                if arg_def.type == "integer" then
+                    if not raw_arg:match("^[+-]?%d+$") then
+                        return nil, string.format("Argument <%s> expects an integer, got '%s'.", arg_def.name, raw_arg)
+                    end
+                    result.args[idx] = math.tointeger(raw_arg) or tonumber(raw_arg)
+                elseif arg_def.type == "object" then
+                    local obj, match_err = resolve_object_value(raw_arg, arg_def.types, arg_def.origin, schema.matcher)
+                    if not obj then
+                        return nil, match_err
+                    end
+                    result.args[idx] = obj
+                end
+            end
+        end
+    end
+
     return prefixes
 end
 
@@ -512,7 +574,8 @@ function cmdparse.format_help(schema, cmd_name)
                 end
             else
                 local placeholder = def.placeholder
-                    or (def.type == "integer" and "<num>" or "<val>")
+                    or (def.type == "integer" and "<num>"
+                        or (def.type == "object" and "<object>" or "<val>"))
                 signature = string.format("#%s=%s", labeled, placeholder)
             end
 
