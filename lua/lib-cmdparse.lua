@@ -4,13 +4,13 @@
 ---Supports `#flag`, `#!flag` negation, `#option=value`, shortest non-ambiguous
 ---prefix matching, `#dbref` and `#uuid` reference protection, quote-aware
 ---tokenization, and MUCK-style `lhs=rhs` argument splitting.
----@version 1.0.0
+---@version 1.1.0
 ---@class cmdparse
 ---@field _VERSION string Semantic version string (e.g. `"1.0.0"`)
 ---@field _VERSION_NUM integer Numeric version encoded as `major * 10000 + minor * 100 + patch`
 local cmdparse = {
-    _VERSION = "1.0.0",
-    _VERSION_NUM = 10000,
+    _VERSION = "1.1.0",
+    _VERSION_NUM = 10100,
 }
 
 ---@alias ParseMode
