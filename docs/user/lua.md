@@ -11,6 +11,13 @@ requirements; see [`@program`](../builtin-commands.md#program) and
 [capabilities and property grants](capabilities.md). Object handles identify
 objects but do not grant permission to use them.
 
+**Planned, not yet implemented:** Invoker-mode execution will require explicit
+approval for the script, each library, and the exit; wizard authority will
+also require wizard ownership and W bits. Script ownership transfers will
+clear library and invoker approvals. See the
+[security design](../security.md#planned-invoker-authority-and-wizard-execution);
+the current behavior below remains in effect.
+
 ## Creating and running scripts
 
 An administrator must first enable Lua as described in

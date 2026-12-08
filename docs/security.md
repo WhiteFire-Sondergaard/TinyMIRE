@@ -602,8 +602,87 @@ and invocation checks for other module graphs, explicit calls, callbacks,
 and language bridges need further design. This is not a commitment to
 reproduce legacy SETUID/HARDUID flag behavior.
 
-Trust administration, the treatment of trust revocation for running code,
-details of group permissions, and authority for scheduled jobs remain open.
+#### Planned invoker authority and wizard execution
+
+**Agreed direction, not implemented:** Treat a wizard persona much like a Unix
+root account: administrators should use mortal personas for ordinary work and
+reserve wizard authority for operations that actually need it. Provide narrow
+server-enforced grants for ordinary workflows rather than giving a mortal a
+program that runs with wizard-derived authority. If a workflow seems to need
+that authority, identify the missing operation and design an appropriately
+scoped grant instead. Grants are additive and can themselves be powerful;
+granting broad administrative capabilities is not least privilege merely
+because they are not derived from WIZARD.
+
+Add an explicit invoker execution mode, in which the invoking persona is the
+effective principal. This is not safe merely because the invoker is a mortal:
+the program can exercise that persona's permissions. It requires both:
+
+1. An object-level approval for the script to run with invoker authority,
+   managed only by grant managers or appropriately authorized delegates.
+2. Explicit selection of invoker mode on each exit, by a manager or
+   appropriately authorized delegate.
+
+This approval is separate from the existing revision-level eligibility for
+exit-owner execution and from library approval. Approval trusts the people
+who can edit and publish future revisions, not just the current author. For
+Lua invoker executions, every library, including one owned by the invoker, must
+have both library approval and invoker-execution approval. Apply this to
+transitive imports too. Libraries execute in the importing execution's
+environment with its effective authority and script grants; a library's owner
+does not supply additional authority. The library and importing code can
+affect one another in that environment, so Lua-level separation is not an
+authority boundary. People who can approve, edit, publish, or redirect shared
+libraries, including global libraries, must be trusted accordingly.
+
+Suppress wizard-derived authority in script-owner and exit-owner modes, even
+when the selected owner is a wizard and the program has W set. For invoker
+mode, wizard-derived authority is available only when:
+
+- The invoker is an unquelled wizard.
+- The top-level script is wizard-owned and has the program W bit set.
+- Every library used by the execution is wizard-owned, has W set, and passes
+  the required library and invoker approvals.
+
+The program W bit is an opt-in gate, not a source of wizard authority; only
+an authorized wizard may enable it. In an otherwise permitted invocation
+without wizard eligibility, suppress wizard-derived authority as if the
+principal were quelled, without changing the persona's actual QUELL flag.
+Independent principal and script grants still apply. In particular, a
+wizard-owned W program invoked by a mortal does not run as a wizard. A
+wizard can run a W-enabled administrative program such as `lsedit` with
+wizard authority through an approved invoker-mode exit.
+
+If a wizard-authority execution attempts to import a library that does not
+meet the wizard requirements, reject the import rather than letting it run
+with wizard authority or silently changing the execution's principal. More
+generally, when the script no longer supports an exit's selected mode, leave
+the exit linked and its mode unchanged, but fail the invocation with an
+actionable error; do not silently fall back to another mode. A missing program
+W bit alone suppresses wizard authority and does not make an otherwise
+approved invoker-mode invocation unavailable.
+
+On any script ownership transfer, remove its library and invoker approvals;
+on exit ownership transfer, reset its authority mode. Do not automatically
+unlink or reset other exits pointing at a transferred script: invoker-mode
+invocations fail until the script obtains the necessary approval again.
+Preserve a program's W bit on a wizard-to-wizard transfer, but clear it on
+transfer to a non-wizard so it cannot become effective again through a later
+transfer. These are separate decisions: even a wizard-to-wizard transfer
+removes library and invoker approvals. The current library approval does
+**not** yet have this transfer behavior.
+
+Revocation of required invoker or library approval, or loss of wizard
+eligibility, must prevent a running or suspended execution from continuing to
+use the lost authority, including through an already-loaded library. Recheck
+server-held authorization rather than relying on Lua tables or module cache
+state. Previously committed world changes are not rolled back. Exact
+interruption and reporting mechanics, concurrent changes, owner eligibility
+for groups and changes to an owner's wizard status need implementation design
+and tests. Existing running-execution and cache behavior described above
+remains in effect until this is implemented.
+
+Details of group permissions and authority for scheduled jobs remain open.
 An initial context, authorized property-read path, GraalJS runtime
 and in-process Lua experiment exist. Single-script exit invocation is open
 to active personas; nested delegation is not implemented. See

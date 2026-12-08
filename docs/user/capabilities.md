@@ -251,6 +251,23 @@ imported in a running execution. See [Lua libraries](lua.md#libraries).
 Registration environment approval, by contrast, is removed on ownership
 change.
 
+#### Planned invoker mode and wizard authority
+
+The intended strategy is to use mortal personas and narrowly scoped grants
+for ordinary work, reserving wizard personas for administrative operations.
+An approved invoker mode will require separate authorization for the script,
+the exit, and every library. Wizard-derived authority will additionally require
+an unquelled wizard invoker and wizard-owned, W-enabled code throughout the
+execution. An exit whose script is no longer eligible will stay linked but
+fail with an error instead of silently changing authority. Script ownership
+transfers will clear library and invoker approvals.
+
+**These changes are not implemented.** In particular, current wizard-owned
+scripts can still run with their owner's wizard authority, and library
+approval still survives ownership transfer. See the
+[security design](../security.md#planned-invoker-authority-and-wizard-execution)
+for the complete plan and open details.
+
 ## Property access grants
 
 Property permissions apply to a target, an operation, a recipient, and a

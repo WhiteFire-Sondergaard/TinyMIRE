@@ -394,9 +394,10 @@ independent script executions. A fresh module graph per execution is one
 straightforward way to do this; imports of the same module within that graph
 would still share its instance. Module initialization would run again for
 each execution, so persistent shared data must use authorized world services,
-not module globals. Running executions can finish with the module versions
-they loaded; new executions should resolve the appropriate current or
-explicitly pinned versions. Exact update and pinning rules remain open.
+not module globals. Running executions can retain the module versions they
+loaded, subject to authorization revocation; new executions should resolve the
+appropriate current or explicitly pinned versions. Exact update and pinning
+rules remain open.
 
 Isolation avoids coordinating live module state when a library changes, but
 does not eliminate the need to identify the right source version. Any future
@@ -411,6 +412,13 @@ same principal. Approval applies to future publications until revoked.
 Each execution caches its own imported values; versions are selected on first
 import, not snapshotted across the whole graph. See [Lua](user/lua.md#libraries)
 for authorization, caching and registered-name lookup.
+
+**Planned authority changes:** Invoker-mode executions will require separate
+invoker approval for both the top-level script and every imported library,
+in addition to library approval. Wizard authority will have further
+requirements across the loaded graph, and revocation must affect running
+executions. These requirements and ownership-transfer rules are not yet
+implemented; see [security](security.md#planned-invoker-authority-and-wizard-execution).
 
 Illustrative only, omitting unresolved method names and return types:
 

@@ -102,7 +102,9 @@ target; actor information does not itself grant authority.
 The prototype supports script-owner authority by default and opt-in
 exit-owner authority for eligible revisions, as described in
 [security](security.md#script-and-exit-authority). Caller-context authority
-and nested invocation remain to be designed.
+is not implemented; its planned approvals and wizard restrictions are in
+[security](security.md#planned-invoker-authority-and-wizard-execution).
+Nested invocation remains to be designed.
 An execution retains its selected principal even if the script or triggering
 object changes owners; each API call still evaluates current permissions and
 object ownership, which can either grant or remove access during the run.
