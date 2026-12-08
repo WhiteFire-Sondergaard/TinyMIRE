@@ -33,6 +33,9 @@ removal functions are database primitives only; see [database](database.md).
 password first and, if it does not match, the PERSONA's legacy password.
 Imported `$2a$` bcrypt hashes are supported, as are `$2b$` and `$2y$` hashes
 with cost 4–16. New locally provisioned passwords use bcrypt cost 12.
+The local account utility can set or clear USER and PERSONA credentials
+independently; clearing one does not invalidate the other. See
+[usage](usage.md) for provisioning and activation controls.
 Optional migration to Argon2id is disabled by default; it upgrades only the
 matched hash and never claims ownership or replaces a USER hash after a
 PERSONA match. Argon2id hashes use version 19, 19,456 KiB, two iterations,

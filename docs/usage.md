@@ -148,11 +148,39 @@ java -cp 'target/tinymire-0.1.0-SNAPSHOT.jar:target/lib/*' \
   org.tinymire.PasswordTool test /path/to/disposable-database.properties
 ```
 
-The utility prompts twice without echo and writes a bcrypt hash; it does not
-accept passwords as command-line arguments. Passwords must be 1–72 printable
-ASCII characters without spaces. Use separate synthetic passwords only.
-Existing imported bcrypt passwords may be longer, but bcrypt verifies only
-their first 72 bytes. The local console utility sets USER passwords only.
+The utility also manages accounts and personas. Use `--database` before the
+operation to select a configuration; otherwise it reads `database.properties`.
+For example:
+
+```sh
+java -cp 'target/tinymire-0.1.0-SNAPSHOT.jar:target/lib/*' \
+  org.tinymire.PasswordTool --database /path/to/disposable-database.properties user create test2
+java -cp 'target/tinymire-0.1.0-SNAPSHOT.jar:target/lib/*' \
+  org.tinymire.PasswordTool --database /path/to/disposable-database.properties persona create Tester test2
+java -cp 'target/tinymire-0.1.0-SNAPSHOT.jar:target/lib/*' \
+  org.tinymire.PasswordTool --database /path/to/disposable-database.properties user set-password test2
+```
+
+For either `user` (identified by login name) or `persona` (identified by
+persona name), the operations are `create`, `set-password`, `clear-password`,
+`disable`, and `enable`. Persona creation additionally requires its owning
+user's login name; it starts in and has its home set to the configured player
+start room. New accounts are active but have no usable password. Set a USER
+or PERSONA password before logging in. Names are matched case-insensitively.
+The original `PasswordTool <user-login> [database.properties]` syntax remains
+available for setting USER passwords.
+
+Password setting prompts twice without echo and writes a bcrypt hash; passwords
+are never command-line arguments. They must be 1–72 printable ASCII characters
+without spaces. Existing imported bcrypt passwords may be longer, but bcrypt
+verifies only their first 72 bytes. Clearing a USER password locks that
+credential; clearing a PERSONA password removes its legacy credential.
+Login accepts either the owning USER password or the PERSONA password, so
+clearing one does not revoke the other. Disabling a USER prevents selection of
+all its personas without changing their individual active flags. Disabling a
+PERSONA affects only that persona. Neither operation disconnects existing
+sessions, stops work, or notifies users; checked world operations reject inactive
+personas or owners. Enabling does not change passwords or other active flags.
 
 Run the packaged application with the chosen server and disposable database
 properties files as arguments, then connect as above. Selecting Explorer

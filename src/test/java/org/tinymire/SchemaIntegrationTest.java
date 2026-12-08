@@ -7,6 +7,7 @@ import static org.junit.Assert.fail;
 import static org.junit.Assume.assumeTrue;
 
 import java.io.InputStream;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
 import java.sql.Connection;
@@ -75,6 +76,88 @@ public class SchemaIntegrationTest {
             execute("ROLLBACK");
         }
         assertEquals(5, scalar("SELECT count(*) FROM objects"));
+    }
+
+    @Test
+    public void accountToolCreatesAndManagesIndependentCredentialsAndActivity() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        accountCommand(null, "user", "create", "TestLogin");
+        accountCommand(null, "persona", "create", "Tester", "testlogin");
+        accountCommand(null, "persona", "create", "Sibling", "testlogin");
+        assertEquals(1, scalar("""
+                SELECT count(*) FROM objects o JOIN personas p ON p.object_id=o.id
+                JOIN users u ON u.object_id=o.owner_id CROSS JOIN world_settings w
+                WHERE o.name='Tester' AND u.login_name='TestLogin'
+                  AND o.location_id=w.player_start_id AND p.home_id=w.player_start_id
+                """));
+        Database scoped = new Database(DatabaseConfig.load(Paths.get(
+                System.getenv("TINYMIRE_SCHEMA_TEST_DATABASE_CONFIG"))), schema);
+        LoginService login = new LoginService(scoped, new ServerConfig.AuthenticationConfig(100, 600, 900, 2, false));
+        InetAddress ip = InetAddress.getByName("192.0.2.101");
+        String userHash = PasswordHashes.bcrypt("userpass".getBytes(StandardCharsets.US_ASCII));
+        String personaHash = PasswordHashes.bcrypt("personapass".getBytes(StandardCharsets.US_ASCII));
+        assertTrue(login.authenticate("Tester", "userpass", ip).isEmpty());
+        accountCommand(userHash, "user", "set-password", "TESTLOGIN");
+        accountCommand(personaHash, "persona", "set-password", "tester");
+        assertTrue(login.authenticate("Tester", "userpass", ip).isPresent());
+        assertTrue(login.authenticate("Tester", "personapass", ip).isPresent());
+        accountCommand(null, "user", "clear-password", "testlogin");
+        assertTrue(login.authenticate("Tester", "userpass", ip).isEmpty());
+        assertTrue(login.authenticate("Tester", "personapass", ip).isPresent());
+        accountCommand(userHash, "user", "set-password", "testlogin");
+        accountCommand(null, "persona", "clear-password", "tester");
+        assertTrue(login.authenticate("Tester", "personapass", ip).isEmpty());
+        assertTrue(login.authenticate("Tester", "userpass", ip).isPresent());
+        accountCommand(null, "persona", "disable", "tester");
+        assertEquals(1, scalar("SELECT count(*) FROM personas p JOIN objects o ON o.id=p.object_id "
+                + "WHERE o.name='Sibling' AND p.is_active"));
+        assertTrue(login.authenticate("Tester", "userpass", ip).isEmpty());
+        accountCommand(null, "persona", "enable", "tester");
+        accountCommand(null, "user", "disable", "testlogin");
+        assertEquals(2, scalar("SELECT count(*) FROM personas p JOIN objects o ON o.id=p.object_id "
+                + "WHERE o.name IN ('Sibling', 'Tester') AND p.is_active"));
+        assertTrue(login.authenticate("Tester", "userpass", ip).isEmpty());
+        accountCommand(null, "user", "enable", "testlogin");
+        assertTrue(login.authenticate("Tester", "userpass", ip).isPresent());
+    }
+
+    @Test
+    public void accountToolRejectsInvalidCreationWithoutPartialObjects() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        accountCommand(null, "user", "create", "someone");
+        accountCommand(null, "persona", "create", "Existing", "someone");
+        for (String[] args : List.of(
+                new String[] {"persona", "create", "MissingOwner", "absent"},
+                new String[] {"persona", "create", "Invalid Name", "someone"},
+                new String[] {"persona", "create", "EXISTING", "someone"},
+                new String[] {"user", "create", "SOMEONE"})) {
+            try {
+                accountCommand(null, args);
+                fail("Invalid creation must fail");
+            } catch (SQLException | IllegalArgumentException expected) {
+                // The caller rolls back the failed transaction.
+            }
+        }
+        assertEquals(7, scalar("SELECT count(*) FROM objects"));
+        try {
+            accountCommand(null, "user", "disable", "absent");
+            fail("Missing accounts must be reported");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("not found"));
+        }
+    }
+
+    private void accountCommand(String hash, String... args) throws Exception {
+        connection.setAutoCommit(false);
+        try {
+            PasswordTool.execute(connection, PasswordTool.parse(args), hash);
+            connection.commit();
+        } catch (SQLException | RuntimeException e) {
+            connection.rollback();
+            throw e;
+        } finally {
+            connection.setAutoCommit(true);
+        }
     }
 
     @Test
