@@ -98,18 +98,25 @@ final class MessagingService {
         }
     }
 
-    synchronized void home(UUID actor, World.RoomAudience departure) {
-        String text = departure.speaker() + " goes home.";
-        validate(text);
-        for (UUID recipient : departure.recipients()) {
+    synchronized void home(UUID actor, World.HomeMove move) {
+        String departure = move.departure().speaker() + " goes home.";
+        String arrival = move.arrival().speaker() + " has come home.";
+        validate(departure);
+        validate(arrival);
+        for (UUID recipient : move.departure().recipients()) {
             if (!recipient.equals(actor)) {
-                deliver(recipient, new OutboundMessage(OutboundMessage.Kind.ROOM, actor, text));
+                deliver(recipient, new OutboundMessage(OutboundMessage.Kind.ROOM, actor, departure));
             }
         }
         for (int i = 0; i < 3; i++) {
             deliver(actor, new OutboundMessage(OutboundMessage.Kind.DIRECT, null, "There's no place like home..."));
         }
         deliver(actor, new OutboundMessage(OutboundMessage.Kind.DIRECT, null, "You wake up back home."));
+        for (UUID recipient : move.arrival().recipients()) {
+            if (!recipient.equals(actor)) {
+                deliver(recipient, new OutboundMessage(OutboundMessage.Kind.ROOM, actor, arrival));
+            }
+        }
     }
 
     private void deliver(UUID persona, OutboundMessage message) {

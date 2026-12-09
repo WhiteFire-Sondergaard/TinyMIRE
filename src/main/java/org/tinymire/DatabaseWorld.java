@@ -1338,7 +1338,7 @@ final class DatabaseWorld implements World {
     }
 
     @Override
-    public RoomAudience goHome(UUID actor) throws SQLException {
+    public HomeMove goHome(UUID actor) throws SQLException {
         try (Connection connection = database.connect()) {
             connection.setAutoCommit(false);
             try {
@@ -1365,8 +1365,9 @@ final class DatabaseWorld implements World {
                     update.setObject(2, actor);
                     if (update.executeUpdate() != 1) throw new SQLException("Persona no longer exists");
                 }
+                RoomAudience arrival = roomAudience(connection, actor);
                 connection.commit();
-                return departure;
+                return new HomeMove(departure, arrival);
             } catch (SQLException | RuntimeException e) {
                 try {
                     connection.rollback();

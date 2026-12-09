@@ -154,11 +154,17 @@ There's no place like home...
 You wake up back home.
 ```
 
-No arrival announcement is sent to the destination room. Messages are sent
-only after the movement commits, using the departure-room audience captured
-with the move. Delivery remains best-effort. The command also works when
-already home. An invalid home or denied movement leaves the persona in place
-and sends no home messages.
+Other connected personas in the destination room receive:
+
+```text
+Persona has come home.
+```
+
+Messages are sent only after the movement commits, using departure and arrival
+audiences captured with the move and the usual room-message permissions.
+Delivery remains best-effort. When already home, other personas in the room
+receive both announcements. An invalid home or denied movement or room
+messaging leaves the persona in place and sends no home messages.
 
 `home` accepts no arguments and cannot be intercepted by exits. `h` is
 ambiguous between `help` and `home`; use `he` or `ho`.

@@ -10,6 +10,7 @@ import java.util.UUID;
 interface World {
     record Room(String persona, String name, String description, List<String> exits) { }
     record RoomAudience(UUID room, String speaker, List<UUID> recipients) { }
+    record HomeMove(RoomAudience departure, RoomAudience arrival) { }
     enum ScriptLanguage { JS, LUA, MUF, MPI }
     // Match mask values are shared with native/lua/shim.h.
     enum ObjectType {
@@ -44,7 +45,7 @@ interface World {
     Optional<UUID> authenticate(String name, String password, InetAddress address) throws SQLException;
     boolean isWizard(UUID persona) throws SQLException;
     Room look(UUID actor) throws SQLException;
-    RoomAudience goHome(UUID actor) throws SQLException;
+    HomeMove goHome(UUID actor) throws SQLException;
     MoveOutcome move(UUID actor, String name) throws SQLException;
     default MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride) throws SQLException {
         return requireBuiltinOverride ? new MoveOutcome(MoveResult.NOT_FOUND) : move(actor, name);

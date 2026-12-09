@@ -599,8 +599,9 @@ public class MudServerTest {
         }
 
         @Override
-        public RoomAudience goHome(UUID actor) {
-            return roomAudience(actor);
+        public HomeMove goHome(UUID actor) {
+            RoomAudience audience = roomAudience(actor);
+            return new HomeMove(audience, audience);
         }
 
         @Override

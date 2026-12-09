@@ -436,8 +436,8 @@ final class MudServer implements Closeable {
             return;
         }
         try {
-            World.RoomAudience departure = world.goHome(player.actor);
-            messaging.home(player.actor, departure);
+            World.HomeMove move = world.goHome(player.actor);
+            messaging.home(player.actor, move);
             showRoom(player);
         } catch (IllegalArgumentException e) {
             player.sendLine("Unable to go home: " + safeText(e.getMessage()));

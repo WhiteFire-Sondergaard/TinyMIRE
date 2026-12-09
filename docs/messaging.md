@@ -11,10 +11,11 @@ policy does not provide privacy or blocking. See the
 [command reference](builtin-commands.md) for current behavior.
 
 `home` sends a departure announcement to other personas in the original
-room and four private home messages to every connection using the moving
-persona. Its departure audience is captured in the movement transaction;
-delivery happens only after commit and remains best-effort. No arrival
-announcement is sent.
+room, four private home messages to every connection using the moving
+persona, and an arrival announcement to other personas in the home room.
+Both room audiences are captured in the movement transaction using the
+usual room-message permissions; delivery happens only after commit and
+remains best-effort.
 
 ## Background and goals
 
