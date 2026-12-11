@@ -723,6 +723,15 @@ to active personas; nested delegation is not implemented. See
 
 ## Object methods and request-scoped relationships
 
+**Implemented first slice:** Room `look` calls an internal fixed built-in
+`describe` method. It validates an active persona and account, restricts the
+receiver to that persona's current room, and checks the existing `look` policy
+before reading `/_/de`. This intentional disclosure does not grant direct
+property access. No script receives receiver authority, and MPI is not
+evaluated. The `look` policy remains permissive; there is no general method-call
+grant model yet. See [object methods](objectmethods.md#implemented-first-slice-room-describe)
+for the contract and next steps.
+
 **Direction:** A request for another object's information, such as `look` or
 `cinfo` (similar to a finger operation), can invoke a method with its own
 execution context. Initially, methods such as description are to be defined

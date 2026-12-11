@@ -106,6 +106,101 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
+    public void describeReturnsStaticValuesWithoutEvaluatingMpiOrGrantingPropertyAccess() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        DatabaseAuthorization authorization = new DatabaseAuthorization();
+        ObjectMethods methods = new ObjectMethods(admin, authorization);
+        String text = "  A room with {add:2,3} left as text.  ";
+        execute(admin, """
+                UPDATE object_properties SET prop_path='/_/DE', prop_text='%s'
+                WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(text, room));
+
+        assertFalse(authorization.allowsProperty(admin, explorer, room, "/_/de", "read_property"));
+        assertEquals(Optional.of(text), methods.describe(explorer, room));
+        assertEquals(new World.Room("Explorer", "Start/Limbo", text, List.of("north")), world.look(explorer));
+        assertFalse(authorization.allowsProperty(admin, explorer, room, "/_/de", "read_property"));
+
+        execute(admin, "UPDATE object_properties SET prop_text='' WHERE object_id='" + room
+                + "' AND lower(prop_path)='/_/de'");
+        assertEquals(Optional.of(""), methods.describe(explorer, room));
+        assertEquals("", world.look(explorer).description());
+
+        execute(admin, "DELETE FROM object_properties WHERE object_id='" + room
+                + "' AND lower(prop_path)='/_/de'");
+        assertEquals(Optional.empty(), methods.describe(explorer, room));
+        assertEquals(null, world.look(explorer).description());
+    }
+
+    @Test
+    public void describeChecksCallPolicyBeforeReadingAndDoesNotFallBack() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        AtomicInteger checks = new AtomicInteger();
+        WorldAuthorization denied = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID requester, UUID receiver, String action) {
+                throw new AssertionError("Describe must supply its database connection to authorization");
+            }
+
+            @Override
+            public boolean allows(Connection connection, UUID requester, UUID receiver, String action)
+                    throws SQLException {
+                assertFalse(connection.isClosed());
+                assertEquals(explorer, requester);
+                assertEquals(room, receiver);
+                assertEquals("look", action);
+                checks.incrementAndGet();
+                return false;
+            }
+        };
+        execute(admin, """
+                UPDATE object_properties SET prop_type='INTEGER', prop_text=NULL, prop_integer=1
+                WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room));
+        assertEquals("Policy denied looking at the room",
+                assertThrows(SQLException.class, () -> new ObjectMethods(admin, denied).describe(explorer, room))
+                        .getMessage());
+        assertEquals("Policy denied looking at the room",
+                assertThrows(SQLException.class, () -> new DatabaseWorld(database, denied).look(explorer))
+                        .getMessage());
+        assertEquals(2, checks.get());
+        assertEquals("Room description must be a STRING property",
+                assertThrows(SQLException.class,
+                        () -> new ObjectMethods(admin, new DatabaseAuthorization()).describe(explorer, room))
+                        .getMessage());
+    }
+
+    @Test
+    public void describeRejectsRemoteReceiversAndInactiveRequesters() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        UUID garden = objectId("Garden");
+        ObjectMethods methods = new ObjectMethods(admin, (requester, receiver, action) -> true);
+        for (UUID receiver : List.of(garden, explorer, objectId("root"), UUID.randomUUID())) {
+            assertEquals("Describe requires the requester's current room",
+                    assertThrows(SQLException.class, () -> methods.describe(explorer, receiver)).getMessage());
+        }
+        assertThrows(SQLException.class, () -> methods.describe(room, room));
+        assertThrows(SQLException.class, () -> methods.describe(UUID.randomUUID(), room));
+
+        assertEquals(World.MoveResult.MOVED, world.move(explorer, "north").result());
+        assertThrows(SQLException.class, () -> methods.describe(explorer, room));
+        assertEquals(Optional.of("A small garden. The path leads south."), methods.describe(explorer, garden));
+
+        execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
+        assertThrows(SQLException.class, () -> methods.describe(explorer, garden));
+        execute(admin, "UPDATE personas SET is_active=true WHERE object_id='" + explorer + "'");
+        execute(admin, "UPDATE users SET is_active=false WHERE object_id=(SELECT owner_id FROM objects WHERE id='"
+                + explorer + "')");
+        assertThrows(SQLException.class, () -> methods.describe(explorer, garden));
+    }
+
+    @Test
     public void startupRejectsMissingAndUnsupportedSchemaVersions() throws Exception {
         execute(admin, "UPDATE tinymire_schema_version SET version=4");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()

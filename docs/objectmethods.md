@@ -1,9 +1,9 @@
 # Object methods
 
-**Status:** Design discussion and proposals. Object method dispatch, method
-bindings, user-defined methods, and nested script calls are not implemented.
-The first slice below is a candidate for review, not an implementation
-commitment.
+**Status:** An internal, fixed built-in room `describe` method is implemented
+and used by `look`. General method dispatch, script bindings, user-defined
+methods, guest-language calls, and MPI evaluation through methods are not
+implemented. The broader design below remains proposals and open questions.
 
 ## Motivation
 
@@ -119,27 +119,32 @@ output must not accidentally become the method result or unrestricted
 messaging. Delivery and recipient selection belong to the relevant server
 service, not automatically to a formatting method.
 
-## Candidate first slice: room `describe`
+## Implemented first slice: room `describe`
 
 **Current behavior:** `look` displays the active persona's current room,
-its `STRING` property `/_/de`, and its exits. It checks the current `look`
-policy, reads the description through a special room-look path rather than
-granting direct property access, and does not execute MPI or scripts. A
+its `STRING` property `/_/de`, and its exits. It obtains the description through
+the internal built-in `ObjectMethods.describe(requester, receiver)` operation,
+which checks the current `look` policy rather than granting direct property
+access, and does not execute MPI or scripts. A
 missing description is omitted; a non-`STRING` description is an error.
 See [built-in commands](builtin-commands.md#look),
 [property security](security.md#property-access), and
 [design](design.md#descriptions-and-mpi-migration).
 
-**Proposal:** First route that existing room description through a
-server-defined `describe` contract and a fixed built-in implementation:
+The server-defined `describe` contract has no explicit arguments beyond the
+requester and receiver UUIDs. Its Java result is `Optional<String>`; it has no
+response stream or guest-language return convention yet. The call proceeds as
+follows:
 
 1. `look` identifies the same current room and submits a request with the
    server-identified persona as requester and room as receiver.
-2. A method-invocation boundary checks whether that requester may call
-   `describe` on that receiver. Initially reuse the existing room `look`
-   policy rather than introducing an unresolved general grant model. All
-   paths to this first method must go through the check; authorization to
-   read the underlying property is not implied.
+2. The method-invocation boundary validates an active persona and account,
+   requires the receiver to be that persona's current room, and checks
+   the existing `look` policy using the database connection. This does not
+   introduce a general method grant model. All paths to this first method
+   go through the check; authorization to read the underlying property is
+   not implied. The default `look` policy remains permissive; the explicit
+   current-room restriction prevents it from authorizing remote descriptions.
 3. The fixed implementation reads only that receiver's `/_/de` using the
    existing special description behavior. It returns an optional string:
    missing means no description, an empty string remains a present value,
@@ -149,28 +154,37 @@ server-defined `describe` contract and a fixed built-in implementation:
    read failure is an error, not a reason to bypass the boundary or fall
    back to the property.
 
-This tests call authorization and a concrete result without yet delegating
+This establishes call authorization and a concrete result without delegating
 receiver authority to a script. It does **not** test script trust, a guest
-language return value, JSON translation, or user overrides. Exposing a Lua
-`object:describe()` entry point in this first slice is a separate choice: if
-added, it must use the same checked boundary and needs an explicit locality
-policy; the current room-only `look` policy must not accidentally authorize
-remote object descriptions. Do not present direct property-read permission as
-equivalent to method-call permission.
+language return value, JSON translation, or user overrides. The implementation
+is a fixed internal service, not a configurable script or a grant of the room
+owner's general authority. Existing room presentation and property setters
+are unchanged. No Lua `object:describe()` entry point is exposed; adding one
+will need a caller/principal mapping and locality policy rather than allowing
+guest code to choose a trusted requester identity.
 
-An alternative is to make the fixed implementation a trusted system script
-from the outset. That would exercise a real script return path, but requires
+### Next steps
+
+A later implementation could use a trusted system script.
+That would exercise a real script return path, but requires
 designing its entry point, revision and execution authority, handling its
 failure, and allowing exactly the intended protected description read. The
 current exit-only execution and captured output are not a method-return API.
 These choices should be explicit before implementing that alternative.
 
-Useful focused checks for the candidate include allowed and denied calls,
-missing/empty/non-string properties, existing case-insensitive property
-lookup, no direct-property access granted by a successful call, and unchanged
-room output. A later script-backed slice should test typed results, failure
-without fallback, trust and revocation, and nested-call budgets before
-offering object-owner overrides.
+The static method is also the intended integration point for an initial MPI
+description experiment. The [MPI interpreter](mpi.md#current-java-implementation-slice)
+currently runs only in tests and must not be connected to the live world using
+its in-memory legacy permission policy. Define the allowed evaluation
+context, authorized world adapter, limits, and notification handling before
+enabling MPI here. Static descriptions remain literal in this slice.
+
+Focused integration tests cover allowed and denied calls, current-room scope,
+inactive requesters and accounts, missing/empty/non-string properties,
+case-insensitive property lookup, literal MPI text, no direct-property access
+granted by a successful call, and preserved room results. A later script-backed
+slice should test typed results, failure without fallback, trust and revocation,
+and nested-call budgets before offering object-owner overrides.
 
 ## Open questions
 

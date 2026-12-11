@@ -1396,12 +1396,9 @@ final class DatabaseWorld implements World {
         try (Connection connection = database.connect()) {
             requirePersona(connection, actor, false);
             try (PreparedStatement statement = connection.prepareStatement("""
-                    SELECT room.id, room.name, player.name,
-                           description.prop_type, description.prop_text
+                    SELECT room.id, room.name, player.name
                     FROM objects player
                     JOIN objects room ON room.id = player.location_id AND room.object_type = 'ROOM'
-                    LEFT JOIN object_properties description
-                        ON description.object_id = room.id AND lower(description.prop_path) = '/_/de'
                     WHERE player.id = ?
                     """)) {
                 statement.setObject(1, actor);
@@ -1410,14 +1407,8 @@ final class DatabaseWorld implements World {
                         throw new SQLException("Persona is not in a room");
                     }
                     UUID roomId = result.getObject(1, UUID.class);
-                    if (!authorization.allows(actor, roomId, "look")) {
-                        throw new SQLException("Policy denied looking at the room");
-                    }
+                    Optional<String> description = new ObjectMethods(connection, authorization).describe(actor, roomId);
                     String name = result.getString(2);
-                    String descriptionType = result.getString(4);
-                    if (descriptionType != null && !descriptionType.equals("STRING")) {
-                        throw new SQLException("Room description must be a STRING property");
-                    }
                     List<String> exits = new ArrayList<>();
                     try (PreparedStatement exitQuery = connection.prepareStatement("""
                             SELECT name FROM objects WHERE location_id = ? AND object_type = 'EXIT'
@@ -1430,7 +1421,7 @@ final class DatabaseWorld implements World {
                             }
                         }
                     }
-                    return new Room(result.getString(3), name, result.getString(5), List.copyOf(exits));
+                    return new Room(result.getString(3), name, description.orElse(null), List.copyOf(exits));
                 }
             }
         }
