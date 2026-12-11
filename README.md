@@ -53,6 +53,8 @@ services are not implemented.
 - [Built-in commands](docs/builtin-commands.md) — currently implemented
   commands, syntax, and availability.
 - [Design](docs/design.md) — goals, object model, migration, and open questions.
+- [Object methods](docs/objectmethods.md) — proposed method calls, authority,
+  customization, and an initial description slice.
 - [Execution and events](docs/execution.md) — processes, scheduling, events,
   periodic work, and command dispatch.
 - [Security and execution](docs/security.md) — identities, execution context,
