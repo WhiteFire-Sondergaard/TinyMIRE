@@ -1,0 +1,1 @@
+{if:{not:{lmember:{prop:_gift/admins,#BOX},{name:me}, }},Only gift admins can reset the pile.,{null:{delprop:_gift/left,#BOX}}The pile is reset. The next pick starts a fresh cycle.}

@@ -1,0 +1,5 @@
+{if:{not:{lmember:{prop:_gift/admins,#BOX},{name:me}, }},Only gift admins can list the gifts.,
+{with:count,{prop:_gift/list#,#BOX},{with:pages,{div:{add:{&count},49},50},{with:page,{if:{isnum:{strip:{&arg}}},{strip:{&arg}},1},
+{if:{not:{&count}},The gift pile is empty!,
+{if:{or:{lt:{&page},1},{gt:{&page},{&pages}}},There is no page {&page}. Pages run from 1 to {&pages}.,
+{null:{for:i,{add:{mult:{subt:{&page},1},50},1},{min:{mult:{&page},50},{&count}},1,{tell:{right:{&i},3}. {prop:_gift/list#/{&i},#BOX}}}}Page {&page} of {&pages} ({&count} gifts).}}}}}}

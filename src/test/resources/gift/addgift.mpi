@@ -1,0 +1,5 @@
+{with:gift,{&arg},{with:n,{add:{prop:_gift/list#,#BOX},1},{if:{not:{strlen:{&gift}}},Usage: addgift <gift description>,{if:{gt:{&n},999},The gift pile is full (999 gifts).,{null:
+{store:{&gift},_gift/list#/{&n},#BOX}
+{store:{&n},_gift/list#,#BOX}
+{if:{strlen:{prop:_gift/left,#BOX}},{store:{prop:_gift/left,#BOX}{left:{right:{&n},3,0},4},_gift/left,#BOX}}
+}Gift #{&n} added to the pile.}}}}

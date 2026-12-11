@@ -1,9 +1,9 @@
 # MPI: legacy behavior and a TinyMIRE design
 
-**Status:** Research and proposals, not an implemented language or a finalized
-compatibility specification. TinyMIRE currently has no MPI interpreter.
-The existing experimental authorization policy is permissive and must not be
-treated as a scripting security boundary.
+**Status:** Research, proposals, and an initial Java interpreter slice; not a
+finalized compatibility specification or a live runtime. The interpreter is
+not connected to the TinyMIRE world or script execution. Existing experimental
+authorization policies must not be treated as an MPI security boundary.
 
 MPI is a text-oriented language embedded in world data: descriptions, message
 properties, event handlers, and other text can combine literal prose with
@@ -11,6 +11,25 @@ expressions. It is useful both for compact dynamic descriptions and for
 small programs with variables, loops, database access, and side effects.
 Preserving familiar, useful behavior matters, but unsafe or accidental legacy
 behavior is not automatically a requirement.
+
+## Current Java implementation slice
+
+The initial interpreter sources and tests were incorporated from
+[`NivvyDaSkrl/mpi-tools`](https://github.com/NivvyDaSkrl/mpi-tools) at commit
+[`548dd5429610f738e74b4837cb2bdcc47cd5b8d1`](https://github.com/NivvyDaSkrl/mpi-tools/tree/548dd5429610f738e74b4837cb2bdcc47cd5b8d1).
+The upstream MIT notice is preserved in
+[`mpi-tools-LICENSE`](../src/main/resources/META-INF/LICENSES/mpi-tools-LICENSE).
+The `org.tinymire.mpi` package includes the parser, function registry, common
+legacy functions, request/result types, dbref-facing interfaces, and an
+in-memory legacy emulator for tests. The interpreter is not invoked by
+`DatabaseWorld`; there is no TinyMIRE dbref mapping or authorized world adapter
+yet, so saved MPI content cannot run in TinyMIRE.
+
+The in-memory `LegacyPermissions` policy exists to characterize old behavior.
+It allows reads of any matched object and is **not** TinyMIRE authorization.
+The MPI engine returns `{tell}` and `{otell}` notifications separately from
+evaluated output, matching the imported implementation; neither is connected
+to TinyMIRE messaging.
 
 ## Evidence and scope
 
@@ -273,10 +292,11 @@ the same permitted messaging API available to ordinary commands.
 
 Treat an invocation's evaluated text and a bounded response stream as
 request-scoped output. A possible future `{print:...}` could write to that
-stream while the evaluator also has a defined returned value and ordering;
-its exact contract is still open. This is separate from messaging another
-persona or a room. `ResponseBuffer` currently buffers command responses;
-it is not an MPI output API.
+stream while the evaluator also has a defined returned value and ordering.
+The current direction is for the final returned value to follow printed text
+at the end of execution. This is separate from messaging another persona or a
+room. `ResponseBuffer` currently buffers command responses; it is not an MPI
+output API.
 
 Route `tell`/`otell`-style side effects through authorized messaging services,
 not directly to sockets. Preserve structured message metadata to connection
@@ -287,6 +307,12 @@ into multiple lines, so an adapter must explicitly define splitting, limits,
 identity, recipient selection, ordering, and failures. Do not accidentally
 reclassify all legacy `tell` calls as response output: some really notify
 other people.
+
+Keep legacy `{tell:...}` and `{otell:...}` as notifications rather than
+silently converting them to response output. A `{print:...}` migration path
+can move content into the output stream while preserving legacy side effects
+until world content is deliberately updated. Ordering on failure, partial
+output, and side-effect behavior still need specification.
 
 Room speech remains single-line. An ordinary script may supply cooked
 sender-facing and other-recipient text; the messaging API, not the script,
@@ -337,10 +363,11 @@ ambiguous side effects.
    sanitized MPI snippets and world fixtures; run them against the actual
    source server and record values, side effects, errors, identities, and
    evaluation order. Inventory use of each built-in and macro.
-2. **Implement a bounded pure core.** Parser, literals, escapes, nested calls,
-   variables, local functions, conditionals, numeric/text/list primitives,
-   and explicit errors; no world side effects. Add per-invocation state and
-   shared budgets from the start.
+2. **Implement a bounded pure core.** An initial Java parser, per-invocation
+   state, common control/numeric/text/list functions, explicit errors, and
+   an in-memory legacy test world now exist. Keep this slice disconnected from
+   live world content until its execution context and resource boundaries are
+   integrated.
 3. **Add authorized read-only world access.** Introduce typed reference and
    property adapters and strict/inherited lookup under real policies. Mark
    incompatible or unavailable functions explicitly.
@@ -369,6 +396,8 @@ reports rather than labeling the whole language compatible.
 - Which legacy quirks must be preserved, and which should be migration
   warnings or explicit errors? How will versions or compatibility modes be
   selected without changing existing content unexpectedly?
+- Should a future strict MPI mode provide cleaner or extended behavior while
+  leaving the legacy-compatible mode unchanged?
 - What should `{print}` return, how do returned text and writes interleave,
   and what happens to partial output and side effects on failure?
 - Which description or event contexts may mutate state or notify anyone, and

@@ -36,7 +36,8 @@ editing properties and script drafts, building objects, and live room speech
 in a PostgreSQL world. Multiple connections can select the same persona.
 An active persona can invoke a published JavaScript or opt-in Lua script through
 a single-destination room exit. An importer and production-ready messaging
-services are not implemented.
+services are not implemented. An initial Java MPI interpreter slice is present
+for tests, but it is not connected to the live world or script execution.
 
 ## Documentation
 
@@ -61,8 +62,8 @@ services are not implemented.
   authorization, and privacy.
 - [Messaging and presence](docs/messaging.md) — proposed conversation types
   and their security boundaries.
-- [MPI research and design](docs/mpi.md) — legacy language behavior,
-  compatibility concerns, and a proposed implementation.
+- [MPI research and design](docs/mpi.md) — legacy behavior, compatibility
+  concerns, and the initial Java interpreter slice.
 - [Extension languages](docs/extensions.md) — shared scripting requirements,
   MUF capability research, and migration planning.
 - [JavaScript evaluation and API](docs/javascript.md) — current experimental

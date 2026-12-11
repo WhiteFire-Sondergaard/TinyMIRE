@@ -1,0 +1,4 @@
+{if:{not:{lmember:{prop:_gift/admins,#BOX},{name:me}, }},Only gift admins can replace gifts.,{with:p,{instr:{&arg},=},{with:n,{strip:{midstr:{&arg},1,{subt:{&p},1}}},{with:text,{if:{lt:{&p},{strlen:{&arg}}},{strip:{midstr:{&arg},{add:{&p},1},-1}}},
+{if:{or:{not:{&p}},{not:{strlen:{&n}}},{not:{strlen:{&text}}}},Usage: replacegift <number>=<new description>,
+{if:{or:{not:{isnum:{&n}}},{lt:{&n},1},{gt:{&n},{prop:_gift/list#,#BOX}}},There is no gift #{&n}.,
+{null:{store:{&text},_gift/list#/{add:{&n},0},#BOX}}Gift #{add:{&n},0} is now: {&text}}}}}}}

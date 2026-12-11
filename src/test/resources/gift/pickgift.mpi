@@ -1,0 +1,7 @@
+{with:left,{prop:_gift/left,#BOX},{with:code,,{null:
+{if:{not:{strlen:{&left}}},{set:left,{midstr:{prop:_gift/all,#BOX},1,{mult:{prop:_gift/list#,#BOX},4}}}}
+{if:{strlen:{&left}},{with:r,{dice:{div:{add:{strlen:{&left}},1},4}},{null:
+{set:code,{midstr:{&left},{subt:{mult:{&r},4},3},{subt:{mult:{&r},4},1}}}
+{store:{subst:{&left},{left:{&code},4},},_gift/left,#BOX}
+}}}
+}{if:{&code},You pick a gift: {prop:_gift/list#/{add:{&code},0},#BOX},The gift pile is empty!}}}

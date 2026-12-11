@@ -1,0 +1,34 @@
+package org.tinymire.mpi.emulated;
+
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import org.tinymire.mpi.PropertyStore;
+
+/** Property values held in memory. Paths are stored lowercased. Not thread-safe. */
+public final class InMemoryProperties extends PropertyStore {
+    private final Map<Integer, Map<String, String>> byObject = new HashMap<>();
+
+    @Override
+    protected Optional<String> read(int dbref, String path) {
+        return Optional.ofNullable(byObject.getOrDefault(dbref, Map.of()).get(key(path)));
+    }
+
+    @Override
+    protected void write(int dbref, String path, String value) {
+        byObject.computeIfAbsent(dbref, unused -> new HashMap<>()).put(key(path), value);
+    }
+
+    @Override
+    protected void remove(int dbref, String path) {
+        Map<String, String> props = byObject.get(dbref);
+        if (props != null) {
+            props.remove(key(path));
+        }
+    }
+
+    private static String key(String path) {
+        return path.toLowerCase(Locale.ROOT);
+    }
+}

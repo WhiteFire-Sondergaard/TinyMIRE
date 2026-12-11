@@ -1,0 +1,5 @@
+{if:{not:{lmember:{prop:_gift/admins,#BOX},{name:me}, }},Only gift admins can rebuild the code list.,{with:hundred,,{with:built,,{null:
+{null:{for:i,0,99,1,{set:hundred,{&hundred}X{left:{right:{&i},2,0},3}}}}
+{null:{for:h,0,9,1,{set:built,{&built}{subst:{&hundred},X,{&h}}}}}
+{store:{midstr:{&built},5,-1},_gift/all,#BOX}
+}Codes 001-999 are built.}}}

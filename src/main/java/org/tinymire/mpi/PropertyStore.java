@@ -1,0 +1,43 @@
+package org.tinymire.mpi;
+
+import java.util.Optional;
+
+/**
+ * Database seam: property values, as text.
+ *
+ * <p>This class keeps the legacy rules every store shares: leading slashes don't change
+ * which property a name means, an unset property reads as "", and storing "" removes the
+ * property. A subclass supplies plain reads and writes of slash-free paths.
+ */
+public abstract class PropertyStore {
+    /** The property's value, or "" if it isn't set. */
+    public final String get(int dbref, String name) {
+        return read(dbref, path(name)).orElse("");
+    }
+
+    /** Sets the property; an empty value removes it. */
+    public final void set(int dbref, String name, String value) {
+        String path = path(name);
+        if (value.isEmpty()) {
+            remove(dbref, path);
+        } else {
+            write(dbref, path, value);
+        }
+    }
+
+    /** The value at {@code path}, looked up ignoring case. */
+    protected abstract Optional<String> read(int dbref, String path);
+
+    /**
+     * Stores a non-empty value, replacing any property whose path differs only in case.
+     * Integer and dbref properties are written by the server, not by MPI.
+     */
+    protected abstract void write(int dbref, String path, String value);
+
+    /** Removes the property at {@code path}, ignoring case; nothing happens if it isn't set. */
+    protected abstract void remove(int dbref, String path);
+
+    private static String path(String name) {
+        return PropertyNames.withoutLeadingSlashes(name);
+    }
+}
