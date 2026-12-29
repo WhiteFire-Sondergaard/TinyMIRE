@@ -88,6 +88,73 @@ function saves its current `cmd` and `arg` and listener/public flags
 [MPI scheduling findings](mpi.md#verified-helpcode-differences-and-compatibility-hazards)
 for the separate question of when its expression is evaluated.
 
+### Legacy property execution: soft compatibility requirements
+
+**Direction:** Preserve useful MPI-driven world behavior as closely as
+practical within TinyMIRE's security model. The distinctions below are soft
+requirements and migration/test inputs, not a promise to execute properties
+directly, reproduce legacy permissions, or implement MUF. A method, event
+handler, lock service, or messaging service may provide the equivalent
+behavior through explicit authorization instead. Record and report cases
+that cannot safely or faithfully be migrated; do not silently discard or
+rewrite executable content.
+
+The following summarizes the model-generated
+`docs/Property_Execution_Reference.md` supplied from the local
+`/home/wfire/Tap/Code/muck_master/` tree. It was an untracked local document
+when consulted; the checkout's HEAD was
+`6a47e024bbd7c3f98537cf8d3a720692c0ed4c78`. The document is not a
+versioned artifact at that revision. We spot-checked `src/look.c`,
+`src/timequeue.c`, `src/move.c`, and `src/speech.c` in that tree, not every
+claim or deployment configuration. Source, manuals, and the deployed world
+can differ; verify relevant paths and representative sanitized world content
+before making a compatibility guarantee.
+
+| Legacy entry path | Behavior to account for | TinyMIRE design implications |
+| --- | --- | --- |
+| Self-facing descriptions and action messages | `exec_or_notify` handles descriptions (`_/de`), inside descriptions (`_/ide`), details (`_details/<name>`), and success, failure, and drop messages (`_/sc`, `_/fl`, `_/dr`). Ordinary text is evaluated as private-context MPI. A leading `@` instead selects a program by numeric dbref or registered name; trailing text is evaluated as MPI and supplied to the program. An invalid program produces literal trailing text, or `You see nothing special.` if there is none. | Preserve description and outcome-message use cases, the order of MPI evaluation and program invocation, and distinguish literal fallback from evaluated content in migration tests. `@#1234` is not the documented `@1234` numeric form. Direct MUF execution needs migration to an explicitly authorized replacement, not an assumed MUF runtime. |
+| Other-recipient messages | `_/osc`, `_/ofl`, and `_/odr` go through public-context MPI, pronoun substitution, actor-name formatting, and delivery to others. This path does not itself interpret an `@` prefix as a program reference. | Preserve recipient and formatting distinctions without turning a formatting hook into unrestricted delivery or spoof authority. Indirect calls from MPI are a separate question, not implied by the absence of a direct `@` dispatch. |
+| String property locks | A candidate string property's **value** can be evaluated as MPI in a private lock context before pattern matching. A program referenced by a compiled lock is a different direct program-key mechanism. | Preserve useful dynamic lock workflows under explicit predicate, authority, side-effect, and failure rules. See [locks](locks.md#property-keys-and-mpi), including its documented parse-error and wildcard hazards. |
+| Event propqueues | `_lookq`, `_depart`, `_odepart`, `_arrive`, `_oarrive`, `_connect`, `_oconnect`, `_disconnect`, `_odisconnect`, `_insecure_protocol`, and `_obsolete_crypto` are event roots; event properties and descendants can run. Environment propqueues walk the object and its parent chain. | Model which events, sources, descendants, inheritance, and recipients are needed; a generic property read must not implicitly subscribe or execute. Treat legacy connection-security events as distinct from ordinary connection events. |
+| Listener propqueues | `_listen` supports legacy MUF references but not `&` MPI; `~listen` and `~olisten` allow both. A string can begin with an escape-aware `pattern=` filter before the executable value. Listener execution is scheduled, unlike the immediate propqueue path. | Preserve relevant filters, private/other-recipient behavior, and observable ordering where feasible, subject to explicit event visibility and bounded scheduling. Public room events must not expose private messages. |
+
+For the listed propqueue paths, the reference describes a dbref property or
+string `#123`, `$registered`, or `123` as a potential MUF program reference;
+a string beginning `&` selects MPI where enabled for that path. These
+conventions are **context-specific**: they are not the `@program` rule for
+description messages, nor a general rule for every property. The legacy
+implementation checks program type, ownership or `LINK_OK`, program and
+owner MUCKER levels, and an excluded program; it bounds immediate propqueue
+recursion. Those legacy checks are evidence for intended eligibility and
+loop prevention, not a TinyMIRE authority model.
+
+The inspected `propqueue` invokes MPI immediately and enters MUF immediately
+in background mode; its marker `"Queued event."` does not mean that invocation
+was enqueued. `listenqueue` instead schedules MUF and MPI, with the inspected
+MPI path requesting a one-second delay. Private versus public MPI flags affect
+output handling: the immediate private result goes to the acting player;
+the public result is formatted and sent to other players. Listener timing,
+formatting, delivery, and the exact effect of configuration require separate
+characterization before copying them as guarantees.
+
+In the inspected movement path, a real location change precedes departure
+propqueues; arrival propqueues occur after the automatic look. A self-loop
+still performs automatic look but skips those move events. That ordering,
+the separate event object/trigger/actor, and callbacks that can themselves
+change state are important compatibility tests, not yet TinyMIRE transaction
+or delivery guarantees. The reference also mentions vehicle/zombie echo
+prefixes; those legacy features are intentionally retired, not migration
+requirements, although general message formatting remains relevant.
+
+Compatibility tests should cover private and other-recipient output,
+description/detail and outcome properties, literal versus MPI text, valid
+and invalid program references and MPI-prepared arguments, property types
+and event prefixes, descendant and environment discovery, listener filters,
+timing and order, movement self-loops, denied calls, and side effects and
+failure behavior. Use disposable synthetic fixtures and compare with the
+relevant legacy deployment when possible. MPI parsing can be disabled by
+legacy configuration, so record configuration with each comparison.
+
 JavaScript and MPI need a shared server-managed execution context and may
 call each other. Processes, callbacks, delayed work, and events must retain
 the appropriate invoker, effective principal, trigger, and request context

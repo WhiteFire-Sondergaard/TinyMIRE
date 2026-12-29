@@ -85,6 +85,11 @@ rather than inadvertently treating an account or group as a persona.
 
 ### Property keys and MPI
 
+Property-backed lock evaluation is one of several distinct
+[legacy property execution paths](execution.md#legacy-property-execution-soft-compatibility-requirements);
+its behavior is a soft compatibility goal, not permission to bypass the
+TinyMIRE lock and execution policies.
+
 For `property:pattern`, the inspected implementation first checks the
 property directly on the locked object. If that does not match, it searches
 the subject and recursively its contents. When `lock_envcheck` is enabled,

@@ -31,6 +31,11 @@ The MPI engine returns `{tell}` and `{otell}` notifications separately from
 evaluated output, matching the imported implementation; neither is connected
 to TinyMIRE messaging.
 
+The legacy property entry paths and their different MPI, program, output, and
+event behaviors are summarized as
+[soft compatibility requirements](execution.md#legacy-property-execution-soft-compatibility-requirements).
+They guide integration and migration without bypassing TinyMIRE authorization.
+
 ## Evidence and scope
 
 This study compares the locally supplied `mpihelp.txt` with the

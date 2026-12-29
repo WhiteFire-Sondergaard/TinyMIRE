@@ -177,7 +177,11 @@ description experiment. The [MPI interpreter](mpi.md#current-java-implementation
 currently runs only in tests and must not be connected to the live world using
 its in-memory legacy permission policy. Define the allowed evaluation
 context, authorized world adapter, limits, and notification handling before
-enabling MPI here. Static descriptions remain literal in this slice.
+enabling MPI here. Static descriptions remain literal in this slice. Legacy
+description, detail, and action-message dispatch distinctions are recorded as
+[soft compatibility requirements](execution.md#legacy-property-execution-soft-compatibility-requirements);
+their program-reference syntax does not automatically authorize a method or
+script call.
 
 Focused integration tests cover allowed and denied calls, current-room scope,
 inactive requesters and accounts, missing/empty/non-string properties,
