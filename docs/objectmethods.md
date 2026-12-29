@@ -23,8 +23,13 @@ although a command or event could eventually invoke a method.
 
 ## Definitions, resolution, and customization
 
-**Direction for exploration:** Define standard system methods centrally and
-allow a MUCK site to define additional methods as it learns what is useful.
+**Direction:** Define standard system methods centrally and allow a MUCK site
+to define additional methods at runtime as it learns what is useful. The site
+defines method availability and default call policies; an individual may
+allow or restrict access to methods on their own object relative to those
+defaults, subject to separately defined site-wide constraints. This requires
+explicit allow and deny decisions; the current additive grants alone cannot
+express every restriction.
 Object owners may eventually select approved implementations for methods on
 their own objects. How site methods are registered, who can define or change
 their contracts, what metadata is stored, and whether contracts are versioned
@@ -163,6 +168,145 @@ are unchanged. No Lua `object:describe()` entry point is exposed; adding one
 will need a caller/principal mapping and locality policy rather than allowing
 guest code to choose a trusted requester identity.
 
+## Direction for executable descriptions
+
+The following decisions describe a future method implementation, not behavior
+of the static room `describe` method above. In particular, there is no
+description MPI execution, method-call policy, guest-visible method context,
+or requester-method API yet.
+
+### Authority and identity
+
+A description request is authorized before executing its contents. The
+server retains an immutable initiator, the server-established requester
+relationship, immediate caller, receiver, executing code, and effective
+principal outside guest code. Guest code may receive read-only views subject
+to disclosure policy; knowing an identity does not grant that identity's
+permissions.
+
+For an ordinary object such as a room or thing, description code uses its
+owner persona or group's ordinary authority, plus applicable grants to the
+receiver. A persona's description uses the persona's own ordinary authority,
+not the owning USER account or other personas on that account. A group does
+not acquire its members' individual privileges. Caller-provided access is
+limited to the request relationship described below; the caller's general
+permissions are not copied into the description.
+
+Description MPI and programs executed through similar events must not receive
+WIZARD-derived authority, even when the receiver or its owner is a wizard.
+There is no proposed blessing mechanism to enable wizard-bit authority for
+these paths. Independently assigned capabilities and other non-WIZARD grants
+still apply; if an operation cannot be expressed as a grantable capability,
+consider adding one rather than inheriting the wizard bit. These are future
+rules for these invocation paths, not a change to the separately approved
+invoker-mode wizard execution that exists for scripts through exits.
+
+The selected principal is pinned for the call. Authorization is checked
+against current policy throughout execution: revocations take effect on the
+next relevant operation, and new grants can become available. Revocation of
+the permission to call or of the request relationship invalidates the call.
+Changing the receiver's owner also invalidates it, including for a persona;
+the call never adopts the new owner. Invalidated calls discard buffered
+description output but retain effects already completed. Coordination and
+rechecks must enforce these rules even if revocation or transfer races with
+an active evaluation or final response.
+
+Descriptions may perform individually authorized side effects, including
+property writes. Successful effects are not rolled back if later evaluation
+fails or is cancelled. Resource limits, failure reporting, transaction
+boundaries, and partially completed operations still need explicit design.
+
+### Requester relationship
+
+A scripted call inherits the request relationship already established by
+its server-managed calling context; if none exists, it receives none. The
+initiator remains the original initiator, and the immediate calling script
+and its effective authority remain separate. A script cannot choose a
+different requester merely by passing an object reference; any future
+delegation must be separately authorized.
+
+The relationship makes selected methods on the requester eligible for
+invocation, rather than automatically granting raw property reads or the
+requester's general authority. Site-defined methods and defaults can be
+extended at runtime; each requester can allow or deny access on their own
+object relative to those defaults, within any site-wide limits. For example,
+a description may call a requester's species method when its policy permits,
+without gaining access to arbitrary requester properties. Independently
+authorized operations remain separate. Existing MPI macros such as
+`{species:persona}` or `{sex:persona}` may eventually adapt to method calls;
+their legacy locality behavior and compatibility need characterization.
+
+The relationship is separate from physical locality and does not by itself
+disclose the requester's location or grant access to third-party objects.
+Nested calls retain the initiator and only the server-established
+relationship allowed in their calling context; merely knowing an identity
+does not create a new or reciprocal relationship. Each method invocation
+and operation still needs authorization.
+
+### MPI `me`, `here`, and output
+
+In a description, MPI `me` denotes the inherited requester and is unavailable
+when there is none; `this` denotes the receiver. The initiator remains a
+separate context identity. MPI `here` means the requester's location, but
+its resolution must be authorized independently. A request relationship
+alone does not disclose a remote location.
+
+When location is withheld, expose a distinct, human-recognizable non-object
+marker, not `NOTHING` and not a fabricated room. Safe display or
+introspection operations can propagate it so older descriptions show why
+their output is unexpected. Operations requiring an actual object, including
+writes, notifications, and nested method calls, reject it. Its textual form
+must never resolve to a real object or cause a default-target fallback.
+Choosing the spelling, matching semantics, and function-by-function
+behavior requires compatibility and privacy tests; exposing a distinct
+marker itself reveals that location was withheld.
+
+For a description method call, `{print:...}` appends its value to a bounded
+print buffer and contributes an empty string at its expression position.
+On successful completion, concatenate printed values in execution order,
+without automatic separators, followed by the final MPI result. For example,
+`A{print:B}C{print:D}E` produces `BDACE`. Authors can explicitly print
+newlines. Macros and `{exec}` within the same method share its buffer;
+separately invoked methods have their own buffers, whose combined output
+becomes their return value. Nested work shares an overall resource budget.
+On error, timeout, cancellation, or invalidation, discard the method's
+buffered description output and report the failure; completed effects remain.
+Future foreground MPI may deliver prints directly and needs separate rules.
+
+`{tell}` and `{otell}` remain notifications, not implicit `{print}` or
+description output. A request relationship may permit bounded `{tell}` to
+the requester according to a site default that the requester can individually
+allow or restrict, within site-wide delivery limits. That permission does not
+permit notifying other recipients. Already delivered notifications are not
+retracted when the description later fails.
+
+### Executable content and macros
+
+By default only controllers may edit `/_/de`. A controller who grants
+another party write access to executable description content also trusts that
+writer to supply MPI that runs with the description's ordinary authority.
+Broad grants, type defaults, and group control can have the same consequence.
+A warning for grants that expose descriptions, messages, or event entry
+properties is worth exploring, but an additional approval step for each
+description edit is not planned.
+
+Evaluating code or data from another object's properties likewise requires
+care by the description author; ordinary reading need not execute content.
+A future read-only execution context is worth considering separately, with
+rules for messaging and nested calls as well as writes.
+
+MPI `_msgmacs/` lookup needs a separate eligibility decision for executable
+macro content: appropriate same-owner sources are eligible by default, while
+cross-owner sources require explicit authorization. A receiver owner may
+approve individual macro paths or subtrees for their own objects; site grant
+managers may approve broader use, including a global macro directory. Macro
+read access and authorization to execute a macro are distinct. A macro runs
+in the consuming description's frame, not with the source owner's authority.
+Approving a source also trusts those who can subsequently edit the approved
+content. Search order, the precise relationship to environment-property
+permissions, revocation, transfers, and active expansions remain to be
+specified.
+
 ### Next steps
 
 A later implementation could use a trusted system script.
@@ -197,11 +341,11 @@ and nested-call budgets before offering object-owner overrides.
 - How do call permission, locality, locks, visibility, and container policy
   interact for each method? Remote `cinfo` and remote `look` differ; see
   [acceptance scenarios](scenarios.md).
-- What exactly constitutes receiver authority, including group-owned objects,
-  and how is code approved to receive it without granting caller authority?
-- Are description methods read-only? Which side effects and requester
-  attributes are appropriate, and how are nested calls constrained?
+- How are receiver-specific grants combined with owner permissions, and how
+  are external scripts approved without granting caller or wizard authority?
+- Which side effects and requester methods are permitted by default, and how
+  are nested calls and explicit allow/deny precedence constrained?
 - How are results bounded, errors reported without leaking private data, and
   calls affected by cancellation, concurrent updates, and revocation?
-- How should MPI descriptions, `{print}`, output streams, and other legacy
-  behavior migrate without treating properties as executable by default?
+- How should MPI descriptions and other legacy behavior migrate, including
+  location markers, macro approvals, and foreground output semantics?

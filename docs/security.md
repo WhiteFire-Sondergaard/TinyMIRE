@@ -734,25 +734,33 @@ for the contract and next steps.
 
 **Direction:** A request for another object's information, such as `look` or
 `cinfo` (similar to a finger operation), can invoke a method with its own
-execution context. Initially, methods such as description are to be defined
-at wizard level and call the object's user-provided MPI as appropriate.
-The context retains who asked, but the method runs with the receiver's
-authority rather than the invoker's. Running the method must not transfer
-the receiver's authority to the invoker.
+server-managed execution context. For descriptions, the receiver owner's
+ordinary authority applies, with grants to the receiver; a persona uses its
+own authority rather than its USER account. WIZARD-derived authority is
+excluded from descriptions and similar event execution, without a blessing
+mechanism; explicitly grant needed capabilities instead. The caller must be
+authorized to invoke the method, and the method must not transfer its
+authority to the caller. This is future design, not a change to current exit
+invoker-mode execution.
 
 A request-scoped relationship is **separate from physical locality and
 visibility**. While responding, the receiver may need narrowly scoped access
 to certain requester attributes, such as species or gender, that normally
 require being local. This relationship must not imply access to the
 requester's location: revealing a remote `cinfo` requester's location is an
-explicitly undesirable existing behavior. Which attributes and operations
-are granted, how long the relationship lasts, and what nested code can use
-it need explicit policy.
+explicitly undesirable existing behavior. The intended relationship permits
+selected calls to methods on the requester, not blanket access to requester
+properties or authority. The site defines defaults and runtime extensions;
+individuals may allow or restrict their own method access relative to the
+defaults, subject to site-wide constraints. Fine-grained policies, nested
+calls, and precedence need implementation design.
 
-The proposed `{print:...}` response channel for descriptions is discussed
-in [design](design.md). Its purpose is response output, not unrestricted
-messaging. Whether description methods are read-only, what side effects are
-allowed, and the limits on time, recursion, memory, and output remain open.
+Descriptions may perform individually authorized side effects; completed
+effects survive a later failure. The proposed `{print:...}` response buffer
+is separate from notifications and is discarded on description failure.
+Limits and the operations available by default remain open. See
+[executable descriptions](objectmethods.md#direction-for-executable-descriptions)
+for identity, live authorization, output, and macro-trust decisions.
 
 ## Locality, zones, and event interception
 

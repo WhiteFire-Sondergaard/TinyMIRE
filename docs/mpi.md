@@ -141,6 +141,16 @@ See `msg_is_macro`, `msg_unparse_macro`, and `safegetprop_limited` in
 `src/msgparse.c`. This describes legacy behavior, not a proposed permission
 policy.
 
+**Future direction:** For description execution, an appropriate same-owner
+`_msgmacs/` source is eligible by default; using a cross-owner source requires
+explicit trust scoped to individual macro paths or subtrees. Receiver owners
+may approve use for their own objects, while site grant managers may approve
+broader sources such as global macros. Macro read permission and execution
+approval are distinct; a macro executes with the consuming frame's authority,
+not its source owner's. Eligibility of sources, approval revocation, transfer,
+and active expansion rules still need design. See
+[executable descriptions](objectmethods.md#executable-content-and-macros).
+
 Most MPI lists are strings separated by carriage returns, including the
 result of `{nl}`. Several operations accept another separator. Property lists
 can also be represented as numbered properties: lookup tries `name#/N`,
@@ -215,8 +225,8 @@ concurrency considerations.
 
 **Migration direction:** when MPI is implemented, property-list functions
 should support these legacy representations as well as native ARRAY lists
-during the transition. No MPI runtime or shared property-list reader exists
-yet. Exact precedence for mixed formats, conflicting counts, missing lines,
+during the transition. No live-world MPI runtime or shared property-list reader
+exists yet. Exact precedence for mixed formats, conflicting counts, missing lines,
 permissions, inheritance, and each function's joining and evaluation semantics
 need explicit decisions and compatibility fixtures; do not assume the Lua
 library's choices define MPI behavior.
@@ -295,13 +305,16 @@ the same permitted messaging API available to ordinary commands.
 
 ### Returned output versus notifications
 
-Treat an invocation's evaluated text and a bounded response stream as
-request-scoped output. A possible future `{print:...}` could write to that
-stream while the evaluator also has a defined returned value and ordering.
-The current direction is for the final returned value to follow printed text
-at the end of execution. This is separate from messaging another persona or a
-room. `ResponseBuffer` currently buffers command responses; it is not an MPI
-output API.
+Treat an invocation's evaluated text and bounded response output as
+request-scoped. For a future description call, `{print:...}` accumulates
+values in execution order without automatic separators, returning an empty
+string at its expression position. On success the printed prefix precedes
+the final result; `A{print:B}C{print:D}E` produces `BDACE`. Same-frame
+macros and `{exec}` share the buffer; a separate method call buffers and
+returns its own output. Failure discards the description's buffered output
+but not completed effects. A future foreground calling mode may deliver
+prints directly and needs its own contract. This is not implemented;
+`ResponseBuffer` currently buffers command responses, not MPI output.
 
 Route `tell`/`otell`-style side effects through authorized messaging services,
 not directly to sockets. Preserve structured message metadata to connection
@@ -314,10 +327,14 @@ reclassify all legacy `tell` calls as response output: some really notify
 other people.
 
 Keep legacy `{tell:...}` and `{otell:...}` as notifications rather than
-silently converting them to response output. A `{print:...}` migration path
-can move content into the output stream while preserving legacy side effects
-until world content is deliberately updated. Ordering on failure, partial
-output, and side-effect behavior still need specification.
+silently converting them to response output. The site can set a default for
+bounded description notifications to the requester, with individual
+requester allow/deny overrides and site-wide limits. That permission does not
+extend to others; completed notifications survive later failure. A
+`{print:...}` migration path can move content into response output while
+preserving legacy side effects until world content is deliberately updated.
+Detailed delivery ordering and foreground partial output still need
+specification.
 
 Room speech remains single-line. An ordinary script may supply cooked
 sender-facing and other-recipient text; the messaging API, not the script,

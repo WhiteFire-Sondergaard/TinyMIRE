@@ -31,10 +31,11 @@ password authentication, persona selection, looking, limited room movement,
 examining and building objects, property editing, live room speech, and script
 editing and publication. An active persona can invoke a single enabled,
 published JavaScript or opt-in Lua destination through a room exit. This is
-experimental: substantial authorization remains permissive, and there is no MPI engine, importer,
-complete security policy, or implementation of the other proposed messaging
-services. See [usage](usage.md), [database](database.md), and
-[execution](execution.md) for precise limits.
+experimental: substantial authorization remains permissive, and there is no
+live-world MPI integration, importer, complete security policy, or
+implementation of the other proposed messaging services. An initial MPI
+interpreter exists for tests. See [usage](usage.md), [database](database.md),
+and [execution](execution.md) for precise limits.
 
 ## World object model
 
@@ -156,9 +157,10 @@ JavaScript. The [extension-language design](extensions.md) also considers
 other languages; an opt-in Lua runtime is available for experiments. MPI
 remains relevant for existing descriptions and related content; JavaScript and MPI
 are intended to share server-managed execution contexts and may call each
-other. Experimental JavaScript and Lua runtimes are available to administrators
-through single-script exits; no MPI engine is implemented. The schema's MUF
-language tag is only a representation, not an undertaking to execute legacy MUF.
+other. Experimental JavaScript and Lua runtimes are available through
+single-script exits; the initial MPI interpreter is test-only and not
+connected to the live world. The schema's MUF language tag is only a
+representation, not an undertaking to execute legacy MUF.
 
 ### Legacy property lists
 
@@ -194,29 +196,31 @@ The experimental [Lua property-list library](user/lua.md#property-lists)
 reads several formats and writes ARRAYs by default, with important limitations.
 MPI property-list functions will also need legacy support during migration;
 see [MPI research](mpi.md#properties-and-property-lists). Neither the importer
-nor an MPI runtime is implemented.
+nor live-world MPI execution is implemented.
 
 ## Descriptions and MPI migration
 
-**Direction:** Methods such as description should initially be defined at
-wizard level and invoke user MPI in the way the familiar `look` behavior
-expects. Method execution and the associated requester relationship need
-explicit security semantics; see [security](security.md).
+**Direction:** System-defined methods such as description should invoke
+user MPI in the way familiar `look` behavior expects, subject to explicit
+method-call and execution policy. The description uses ordinary receiver
+authority without WIZARD-derived privilege; see
+[object methods](objectmethods.md#direction-for-executable-descriptions) and
+[security](security.md).
 
 Some descriptions use `{tell:...,me}` to send output in pieces and work around
 the legacy approximately 4 KB return limit. TinyMIRE should support larger
 responses. A possible transition is a globally defined `{print:...}` on the
-existing MUCK that wraps the current tell behavior, while TinyMIRE treats
-print as emitting to a controlled response stream rather than a general
-message to a player. Users could be warned that direct tell in this role is
-deprecated and may break in future systems.
+existing MUCK that wraps the current tell behavior. For TinyMIRE description
+calls, the intended `{print}` buffers a prefix to the returned MPI text,
+separate from notifications; future foreground calls may deliver output
+directly. See [MPI output](mpi.md#returned-output-versus-notifications).
 
 **Proposal:** An importer may convert clearly recognizable cases on a
 best-effort basis, preserve original MPI, and report uncertain cases for
 review. Shared code and conditional calls can make it impossible to infer
 whether a tell contributes to a description. Exact conversion rules, response
-limits, compatibility behavior, and whether descriptions may have side
-effects remain open; `{print}` and conversion are not implemented.
+limits, compatibility behavior, and the range of authorized side effects
+remain open; `{print}` and conversion are not implemented.
 
 ## Design sequence and open questions
 

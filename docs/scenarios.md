@@ -11,6 +11,37 @@ later become a separate automated test. Where a step fails, the operation
 stops: subsequent success steps do not run. Exact messages and unresolved
 policy choices should not be inferred from these examples.
 
+## Executable description request
+
+**Actors and objects:** Alice requests a description of a locally visible
+thing owned by Bob. The site allows its description method to call Alice's
+species method under the requester relationship.
+
+**Expected:**
+
+- The description's receiver is the thing, its requester and initiator are
+  Alice, and its ordinary effective authority is Bob's. If Alice invoked a
+  command script, that script is the immediate caller and the relationship
+  is inherited rather than supplied as an arbitrary argument.
+- The description may call Alice's species method when her individual
+  policy permits, but it does not gain Alice's general property permissions
+  or location. If Alice denies the method, the call is denied even when
+  the site default permits it.
+- If Bob is a wizard, wizard-bit privileges are unavailable to this
+  description. A separately granted capability can still authorize its
+  intended operation.
+- `A{print:B}C{print:D}E` returns `BDACE`. An authorized property write
+  completed before a later error remains committed, but buffered description
+  output is discarded.
+- Changing the thing's owner or revoking call permission invalidates an
+  in-progress description without switching its principal. A withheld
+  requester location produces the agreed non-object marker, not a room
+  reference.
+
+These are future acceptance goals; current `look` only supports a static
+current-room description. See
+[executable descriptions](objectmethods.md#direction-for-executable-descriptions).
+
 ## Remote cinfo request
 
 **Actors:** Alice is the requester; Bob is the persona being queried.
@@ -20,11 +51,12 @@ policy choices should not be inferred from these examples.
 **Expected:**
 
 - Bob's cinfo method knows Alice is the requester.
-- It may read Alice's species if the request-scoped policy permits it.
+- It may call Alice's species method if the request-scoped policy permits it,
+  without receiving general access to Alice's properties.
 - The request relationship does not reveal Alice's location.
 - The method does not gain Alice's permissions.
 
-**Open questions:** Which requester attributes are available? Cinfo can
+**Open questions:** Which requester methods are available? Cinfo can
 request a specific field or return a fixed set of fields when none is
 specified; how is the requested field communicated in the request context?
 How do field-specific permissions and denial responses work?
