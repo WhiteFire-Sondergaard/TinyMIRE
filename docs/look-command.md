@@ -44,6 +44,12 @@ lines 20-43). Source `main` also recognizes `#h` and `#v` prefixes for help
 and version before ordinary parsing (source lines 1082-1105); help dispatch
 itself is in an external library.
 
+The user reports the existing look exit as `#1916EW`, owned by WhiteWizard,
+with names `look;loo;lo;l;lookat;looat;loat;lat;read;rea;re`. This is a
+reported deployed configuration, not something established from the supplied
+program files. In particular, `read` and its aliases are additional
+workflows, not merely prefixes of `look`.
+
 An empty argument becomes `here`. The parser strips an initial `at `, then
 tries `=`, ` in `, and ` on ` in that order. If no container was found and
 the `at` flag is set, it tries possessive `'s ` or the first space as a
@@ -51,6 +57,28 @@ separator, swapping the resulting player/container and target. The flag can
 also come from the invoked command name. Consequently names with spaces and
 separator text have parsing ambiguities; this is not a general grammar with
 escaping (source lines 224-273).
+
+**`lookat` versus `look at`:** For nonempty target text, the program's
+parser is expected to set the same `at` flag and parse the same target for
+`lookat <text>` and `look at <text>`. It searches the invoked command name
+for `at` if the argument did not start with `at `; this also applies to the
+reported `looat`, `loat`, and `lat` aliases. The flag affects both
+possessive/player-content parsing and remote-description selection. The
+reported `read`, `rea`, and `re` aliases do not set it by themselves, but
+an explicit `at ` argument does.
+
+This conclusion assumes the listed exit actually dispatches to this program.
+In the separately inspected `/home/wfire/Tap/Code/muck_master/` checkout at
+revision `7b2210853a2bdbb8e73eb95bd313bb5beaec7f0b`, `src/match.c:364-387`
+records the matched input command and remaining argument, `src/move.c:465-467`
+invokes the destination program, and `src/interp.c:194-207` supplies those
+as `COMMAND` and the initial argument. The local MUF manual describes
+`INSTRING` as case-insensitive (`man.txt:1144-1147`). These observations
+support the parser prediction, not a deployed runtime test or a guarantee
+that all downstream MPI/program behavior is identical: the command strings
+themselves differ. One edge case is also different: after stripping, bare
+`look at` supplies `at` as the target rather than matching the `at ` prefix,
+whereas bare `lookat` has an empty argument and defaults to `here`.
 
 An explicit container is matched first using the server `match` primitive.
 A transparent exit linked to a room is replaced with its destination for
@@ -225,6 +253,10 @@ claim dependencies are implemented before they exist.
   `me` and permitted references. Define exact name, alias, ambiguity, and
   authorization behavior using the shared matcher and visibility policy;
   protect against guessing inaccessible objects.
+- Consider the reported `lookat` family and `read` family explicitly
+  rather than assuming ordinary `look` prefix matching supplies them.
+  Decide their interaction with built-in and exit precedence, the `at` flag,
+  and empty arguments; retain the existing command-dispatch protections.
 - Render room names, descriptions, and visible contents in the legacy order.
   Do not prepend a name for ordinary things, personas, scripts, or exits.
   Display the ordinary-object missing-description fallback. Emit a contents
@@ -351,6 +383,8 @@ claim dependencies are implemented before they exist.
 
 - How should TinyMIRE match local targets and detail aliases, especially
   separator-containing names, duplicate exact aliases, and direct references?
+- Which reported look/read aliases should be built-ins, and should `lookat`
+  and `look at` retain the legacy empty-argument and parsing differences?
 - Which existing object-visibility and presence policies govern a contents
   listing without revealing hidden identity, location, or online status?
 - Which operations use the basic lock, and how should the stub be retired
