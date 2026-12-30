@@ -194,6 +194,38 @@ eligible by default on the consumer side; explicit trust can also authorize
 sources such as a site's global environment. The source-side defaults,
 delegation, and precise trust and denial precedence remain to be designed.
 
+For the first envprop implementation, use the execution principal as the
+consumer. A group principal may match its owning persona's persona-scoped
+acceptance rules without inheriting that persona's authority. Selecting a
+starting object does not select a different principal. A script that needs
+the invoking persona's viewpoint can use invoker execution when authorized.
+
+Administrators may approve cross-owner sources directly, or designate
+specific paths and subtrees in which source controllers may grant cross-owner
+envprop use. Paths outside those designated areas remain administrator
+managed; the site might, for example, designate `/_userenv` as a subtree.
+An owner may authorize publication of wizard-write, user-readable
+properties within an opened subtree, but may not authorize publication of
+wizard-read properties. This distinction applies to every path component,
+including protected descendants beneath the subtree root; an administrator
+may manage publication of wizard-read properties separately.
+An owner's publication grant still requires consumer acceptance, but opening
+a path to owner publication also makes published values on that path accepted
+by default. A consumer may reject such a source. Site approval may also
+supply default acceptance, while an administrator's mandatory acceptance
+overrides persona rejection without itself granting source eligibility or
+changing nearest-first resolution. For overlapping ordinary acceptance
+rules, any matching reject wins. Missing rules inherit the policy's applicable
+default rather than storing an `inherit` effect.
+
+The intended management interface follows `@capability`: it must support
+creating, inspecting, and revoking the applicable rules. A detailed view
+should identify both rules that directly mention an object and indirect
+effects such as owner-scoped rules or defaults. `examine` should show a
+concise section for rules directly involving the object. Both views must
+respect policy visibility and avoid disclosing hidden identities or paths.
+These inspection features are not implemented for envprops yet.
+
 For an unapproved group-owned source, the intended ownership-based defaults
 also cover objects owned by that group and the group's owning persona.
 Ordinary group members do not gain those defaults merely through membership.
