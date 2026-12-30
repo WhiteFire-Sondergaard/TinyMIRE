@@ -1,11 +1,10 @@
 # Policy gates: shared rules and exploration
 
 **Status:** Design under exploration. Remote-look object settings and
-object-type defaults use the shared decision logic. Envprop path-scoped
-publication, source, and acceptance rules can be stored, inspected, audited,
-and revoked, but are **not evaluated by Lua**. MPI macro gates and envprop
-resolution behavior remain design cases. Existing capability and
-property-grant behavior is unchanged.
+object-type defaults use shared decision logic. Lua envprop and inherited MPI
+description reads share path-scoped publication, source, and acceptance
+gates. MPI macro gates and general MPI execution remain design cases.
+Ordinary capability and direct property-grant behavior is unchanged.
 
 ## Purpose and boundaries
 
@@ -56,15 +55,14 @@ assume identical defaults, scope, precedence, or resolution behavior:
   separate consumer acceptance gate is not implemented. Review its fit
   before changing it.
 - **Envprops:** Source permission to supply a value and consumer acceptance
-  are separate future decisions; returning the value does not require
+  are separate decisions; returning the value does not require
   ordinary direct property-read permission.
 - **MPI macros:** The proposed model separates source execution permission
   from consumer trust and has explicit denial and transfer rules. Macro
   execution does not require ordinary property-read permission.
 
-These are not a promise that the current implementations already share a
-common engine or commands. In particular, a source approval for one use
-does not approve it for another. See the worked cases below and
+These uses do not all share an engine or commands. In particular, a source
+approval for one use does not approve it for another. See the worked cases below and
 [registration lookup](security.md#object-matching-and-registration-trust).
 
 For each new candidate use, specify:
@@ -94,8 +92,8 @@ revoke unrelated grants or treat a no-op owner update as a transfer.
 Approving a group as a source expresses trust in the group's owner to manage
 who may edit the group's builds. A change of group owner changes that trust
 relationship, even though the group UUID and ownership of its objects may
-remain unchanged. Future group-scoped envprop approvals must therefore account
-for group-owner transfers: revoke affected positive approvals and preserve
+remain unchanged. Group-scoped envprop approvals therefore account for
+group-owner transfers: revoke affected positive approvals and preserve
 applicable denies. Group membership alone does not grant editing, protected
 property access, or policy-management authority. Protected writes and
 delegation remain separate permissions.
@@ -126,9 +124,8 @@ walks environment parents.
 
 The shared storage records rules, type defaults and their audit events; the
 specific authorization service defines how each effective value is used.
-The shared gate decision code now evaluates the existing remote-look
-decision and defines the intended envprop acceptance precedence. Envprop
-rules are stored but are not yet consulted by Lua.
+The shared gate decision code evaluates the existing remote-look decision
+and envprop acceptance precedence.
 The first policy is `look.remote`. Its object is the container when deciding
 whether a look is restricted, or the target when looking for its opt-in. The
 same setting's target-side `deny` is not a veto on an allowing container:
@@ -172,18 +169,12 @@ new owner may inherit a live type default. A no-op owner update changes
 nothing. Object deletion removes its rule without broadening its scope;
 dbref reuse must not transfer a rule to another UUID.
 
-## Design cases before broader implementation
+## Envprop implementation and further design cases
 
 ### Environment-property reads
 
-Current Lua lookup checks candidate property reads in order, skips
-inaccessible candidates, and reports invalid requests or database errors;
-it does not disclose skipped values. See
-[extensions](extensions.md#properties-locks-and-mpi). It does not check
-whether the consumer trusts a source, so a readable nearer property can
-shadow a desired ancestor's value.
-
-**Future direction:** Each candidate needs two separate decisions:
+Lua and inherited MPI description reads use one gate evaluator. Each
+candidate needs two separate decisions:
 
 1. A source-side grant or equivalent authority permits use of the particular
    property through envprop.
@@ -195,14 +186,14 @@ value; it does not require an additional ordinary property-read grant or
 grant general direct read access. Consumer trust alone does not grant
 source-side permission. An appropriate same-owner source is intended to be
 eligible by default on the consumer side; explicit trust can also authorize
-sources such as a site's global environment. The source-side defaults,
-delegation, and precise trust and denial precedence remain to be designed.
+sources such as a site's global environment.
 
-For the first envprop implementation, use the execution principal as the
-consumer. A group principal may match its owning persona's persona-scoped
-acceptance rules without inheriting that persona's authority. Selecting a
-starting object does not select a different principal. A script that needs
-the invoking persona's viewpoint can use invoker execution when authorized.
+Lua uses the execution principal as the consumer. MPI description reads match
+both the server-selected receiver and its execution principal. A group
+principal also matches its owning persona's persona-scoped rules without
+inheriting that persona's authority. Selecting a starting object does not
+select a different principal or receiver. A script that needs the invoking
+persona's viewpoint can use invoker execution when authorized.
 
 Administrators may approve cross-owner sources directly, or designate
 specific paths and subtrees in which source controllers may grant cross-owner
@@ -224,22 +215,28 @@ changing nearest-first resolution. For overlapping ordinary acceptance
 rules, any matching reject wins. Missing rules inherit the policy's applicable
 default rather than storing an `inherit` effect.
 
-The intended management interface follows `@capability`: it must support
-creating, inspecting, and revoking the applicable rules. A detailed view
-should identify both rules that directly mention an object and indirect
-effects such as owner-scoped rules or defaults. `examine` should show a
-concise section for rules directly involving the object. Both views must
-respect policy visibility and avoid disclosing hidden identities or paths.
-The first inspection views now expose potentially relevant stored rules;
-they do not evaluate eligibility, acceptance, or defaults.
+Any matching source denial overrides source allows and same-owner source
+eligibility, even if a site source approval or mandatory acceptance applies.
+An independent site source approval makes the source accepted by default,
+but consumers can reject it unless a site acceptance rule is mandatory.
+A site publication denial closes only source-owner publication; it does not
+itself remove same-owner eligibility or independent site source approvals.
+For paths with an `@` component, only a site source approval can establish
+eligibility. Ordinary property-read grants, script grants, and WIZARD
+authority do not independently establish envprop eligibility or acceptance.
 
-For an unapproved group-owned source, the intended ownership-based defaults
+The management interface follows `@capability`: it supports creating,
+inspecting, and revoking rules. `#inspect` labels directly related and
+potentially relevant indirect rules and describes live defaults; `examine`
+shows a concise selection of direct rules to controllers. These views redact
+hidden identities and paths and do not evaluate eligibility or acceptance.
+The narrower `#gatelist` also remains available to scoped policy managers.
+
+For an unapproved group-owned source, the ownership-based defaults
 also cover objects owned by that group and the group's owning persona.
 Ordinary group members do not gain those defaults merely through membership.
 These defaults remain subject to applicable denies and other authorization;
-they do not grant editing or general property-read access. How an operation
-identifies an object consumer or a persona consumer must be specified without
-letting a caller assert that identity. These envprop defaults are not implemented.
+they do not grant editing or general property-read access.
 
 Registrations may need a different treatment: a member editing a group
 area may want a group registration such as `$parentroom`. Today a member can
@@ -251,7 +248,7 @@ it must not imply broader envprop or macro access.
 
 For example, a lookup from A searches nearer room B before ancestor room C:
 
-| Candidate | Future decision |
+| Candidate | Decision |
 |---|---|
 | B is readable and permits envprop use, but A does not trust B | Skip B; consider C |
 | C is trusted and permits envprop use, but ordinary direct read is not granted | Return C's value |
@@ -266,13 +263,12 @@ distinction prevents an unwanted nearer source from shadowing a desired
 ancestor. Registration trust is implemented for registrations only; it is
 not an envprop grant or gate.
 
-The design must support appropriately scoped source and consumer rules,
-including property paths or subtrees, without letting a caller-chosen start
-object assert its own trust or authority. Specify the trusted consumer
-identity, path matching, ownership-transfer lifecycle, type defaults, and
-administration before lookup integration. The newer envprop store expresses
-these selectors, but does not yet evaluate them. Current Lua behavior is
-unchanged; MPI envprop remains unimplemented.
+Lua and MPI retain different traversal and value conventions: Lua skips
+intermediate non-room containers and accepts an empty value, while inherited
+MPI description reads follow the location chain and skip empty scalar values.
+MPI strict property reads remain ordinary direct reads. Description reads
+recheck the gate before returning buffered output. See
+[room describe](objectmethods.md#implemented-first-slice-room-describe).
 
 ### MPI macro execution
 
@@ -285,8 +281,8 @@ execution permission need not confer property-read access. These are
 different semantics from an object rule overriding a type default.
 
 The envprop rule store is restricted to that policy and does not implement
-MPI macro decisions or deny composition. It must not be presented as an MPI implementation. Model
-cross-owner transfers, active-expansion rechecks, and candidate skipping
+MPI macro decisions or their deny composition. It is not a macro gate.
+Model cross-owner transfers, active-expansion rechecks, and candidate skipping
 before choosing how to extend it. Preserve receiver execution authority and
 existing notification and output boundaries.
 

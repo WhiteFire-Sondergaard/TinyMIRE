@@ -518,8 +518,10 @@ precedence rule for other permissions, MPI macros, or environment properties.
 Future consumers must coordinate the check with relevant policy, ownership,
 activity and location changes and recheck it before disclosure; the current
 prototype alone does not provide a complete invocation or consistency boundary.
-See [policy gates](policy-gates.md) for management, audit, and the separate
-envprop and MPI design cases.
+Lua envprop and inherited MPI description reads use a separate shared
+source-eligibility and consumer-acceptance gate, not ordinary direct
+property-read authority. See [policy gates](policy-gates.md) for their
+management, audit, precedence, and the separate MPI macro design.
 
 Store principal and object-scope references using stable object UUIDs, not
 reusable dbrefs. Recycling a referenced object must never transfer a grant to

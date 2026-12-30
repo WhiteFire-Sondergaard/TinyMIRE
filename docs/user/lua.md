@@ -306,13 +306,17 @@ can match the top-level script or its effective principal as recipient. See
 
 `object:prop_env(path)` searches the starting object, then ancestor rooms in
 location order, skipping intermediate non-room containers. It returns the first
-readable property's native value and its source object handle, or `nil, nil`
-when no readable value exists. Inaccessible candidates are skipped; invalid
+property allowed by the envprop gate as a native value and source object
+handle, or `nil, nil` when none qualifies. Rejected candidates are skipped; invalid
 paths and database failures raise errors. Empty strings, zero and false count
-as values. The lookup uses the effective principal's current permissions and
-grants to the script. It checks up to 256 objects
-in the location chain; cycles and longer chains raise errors. A source handle
-does not grant further access.
+as values. The gate uses the effective execution principal, not the starting
+object or a caller-selected identity. It is independent of ordinary property
+read grants, including grants to scripts; an envprop result does not authorize
+`prop_read`. The same gate is used by inherited MPI description reads, with
+language-specific traversal and conversion. See
+[envprop gate rules](capabilities.md#environment-property-gate-rules).
+The lookup checks up to 256 objects in the location chain; cycles and longer
+chains raise errors. A source handle does not grant further access.
 
 ### Property lists
 

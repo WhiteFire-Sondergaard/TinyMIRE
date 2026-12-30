@@ -23,7 +23,7 @@ final class DescriptionProperties {
             World.ObjectType.ROOM, World.ObjectType.THING, World.ObjectType.EXIT,
             World.ObjectType.PERSONA, World.ObjectType.GROUP, World.ObjectType.SCRIPT);
 
-    private record Read(UUID object, String path) { }
+    private record Read(UUID object, String path, boolean inherited) { }
     private record Value(PropertyCommand.Type type, String text) { }
 
     private final Connection connection;
@@ -64,8 +64,11 @@ final class DescriptionProperties {
 
     void recheck() throws SQLException {
         for (Read read : reads) {
-            if (!authorization.forScript(false).allowsMethodProperty(
-                    connection, principal, receiver, read.object(), read.path(), "read_property")) {
+            boolean allowed = read.inherited()
+                    ? EnvironmentPropertyGate.allows(connection, principal, receiver, read.object(), read.path())
+                    : authorization.forScript(false).allowsMethodProperty(
+                            connection, principal, receiver, read.object(), read.path(), "read_property");
+            if (!allowed) {
                 throw new IllegalArgumentException("Description property access was revoked.");
             }
         }
@@ -90,7 +93,7 @@ final class DescriptionProperties {
             if (!visited.add(current) || visited.size() > MAX_ANCESTORS) {
                 throw new IllegalArgumentException("MPI property inheritance limit or cycle.");
             }
-            Optional<Value> value = property(current, path, !current.equals(object));
+            Optional<Value> value = property(current, path, true);
             if (value.isPresent()
                     && (value.get().type() == PropertyCommand.Type.ARRAY || !value.get().text().isEmpty())) {
                 return value;
@@ -111,14 +114,16 @@ final class DescriptionProperties {
         return property(object, path, false);
     }
 
-    private Optional<Value> property(UUID object, String path, boolean skipDenied) throws SQLException {
+    private Optional<Value> property(UUID object, String path, boolean inherited) throws SQLException {
         if (++readCount > MAX_READS) throw new IllegalArgumentException("MPI property read limit exceeded.");
-        if (!authorization.forScript(false).allowsMethodProperty(
+        if (inherited && !EnvironmentPropertyGate.allows(connection, principal, receiver, object, path)) {
+            return Optional.empty();
+        }
+        if (!inherited && !authorization.forScript(false).allowsMethodProperty(
                 connection, principal, receiver, object, path, "read_property")) {
-            if (skipDenied) return Optional.empty();
             throw new IllegalArgumentException("MPI property access denied.");
         }
-        reads.add(new Read(object, path));
+        reads.add(new Read(object, path, inherited));
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT prop_type::text,
                     CASE prop_type

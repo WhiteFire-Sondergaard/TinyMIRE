@@ -52,7 +52,7 @@ final class PolicyGates {
         validate(rule);
         requireAuthority(connection, actor, rule, authorization);
         if (authority.equals("SOURCE") && effect.equals("allow")) {
-            if (wizardReadPath(path)) {
+            if (EnvironmentPropertyGate.wizardReadPath(path)) {
                 throw new IllegalArgumentException("Only a site manager may approve wizard-read paths.");
             }
             if (!siteOpen(connection, path, subtree)) {
@@ -81,7 +81,7 @@ final class PolicyGates {
             try (ResultSet rows = insert.executeQuery()) {
                 rows.next();
                 return List.of("Envprop gate rule " + rows.getObject(1, UUID.class)
-                        + " saved. Envprop gates are not active yet.");
+                        + " saved.");
             }
         }
     }
@@ -122,13 +122,6 @@ final class PolicyGates {
             }
         }
         return new Selector(kind, id);
-    }
-
-    private static boolean wizardReadPath(String path) {
-        for (String component : path.split("/")) {
-            if (component.startsWith("@")) return true;
-        }
-        return false;
     }
 
     private static boolean siteOpen(Connection connection, String path, boolean subtree) throws SQLException {
@@ -217,43 +210,49 @@ final class PolicyGates {
             throw new IllegalArgumentException("Permission denied.");
         }
         int offset = CapabilityGrants.offset(argument);
-        List<String> result = relevant(connection, actor, object, false, offset, authorization);
+        List<String> result = relevant(connection, actor, object, false, offset, 50, false, authorization);
         if (result.isEmpty()) result.add("No matching envprop gate rules.");
         else if (!result.getLast().startsWith("More gate rules:")) result.add("End of envprop gate rules.");
-        result.add("Envprop gates are not active yet; live defaults and candidate eligibility are not evaluated.");
+        result.add("Live defaults and candidate eligibility are not evaluated by this listing.");
         return result;
     }
 
     static List<String> direct(Connection connection, UUID actor, UUID object, WorldAuthorization authorization)
             throws SQLException {
-        return relevant(connection, actor, object, true, 0, authorization);
+        return relevant(connection, actor, object, true, 0, 5, false, authorization);
     }
 
-    private static List<String> relevant(Connection connection, UUID actor, UUID object, boolean direct, int offset,
-            WorldAuthorization authorization) throws SQLException {
+    static List<String> relevant(Connection connection, UUID actor, UUID object, boolean direct, int offset,
+            int limit, boolean labelRelation, WorldAuthorization authorization) throws SQLException {
         boolean site = authorization.hasCapability(connection, actor, "grant.manage", null);
         ObjectInformation information = new ObjectInformation(connection, authorization, actor, actor);
         List<String> result = new ArrayList<>();
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT r.id, r.rule_kind, r.authority, r.consumer_kind, r.consumer_id, r.source_kind, r.source_id,
-                       r.prop_path::text, r.subtree, r.effect
+                       r.prop_path::text, r.subtree, r.effect,
+                       (r.consumer_id=target.id OR r.source_id=target.id) AS directly_related
                 FROM policy_gate_rules r JOIN objects target ON target.id=?
+                LEFT JOIN objects target_owner ON target_owner.id=target.owner_id
                 WHERE r.consumer_id=target.id OR r.source_id=target.id
                    OR (? AND (r.rule_kind='PUBLISH'
-                       OR (r.rule_kind='SOURCE' AND r.source_kind='ANY')
-                       OR (r.rule_kind='ACCEPT' AND r.consumer_kind='ANY')
+                       OR r.source_kind='ANY' OR r.consumer_kind='ANY'
                        OR (r.consumer_kind='OWNER' AND r.consumer_id=target.owner_id)
-                       OR (r.source_kind='OWNER' AND r.source_id=target.owner_id)))
-                ORDER BY r.rule_kind, r.prop_path, r.id LIMIT 51 OFFSET ?
+                       OR (r.source_kind='OWNER' AND r.source_id=target.owner_id)
+                       OR (r.consumer_kind IN ('OBJECT', 'OWNER')
+                           AND ((target.object_type='GROUP' AND r.consumer_id=target.owner_id)
+                                OR (target_owner.object_type='GROUP'
+                                    AND r.consumer_id=target_owner.owner_id)))))
+                ORDER BY r.rule_kind, r.prop_path, r.id LIMIT ? OFFSET ?
                 """)) {
             query.setObject(1, object);
             query.setBoolean(2, !direct);
-            query.setInt(3, offset);
+            query.setInt(3, limit + 1);
+            query.setInt(4, offset);
             try (ResultSet rows = query.executeQuery()) {
                 while (rows.next()) {
-                    if (result.size() == (direct ? 5 : 50)) {
+                    if (result.size() == limit) {
                         result.add(direct ? "More direct rules; use @capability #gatelist."
-                                : "More gate rules: use offset " + ((long) offset + 50) + ".");
+                                : "More gate rules: use offset " + ((long) offset + limit) + ".");
                         return result;
                     }
                     Rule rule = rule(rows);
@@ -261,7 +260,8 @@ final class PolicyGates {
                     boolean sourceVisible = visible(information, rule.source(), site);
                     boolean pathVisible = consumerVisible && sourceVisible
                             && pathVisible(connection, actor, rule, site, authorization);
-                    result.add(rule.id() + " " + rule.kind().toLowerCase(Locale.ROOT) + " "
+                    result.add((labelRelation ? (rows.getBoolean(11) ? "direct " : "indirect ") : "")
+                            + rule.id() + " " + rule.kind().toLowerCase(Locale.ROOT) + " "
                             + rule.authority().toLowerCase(Locale.ROOT) + " "
                             + describe(connection, rule.consumer(), consumerVisible) + " "
                             + describe(connection, rule.source(), sourceVisible) + " "
@@ -276,7 +276,7 @@ final class PolicyGates {
     private static boolean pathVisible(Connection connection, UUID actor, Rule rule, boolean site,
             WorldAuthorization authorization) throws SQLException {
         if (site) return true;
-        if (wizardReadPath(rule.path())) return false;
+        if (EnvironmentPropertyGate.wizardReadPath(rule.path())) return false;
         if (rule.source().id() == null) return true;
         if (rule.source().kind().equals("OBJECT")) {
             return authorization.allowsProperty(connection, actor, rule.source().id(), rule.path(), "read_property");

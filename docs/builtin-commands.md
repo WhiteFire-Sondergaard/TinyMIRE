@@ -886,6 +886,7 @@ administer grants, see the
 @capability #revoke <principal>=<capability> <scope>
 @capability #list <principal>[=<offset>]
 @capability #check <principal>=<capability> [<target>]
+@capability #inspect <object>[=<capability|property|gate> [offset]]
 @capability #objectgrant <object>=<capability> <principal|*>
 @capability #objectrevoke <object>=<capability> <principal|*>
 @capability #objectlist <object>[=<offset>]
@@ -925,6 +926,13 @@ are not supported.
 `#remotelook` manages the separate
 [remote-look policy prototype](user/capabilities.md#remote-look-policy-prototype);
 it does not yet enable looking at objects.
+
+`#inspect` gives object controllers and grant managers a paginated,
+visibility-aware listing of direct and potentially relevant indirect
+permissions and policy defaults. It is not an access decision; see
+[inspecting an object's permissions](user/capabilities.md#inspecting-an-objects-permissions)
+for sections, visibility, and limitations. Controller-visible `examine`
+includes a shorter selection of direct rules.
 
 The initial catalog contains:
 

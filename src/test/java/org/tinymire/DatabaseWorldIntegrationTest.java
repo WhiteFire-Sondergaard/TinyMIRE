@@ -106,6 +106,133 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
+    public void permissionInspectionShowsDirectAndIndirectRulesWithRedaction() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id)
+                VALUES (50, 'GROUP', 'Inspection team', '%s');
+                INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=50;
+                INSERT INTO objects (dbref, object_type, name, owner_id, flags)
+                SELECT 51, 'THING', 'Inspection object', id, ARRAY['LINK_OK']::object_flag_enum[]
+                FROM objects WHERE dbref=50;
+                INSERT INTO things (object_id, home_id)
+                SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects WHERE dbref=51;
+                """.formatted(explorer));
+        world.capabilityCommand(wizard, "grant", "Explorer", "policy.manage group:#50");
+        world.capabilityCommand(wizard, "grant", "Explorer", "script.publish_delegated global");
+        world.capabilityCommand(wizard, "grant", "Wizard", "script.approve_library global");
+        world.capabilityCommand(wizard, "objectgrant", "#51", "exit.destination Explorer");
+        world.capabilityCommand(wizard, "typeobjectgrant", "THING", "link.destination *");
+        world.capabilityCommand(wizard, "typegrant", "THING", "build.create global");
+        world.capabilityCommand(wizard, "propgrant", "#51", "read Explorer exact /_sample");
+        world.capabilityCommand(wizard, "propdelegate", "Explorer",
+                "read object:#51 object:Explorer exact normal /_sample");
+        world.capabilityCommand(wizard, "typepropgrant", "THING", "read * exact restricted /@secret");
+        world.capabilityCommand(wizard, "propgrant", "#0", "read Explorer exact /_private");
+        world.capabilityCommand(explorer, "remotelook", "#51", "deny");
+        String ownerRule = world.capabilityCommand(explorer, "gatecreate", "envprop",
+                "accept consumer object:me object:#51 exact /_weather deny").getFirst().split(" ")[3];
+
+        List<String> capabilities = world.capabilityCommand(explorer, "inspect", "#51", "capability");
+        assertTrue(capabilities.stream().anyMatch(line -> line.contains("indirect capability grant")
+                && line.contains("group=#50")));
+        assertTrue(capabilities.stream().anyMatch(line -> line.contains("indirect capability grant")
+                && line.contains("script.publish_delegated") && line.contains("scope=global")));
+        assertFalse(capabilities.stream().anyMatch(line -> line.contains("script.approve_library")));
+        assertTrue(capabilities.stream().anyMatch(line -> line.contains("direct object capability")
+                && line.contains("exit.destination")));
+        assertTrue(capabilities.stream().anyMatch(line -> line.contains("indirect object type default")
+                && line.contains("link.destination")));
+        assertTrue(capabilities.stream().anyMatch(line -> line.contains("indirect principal type default")
+                && line.contains("build.create")));
+        assertTrue(capabilities.stream().anyMatch(line -> line.contains("direct flag mapping")
+                && line.contains("LINK_OK")));
+        assertTrue(world.capabilityCommand(wizard, "inspect", "#51", "capability").stream()
+                .anyMatch(line -> line.contains("script.approve_library")));
+        world.capabilityCommand(wizard, "typerevoke", "THING", "build.create global");
+        assertFalse(world.capabilityCommand(explorer, "inspect", "#51", "capability").stream()
+                .anyMatch(line -> line.contains("principal type default") && line.contains("build.create")));
+
+        List<String> properties = world.capabilityCommand(explorer, "inspect", "#51", "property");
+        assertTrue(properties.stream().anyMatch(line -> line.contains("direct property grant")
+                && line.contains("/_sample")));
+        assertTrue(properties.stream().anyMatch(line -> line.contains("direct property delegation")
+                && line.contains("/_sample")));
+        assertTrue(properties.stream().anyMatch(line -> line.contains("indirect property type default")
+                && line.contains("path=(hidden)")));
+        assertFalse(properties.stream().anyMatch(line -> line.contains("/@secret")));
+        List<String> self = world.capabilityCommand(explorer, "inspect", "me", "property");
+        assertTrue(self.stream().anyMatch(line -> line.contains("target=(hidden)") && line.contains("path=(hidden)")));
+        assertFalse(self.stream().anyMatch(line -> line.contains("/_private")));
+        assertTrue(world.capabilityCommand(wizard, "inspect", "#51", "property").stream()
+                .anyMatch(line -> line.contains("/@secret")));
+
+        List<String> groupGates = world.capabilityCommand(explorer, "inspect", "#50", "gate");
+        assertTrue(groupGates.stream().anyMatch(line -> line.startsWith("indirect ") && line.contains(ownerRule)));
+        List<String> gates = world.capabilityCommand(explorer, "inspect", "#51", "gate");
+        assertTrue(gates.stream().anyMatch(line -> line.contains("direct object policy look.remote=deny")));
+        assertTrue(gates.stream().anyMatch(line -> line.contains("Envprop defaults:")));
+        assertTrue(gates.stream().anyMatch(line -> line.contains("not an access decision")));
+        world.capabilityCommand(explorer, "requestname", "me", "deny");
+        world.capabilityCommand(wizard, "requestdefault", "name", "deny");
+        assertTrue(world.capabilityCommand(explorer, "inspect", "me", "gate").stream()
+                .anyMatch(line -> line.contains("requester-name=deny site-default=deny")));
+        List<String> examined = world.examine(explorer, "#51", "");
+        assertTrue(examined.stream().anyMatch(line -> line.contains("direct object capability")));
+        assertTrue(examined.stream().anyMatch(line -> line.contains("direct property grant")));
+        assertTrue(examined.stream().anyMatch(line -> line.contains("look.remote=deny")));
+        assertFalse(examined.stream().anyMatch(line -> line.contains("/@secret")));
+        assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(explorer, "inspect", "#1", ""));
+        execute(admin, "UPDATE objects SET owner_id='" + wizard + "' WHERE dbref=50");
+        assertFalse(world.capabilityCommand(wizard, "inspect", "#50", "gate").stream()
+                .anyMatch(line -> line.contains(ownerRule)));
+    }
+
+    @Test
+    public void permissionInspectionPaginatesEachSection() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        execute(admin, """
+                INSERT INTO policy_gate_rules
+                  (policy_name, rule_kind, authority, consumer_kind, source_kind, prop_path, subtree, effect)
+                SELECT 'envprop', 'PUBLISH', 'SITE', 'ANY', 'ANY', '/inspection/'||n, false, 'allow'
+                FROM generate_series(1, 55) n;
+                INSERT INTO property_type_defaults
+                  (target_type, recipient_kind, operation, prop_path, subtree, restricted, granted_by)
+                SELECT 'PERSONA', 'PUBLIC', 'READ', '/inspection/'||n, false, false, '%s'
+                FROM generate_series(1, 55) n;
+                INSERT INTO objects (dbref, object_type, name, owner_id)
+                SELECT 1000+n, 'THING', 'Inspection recipient '||n, '%s' FROM generate_series(1, 55) n;
+                INSERT INTO things (object_id, home_id)
+                SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects WHERE dbref BETWEEN 1001 AND 1055;
+                INSERT INTO object_capability_policies (object_id, capability, principal_id)
+                SELECT '%s', 'object.read_identity', id FROM objects WHERE dbref BETWEEN 1001 AND 1055;
+                """.formatted(explorer, explorer, explorer));
+        List<String> preview = world.capabilityCommand(explorer, "inspect", "me", "");
+        assertEquals(5, preview.stream().filter(line -> line.contains("property type default")).count());
+        assertTrue(preview.stream().anyMatch(line -> line.contains("offset 5")));
+        for (String section : List.of("property", "gate")) {
+            List<String> first = world.capabilityCommand(explorer, "inspect", "me", section);
+            List<String> second = world.capabilityCommand(explorer, "inspect", "me", section + " 50");
+            String marker = section.equals("gate") ? " publish site " : "property type default";
+            assertEquals(50, first.stream().filter(line -> line.contains(marker)).count());
+            assertEquals(5, second.stream().filter(line -> line.contains(marker)).count());
+            assertTrue(first.stream().anyMatch(line -> line.contains("offset 50")));
+            assertFalse(second.stream().anyMatch(line -> line.contains("offset 100")));
+        }
+        List<String> firstCapabilities = world.capabilityCommand(explorer, "inspect", "me", "capability");
+        List<String> secondCapabilities = world.capabilityCommand(explorer, "inspect", "me", "capability 50");
+        long firstRules = firstCapabilities.stream().filter(line -> line.contains("object capability")).count();
+        long secondRules = secondCapabilities.stream().filter(line -> line.contains("object capability")).count();
+        assertEquals(55, firstRules + secondRules);
+        assertTrue(firstRules > 0 && secondRules > 0);
+        assertTrue(firstCapabilities.stream().anyMatch(line -> line.contains("offset 50")));
+        assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(explorer, "inspect", "me", "gate -1"));
+    }
+
+    @Test
     public void envpropGateManagementRequiresAuthorityAndAnOpenedPath() throws Exception {
         loadFixture();
         UUID wizard = objectId("Wizard");
@@ -138,7 +265,7 @@ public class DatabaseWorldIntegrationTest {
                 "envprop", "source source * object:me tree /_open allow"));
         String created = world.capabilityCommand(explorer, "gatecreate", "envprop", sourceRule).getFirst();
         String id = created.split(" ")[3];
-        assertTrue(created.contains("not active"));
+        assertTrue(created.contains("saved"));
         assertTrue(world.capabilityCommand(explorer, "gatecreate", "envprop",
                 "source source * object:me tree /_OPEN/~MANAGED allow").getFirst().contains(id));
         assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(explorer, "gatecreate",
@@ -222,6 +349,187 @@ public class DatabaseWorldIntegrationTest {
             assertEquals("deny", rows.getString(1));
             assertFalse(rows.next());
         }
+    }
+
+    @Test
+    public void envpropGateResolvesOwnershipPublicationAndDenial() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id)
+                VALUES (50, 'GROUP', 'Env team', '%s');
+                INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=50;
+                INSERT INTO group_members (group_id, persona_id, role)
+                SELECT id, '%s', 'member' FROM objects WHERE dbref=50;
+                INSERT INTO objects (dbref, object_type, name, owner_id)
+                SELECT 51, 'THING', 'Env source', id FROM objects WHERE dbref=50;
+                INSERT INTO things (object_id, home_id)
+                SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects WHERE dbref=51;
+                """.formatted(explorer, wizard));
+        UUID group = objectId("Env team");
+        UUID groupSource = objectId("Env source");
+        assertTrue(EnvironmentPropertyGate.allows(admin, explorer, null, groupSource, "/_weather"));
+        assertTrue(EnvironmentPropertyGate.allows(admin, group, null, groupSource, "/_weather"));
+        assertFalse(EnvironmentPropertyGate.allows(admin, wizard, null, groupSource, "/_weather"));
+        assertFalse(EnvironmentPropertyGate.allows(admin, explorer, null, groupSource, "/_weather/@hidden"));
+        assertFalse(EnvironmentPropertyGate.allows(admin, explorer, null, room, "/_weather"));
+
+        String denied = world.capabilityCommand(explorer, "gatecreate", "envprop",
+                "accept consumer object:me object:#51 tree /_weather deny").getFirst().split(" ")[3];
+        assertFalse(EnvironmentPropertyGate.allows(admin, explorer, null, groupSource, "/_WEATHER/today"));
+        assertFalse(EnvironmentPropertyGate.allows(admin, group, null, groupSource, "/_weather/today"));
+        assertTrue(EnvironmentPropertyGate.allows(admin, group, null, groupSource, "/_weatherball"));
+        world.capabilityCommand(explorer, "gaterevoke", denied, "");
+
+        String open = world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "publish site * * tree /_userenv allow").getFirst().split(" ")[3];
+        world.capabilityCommand(explorer, "gatecreate", "envprop",
+                "source source * owner:#50 tree /_userenv allow");
+        assertTrue(EnvironmentPropertyGate.allows(admin, wizard, null, groupSource, "/_USERENV/~weather"));
+        assertFalse(EnvironmentPropertyGate.allows(admin, wizard, null, groupSource, "/_userenv/@hidden"));
+        String closed = world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "publish site * * tree /_userenv/private deny").getFirst().split(" ")[3];
+        assertFalse(EnvironmentPropertyGate.allows(admin, wizard, null, groupSource, "/_userenv/private/item"));
+        assertTrue(EnvironmentPropertyGate.allows(admin, wizard, null, groupSource, "/_userenv/public"));
+        world.capabilityCommand(wizard, "gaterevoke", closed, "");
+        world.capabilityCommand(wizard, "gaterevoke", open, "");
+        assertFalse(EnvironmentPropertyGate.allows(admin, wizard, null, groupSource, "/_userenv/public"));
+        world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "source site * object:#51 exact /_userenv/@hidden allow");
+        assertTrue(EnvironmentPropertyGate.allows(admin, wizard, null, groupSource, "/_userenv/@hidden"));
+        world.capabilityCommand(explorer, "gatecreate", "envprop",
+                "source source * owner:#50 exact /_survives deny");
+        execute(admin, "UPDATE objects SET owner_id='" + wizard + "' WHERE id='" + group + "'");
+        assertFalse(EnvironmentPropertyGate.allows(admin, explorer, null, groupSource, "/_weather"));
+        assertTrue(EnvironmentPropertyGate.allows(admin, wizard, null, groupSource, "/_weather"));
+        assertTrue(EnvironmentPropertyGate.allows(admin, group, null, groupSource, "/_weather"));
+        assertFalse(EnvironmentPropertyGate.allows(admin, group, null, groupSource, "/_survives"));
+        assertFalse(EnvironmentPropertyGate.allows(admin, wizard, null, groupSource, "/_userenv/@hidden"));
+    }
+
+    @Test(timeout = 30000)
+    public void luaAndMpiShareEnvpropGatesButKeepLanguageLookupSemantics() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID garden = objectId("Garden");
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                UPDATE objects SET owner_id='%s' WHERE id='%s';
+                UPDATE objects SET location_id='%s' WHERE id='%s';
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                VALUES ('%s', '/_shared', 'STRING', 'remote');
+                UPDATE object_properties SET prop_text='{prop:_shared}'
+                WHERE object_id='%s' AND lower(prop_path)='/_/de';
+                """.formatted(explorer, garden, garden, explorer, room, garden));
+        UUID script = publishJavaScript("SharedEnvprop", explorer, wizard, "").frame().revision().script();
+        world.saveScript(explorer, script, World.ScriptLanguage.LUA, """
+                local value=world:object('%s'):prop_env('/_shared')
+                print(value == nil and 'missing' or value)
+                """.formatted(garden));
+        world.scriptCommand(explorer, "publish", "#" + script, "");
+        ExecutionContext context = world.startScript(wizard, script, null);
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(library));
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
+        assertEquals("missing\n", runtime.execute(context).standard());
+        assertEquals("", world.look(explorer).description());
+        world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "source site * object:#" + dbref(room) + " exact /_shared allow");
+        assertEquals("remote\n", runtime.execute(context).standard());
+        assertEquals("remote", world.look(explorer).description());
+        assertThrows(ScriptPermissionException.class,
+                () -> enabled.readScriptProperty(context, room, "/_shared"));
+
+        world.capabilityCommand(explorer, "gatecreate", "envprop",
+                "accept consumer object:#" + dbref(garden) + " object:#" + dbref(room)
+                        + " exact /_shared deny");
+        assertEquals("remote\n", runtime.execute(context).standard());
+        assertEquals("", world.look(explorer).description());
+        world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "accept site object:#" + dbref(garden) + " object:#" + dbref(room)
+                        + " exact /_shared mandatory_allow");
+        assertEquals("remote", world.look(explorer).description());
+        String sourceDeny = world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "source source object:#" + dbref(explorer) + " object:#" + dbref(room)
+                        + " exact /_shared deny").getFirst().split(" ")[3];
+        assertEquals("missing\n", runtime.execute(context).standard());
+        assertEquals("", world.look(explorer).description());
+        world.capabilityCommand(wizard, "gaterevoke", sourceDeny, "");
+
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                VALUES ('%s', '/_shared', 'STRING', 'near');
+                """.formatted(garden));
+        String nearDeny = world.capabilityCommand(explorer, "gatecreate", "envprop",
+                "accept consumer object:me object:#" + dbref(garden)
+                        + " exact /_shared deny").getFirst().split(" ")[3];
+        assertEquals("remote\n", runtime.execute(context).standard());
+        assertEquals("remote", world.look(explorer).description());
+        world.capabilityCommand(explorer, "gaterevoke", nearDeny, "");
+        execute(admin, "UPDATE object_properties SET prop_text='' WHERE object_id='" + garden
+                + "' AND prop_path='/_shared'");
+        assertEquals("\n", runtime.execute(context).standard());
+        assertEquals("remote", world.look(explorer).description());
+        execute(admin, """
+                UPDATE object_properties SET prop_text='{prop!:_shared,#%d}'
+                WHERE object_id='%s' AND lower(prop_path)='/_/de';
+                """.formatted(dbref(room), garden));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer))
+                .getMessage().contains("denied"));
+    }
+
+    @Test
+    public void mpiRechecksInheritedGateBeforeReturning() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        world.changeProperty(wizard, PropertyCommand.parse("#" + room + "=/private:secret", false));
+        String rule = world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "source site * object:#" + dbref(room) + " exact /private allow").getFirst().split(" ")[3];
+        DescriptionProperties properties = new DescriptionProperties(admin, new DatabaseAuthorization(),
+                explorer, explorer, explorer);
+        assertEquals("secret", properties.read("PROP", "/private", "#" + dbref(room)));
+        world.capabilityCommand(wizard, "gaterevoke", rule, "");
+        assertTrue(assertThrows(IllegalArgumentException.class, properties::recheck).getMessage().contains("revoked"));
+    }
+
+    @Test(timeout = 30000)
+    public void luaEnvpropUsesSelectedPrincipalRatherThanStartingObject() throws Exception {
+        String library = System.getProperty("tinymire.lua.testLibrary");
+        assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests", library != null && !library.isBlank());
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID garden = objectId("Garden");
+        execute(admin, """
+                UPDATE objects SET owner_id='%s' WHERE id='%s';
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                VALUES ('%s', '/_owned', 'STRING', 'own');
+                """.formatted(explorer, garden, garden));
+        UUID script = publishJavaScript("PrincipalEnvprop", wizard, wizard, "").frame().revision().script();
+        world.saveScript(wizard, script, World.ScriptLanguage.LUA, """
+                local value=world:object('%s'):prop_env('/_owned')
+                print(value == nil and 'missing' or value)
+                """.formatted(garden));
+        world.scriptCommand(wizard, "publish", "#" + script, "");
+        world.build(wizard, "@open", "principal-env=#" + script);
+        UUID exit = objectId("principal-env");
+        ServerConfig.ScriptConfig config = new ServerConfig.ScriptConfig(2, 10, Path.of(library));
+        DatabaseWorld enabled = new DatabaseWorld(database, new DatabaseAuthorization(),
+                ServerConfig.AuthenticationConfig.defaults(), config);
+        LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
+        assertEquals("missing\n", runtime.execute(world.startScript(explorer, script, null)).standard());
+        world.capabilityCommand(wizard, "objectgrant", "#" + script, "script.invoker_allowed *");
+        world.scriptCommand(wizard, "authority", "#" + exit, "invoker");
+        ExecutionContext invoker = ExecutionContext.start(admin, explorer, script, exit, null, true);
+        assertEquals("own\n", runtime.execute(invoker).standard());
     }
 
     @Test
@@ -2203,7 +2511,7 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test(timeout = 30000)
-    public void luaEnvironmentAndApprovedLibraryUseTopLevelScriptGrants() throws Exception {
+    public void luaEnvironmentAndApprovedLibraryUseEffectivePrincipalGates() throws Exception {
         String nativeLibrary = System.getProperty("tinymire.lua.testLibrary");
         assumeTrue("Set tinymire.lua.testLibrary for Lua integration tests",
                 nativeLibrary != null && !nativeLibrary.isBlank());
@@ -2231,12 +2539,17 @@ public class DatabaseWorldIntegrationTest {
         assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context));
         String grant = world.capabilityCommand(wizard, "propgrant", "#" + room,
                 "read #" + script + " exact /@shared").getFirst().split(": ")[1];
+        assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context));
+        String roomGate = world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "source site * object:#" + dbref(room) + " exact /@shared allow").getFirst().split(" ")[3];
         runtime.execute(context);
         world.saveScript(explorer, script, World.ScriptLanguage.LUA,
                 "assert(require('" + library + "')=='weather') -- new revision");
         world.scriptCommand(explorer, "publish", "#" + script, "");
         runtime.execute(world.startScript(wizard, script, null));
         world.capabilityCommand(wizard, "proprevoke", grant, "");
+        runtime.execute(context);
+        world.capabilityCommand(wizard, "gaterevoke", roomGate, "");
         assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(context));
         world.changeProperty(wizard, PropertyCommand.parse("me=/@shared:personal", false));
         world.saveScript(explorer, library, World.ScriptLanguage.LUA, """
@@ -2252,12 +2565,17 @@ public class DatabaseWorldIntegrationTest {
         assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(invokerContext));
         String invokerGrant = world.capabilityCommand(wizard, "propgrant", "invoker",
                 "read #" + script + " exact /@shared").getFirst().split(": ")[1];
+        assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(invokerContext));
+        String invokerGate = world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "source site * object:#" + dbref(wizard) + " exact /@shared allow").getFirst().split(" ")[3];
         runtime.execute(invokerContext);
         world.capabilityCommand(wizard, "proprevoke", invokerGrant, "");
+        runtime.execute(invokerContext);
+        world.capabilityCommand(wizard, "gaterevoke", invokerGate, "");
         assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(invokerContext));
         String typeGrant = world.capabilityCommand(wizard, "typepropgrant", "PERSONA",
                 "read type:SCRIPT exact restricted /@shared").getFirst().split(": ")[1];
-        runtime.execute(invokerContext);
+        assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(invokerContext));
         world.capabilityCommand(wizard, "typeproprevoke", typeGrant, "");
         assertThrows(LuaRuntime.Failure.class, () -> runtime.execute(invokerContext));
     }
@@ -2639,6 +2957,8 @@ public class DatabaseWorldIntegrationTest {
                 """.formatted(explorer, global, garden, explorer, container, container, explorer, start,
                         container, garden, room, global, garden));
         ExecutionContext initial = publishJavaScript("LuaEnvironment", explorer, wizard, "");
+        world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "source site * object:#" + dbref(garden) + " exact /false allow");
         UUID script = initial.frame().revision().script();
         String source = """
                 local h=world:object('%s')
@@ -5089,6 +5409,8 @@ public class DatabaseWorldIntegrationTest {
             assertTrue(command(client, "@capability #grant Explorer=script.publish_delegated global")
                     .contains("Capability granted."));
             assertTrue(command(client, "@capability #list Explorer").contains("script.publish_delegated global"));
+            assertTrue(command(client, "@capability #inspect Explorer=capability")
+                    .contains("direct capability grant"));
             assertTrue(command(client, "@capability #check Explorer=script.publish_delegated")
                     .contains("Global capability applies."));
             assertTrue(command(client, "@capability #revoke Explorer=script.publish_delegated global")

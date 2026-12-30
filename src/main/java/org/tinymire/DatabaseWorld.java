@@ -761,8 +761,7 @@ final class DatabaseWorld implements World {
                             parent = rows.getObject(2, UUID.class);
                         }
                         if ((start || type.equals("ROOM"))
-                                && scriptPropertyAuthorization(context).allowsProperty(
-                                        connection, principal, current, normalized, "read_property")) {
+                                && EnvironmentPropertyGate.allows(connection, principal, null, current, normalized)) {
                             Optional<ScriptProperty> property = fetchScriptProperty(connection, current, normalized, false);
                             if (property.isPresent()) {
                                 connection.commit();

@@ -71,8 +71,8 @@ rejects non-inherited legacy settings on USER or GROUP objects, which the
 old command did not support; review and resolve those before retrying.
 [`migrate-6-to-7.sql`](../src/main/resources/db/migrate-6-to-7.sql) adds
 envprop gate rule storage, audit, selector checks, and transfer revocation;
-it preserves existing remote-look policies and history. Stored envprop rules
-are not yet used by Lua lookup.
+it preserves existing remote-look policies and history. Lua and inherited MPI
+description reads use these rules.
 Earlier retired migrations are test fixtures only;
 recreate older disposable databases.
 

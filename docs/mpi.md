@@ -52,11 +52,11 @@ a claim that every function and edge case has been exhaustively verified.
 Neither the help nor that external source checkout is included in this
 repository.
 
-An authorized environment-property lookup is implemented for Lua and considered
-for MPI; the first-readable-match behavior and outstanding questions
-are described in [extensions](extensions.md#properties-locks-and-mpi).
-The MPI syntax and legacy compatibility of that operation remain to be
-researched.
+Lua and inherited MPI description property reads use the same envprop gate.
+Their traversal and value conversion differ to preserve their language
+contracts; see [extensions](extensions.md#properties-locks-and-mpi) and
+[room describe](objectmethods.md#implemented-first-slice-room-describe).
+General MPI world integration remains unimplemented.
 
 For the historical investigation on the author's machine, the inputs were
 `/home/wfire/Tap/Ingame_Documentation/mpihelp.txt` and

@@ -479,9 +479,14 @@ final class ObjectExamination {
         if (type.equals("EXIT")) {
             appendDestinations(connection, object, output, information);
         }
+        List<String> permissions = PermissionInspection.direct(connection, actor, object, authorization);
+        if (!permissions.isEmpty()) {
+            output.add("Direct permission rules:");
+            output.addAll(permissions);
+        }
         List<String> gates = PolicyGates.direct(connection, actor, object, authorization);
         if (!gates.isEmpty()) {
-            output.add("Direct envprop gate rules (not active yet):");
+            output.add("Direct envprop gate rules:");
             output.addAll(gates);
         }
         return output;

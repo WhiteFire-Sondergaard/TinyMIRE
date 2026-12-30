@@ -82,7 +82,8 @@ API currently looks at remote objects or uses this check:
 
 An object controller, grant manager, unquelled wizard, or persona with
 `policy.manage` scoped to the object may inspect or change its setting.
-Only a grant manager or unquelled wizard can inspect or change type defaults.
+Only a grant manager or unquelled wizard can list type defaults by type or
+change them. Object inspection can also show defaults relevant to that object.
 `#policy` and `#remotelook` manage the same rule; omit the effect to inspect
 it. `inherit` removes that rule, exposing the live type default; removing
 the type default exposes the built-in fallback. Type defaults apply to both
@@ -109,10 +110,12 @@ records without reconstructing the prototype's earlier history.
 
 ## Environment-property gate rules
 
-These commands store and inspect rules for a future envprop gate. **They do
-not yet change Lua `prop_env` behavior or grant property access.** Do not
-rely on a stored rejection to block a lookup. Existing property-read checks
-continue to apply.
+These rules govern Lua `prop_env` and inherited MPI property reads in room
+descriptions. They are separate from ordinary property-read permissions:
+an envprop result does not grant direct reads, and an ordinary read grant,
+script grant, type default, or wizard authority alone does not grant envprop
+access. Existing lookups that relied on those grants can therefore change
+when these gates are enabled.
 
 ```text
 @capability #gatecreate envprop=<kind> <authority> <consumer> <source> <exact|tree> <path> <effect>
@@ -151,15 +154,38 @@ source- or consumer-authority rule. Managing rules is separate from changing
 properties or granting capabilities. A source-authority `allow` must fit
 entirely within a site `publish` allow and must not overlap a site `publish`
 deny, even at a descendant of a requested tree. The site may later change
-these openings; future lookup must recheck them. Source managers cannot
+these openings. Source managers cannot
 approve a path with an `@` component, although `~` components are allowed.
-An allowed tree can contain `@` descendants, which future lookup must not
-authorize merely from that owner rule.
+An allowed tree can contain `@` descendants, which lookup cannot authorize
+merely from that owner rule. The lookup rechecks the site opening
+for the candidate path, so later closing it immediately affects publication.
+
+Each candidate must pass both source eligibility and consumer acceptance:
+
+- A source owned by the execution principal, the principal itself, or a
+  group-owned source whose group is owned by that principal is eligible by
+  default, except for paths with an `@` component. Group membership alone
+  is not ownership.
+- A matching site `source allow`, or a source-owner `source allow` on a
+  currently opened path, makes that source eligible and accepted by default.
+  A site `publish deny` closes owner publication, but does not itself block
+  same-owner defaults or an independent site source approval.
+- Any matching `source deny` defeats all source eligibility, including
+  same-owner defaults and site approval. A consumer's `allow`, including
+  `mandatory_allow`, cannot make an ineligible source eligible.
+- Any matching ordinary consumer `deny` defeats ordinary acceptance,
+  including its default. Site `mandatory_allow` overrides those consumer
+  denials, but not a source denial.
+
+`@` in any path component always requires a site source approval, even for
+the source owner; source-owner publication cannot supply that approval.
+These rules do not give a description WIZARD-derived authority.
 
 `#gatelist` is available to an object's controller, a scoped policy manager,
-or a grant manager. It lists potentially relevant direct and owner-scoped
-rules and site-wide rules, not an evaluated result or all live defaults.
-`examine` shows up to five directly related rules to a controller. Both
+or a grant manager. It lists potentially relevant direct, owner-scoped,
+wildcard, and site-wide rules, including a group owner's consumer rules,
+not an evaluated result or all live defaults.
+`examine` shows up to five directly related envprop rules to a controller. Both
 views hide inaccessible identities and paths; site managers can see all
 details. The returned rule ID is used to revoke a rule; revocation requires
 authority over that rule. Grant managers can inspect changes through the
@@ -173,13 +199,14 @@ rules may still apply, and a new owner may need to seek new approvals.
 Changes, including transfer-driven revocations, are audited. Warnings during
 ownership changes are not yet implemented.
 
-When these gates are integrated, source eligibility and consumer acceptance
-are intended to be separate: accepting does not make an ineligible source
-eligible, and mandatory acceptance does not change nearest-first resolution.
-The execution principal, not a caller-chosen starting object, will determine
-whose acceptance is used. Scripts normally run as their owner; approved
-invoker-mode execution instead selects the invoker as principal. Review the
-integration's documentation before relying on any of these intended effects.
+Mandatory acceptance does not change nearest-first resolution. Lua uses the
+server-selected execution principal, not the caller-chosen starting object,
+as consumer. Scripts normally run as their owner; approved invoker-mode
+execution instead selects the invoker. An MPI description matches rules for
+both its receiver and the receiver-owner execution principal. If a principal
+is a group, its owning persona's consumer rules also match, without granting
+that persona's authority. These are server-selected identities; an MPI
+property target does not select a different consumer.
 
 ### References and command notation
 
@@ -195,6 +222,51 @@ and `*` is the literal public recipient. Selectors inside a property-grant
 argument are single tokens: use a dbref or UUID if an object's name contains
 spaces. Grant and audit lists use zero-based offsets, normally returning up
 to 50 entries; follow the displayed continuation offset for the next page.
+
+## Inspecting an object's permissions
+
+```text
+@capability #inspect <object>
+@capability #inspect <object>=capability [offset]
+@capability #inspect <object>=property [offset]
+@capability #inspect <object>=gate [offset]
+```
+
+For example, `@capability #inspect #42` shows an overview;
+`@capability #inspect #42=property 50` continues the property section.
+The overview shows the first five stored entries in each section. A selected
+section shows up to 50, starting at its zero-based offset. Follow each
+section's continuation message; gate offsets count envprop rules, not the
+separately displayed policy and default descriptions.
+
+The view covers principal and object capability grants, mapped flags,
+capability type defaults, property grants and delegations, property type
+defaults, remote-look settings, and envprop rules and defaults. `direct`
+means a rule names the object, or a displayed flag is set on it. `indirect`
+means a scope, type, wildcard, or current ownership relationship may include
+it. For example, a group-scoped grant is indirect for an object currently
+owned by that group. A group principal may also match its owner's envprop
+consumer rules. Changing ownership or a type default changes what the next
+inspection shows.
+
+The listing is **not an access decision**. It does not evaluate a particular
+principal, operation, path, source, receiver, or execution context, and
+matching entries need not apply to every operation. It omits arbitrary other
+principals' global capability grants unless the viewer is a grant manager;
+your own global grants are included. Wizard authority, ownership and group
+membership, activity, and other operation-specific requirements may also
+matter. Use `#check` for a capability decision with a principal and optional
+target; it does not check property access or envprop gates.
+
+An object controller or grant manager can use `#inspect`. A scoped
+`policy.manage` or group `grant.view` grant alone does not give access to
+this combined view; the narrower `#gatelist` and `#list` commands have their
+own visibility rules. Inaccessible identities and property paths are shown
+as `(hidden)`; grant managers can see their details. Requester-name policy is
+shown only to that persona or a grant manager. Applicable type-default
+details may appear here even though listing defaults by type is reserved to
+grant managers. A controller's `examine` also shows a short selection of
+direct capability, property, and policy rules; use `#inspect` for more.
 
 ## Principal capabilities
 
@@ -566,12 +638,11 @@ removes affected entries. These automatic removals may lack an audit actor.
 ### Lua environment lookup
 
 Lua `object:prop_env(path)` searches the starting object and then ancestor
-rooms, skipping intermediate non-room containers, for the first **readable**
-property. An inaccessible match is skipped, not treated as the end of the
-search. Grants and type defaults can make a specific value readable without
-opening unrelated properties. The call returns the value and source object,
-or `nil, nil` if none is readable. Errors such as database failure do not
-become “not found.” See [Lua property access](lua.md#properties).
+rooms, skipping intermediate non-room containers, for the first value allowed
+by the envprop gate. Ineligible or rejected candidates are skipped. The call
+returns the value and source object, or `nil, nil` if none qualifies. Errors
+such as database failure do not become “not found.” See
+[Lua property access](lua.md#properties).
 
 ```lua
 local room = world:object("01234567-89ab-cdef-0123-456789abcdef")

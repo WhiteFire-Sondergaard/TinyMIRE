@@ -206,15 +206,17 @@ the property budget before reaching 512 entries.
 Property reads use `{prop:path[,object]}` (inherited) or
 `{prop!:path[,object]}` (strict). The default object is the receiver;
 explicit targets support `this`, `me`, `here`, dbrefs, and the existing
-object matcher. The receiver owner's ordinary permissions and grants to
-either that principal or the receiver apply, without WIZARD authority or an
-invoker-specific script grant. USER accounts are not targets. Every attempted
-property read is authorized, including missing paths and inherited holders.
-Denial on the starting object aborts; inaccessible ancestors are skipped
-without inspecting whether the property exists. Empty inherited values are
-skipped, while strict reads return an empty string for a missing value.
-Authorization is checked again before returning; property values themselves
-are not snapshotted across reads.
+object matcher. Strict reads use the receiver owner's ordinary permissions and
+grants to either that principal or the receiver, without WIZARD authority or
+an invoker-specific script grant. Inherited reads instead use the shared
+[envprop gate](policy-gates.md#environment-property-reads), matching rules for
+both the server-selected receiver and principal. A rejected candidate,
+including the starting object, is skipped without inspecting whether the
+property exists. Inheritance follows the location chain, including non-room
+objects. Empty inherited scalar values are skipped, while strict reads return
+an empty string for a missing value. USER accounts are not targets.
+The relevant authorization or gate is checked again before returning;
+property values themselves are not snapshotted across reads.
 
 `{list:path[,object]}` joins lines with carriage returns, and `{concat:...}`
 joins them as prose. A native ARRAY at the inherited root takes precedence,
