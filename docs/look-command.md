@@ -1,0 +1,363 @@
+# Look command: legacy behavior and implementation slices
+
+**Status:** Legacy source study and proposed implementation plan. Except where
+identified as current TinyMIRE behavior, nothing here is implemented or a
+settled security or event API. Slices are reviewable increments, not a
+commitment to reproduce every legacy detail.
+
+## Evidence and scope
+
+This study reads the supplied local files
+`/home/wfire/Muck/muf/cmd-look/cmd-look` and `cmd-look.hlp`, referred to below
+as **source** and **help**. The source identifies itself as revision 2.0
+dated 1994-02-09, although it also contains later dated comments; the help
+header says version 1.1.9. Line references refer to these supplied files, not
+to a particular deployed revision. The source includes an external command
+library and calls server matching, property, lock, and MPI primitives whose
+complete behavior is not established by this study. This is not a runtime
+comparison or evidence that the files exactly match the deployed world.
+
+The source is an override for the server's `look`, not the built-in server
+implementation. See also the separate legacy property-execution research in
+[execution](execution.md#legacy-property-execution-soft-compatibility-requirements)
+and [lock research](locks.md). Legacy observations below are distinct from
+the proposed TinyMIRE behavior.
+
+## Current TinyMIRE baseline
+
+The built-in `look` displays the persona, current room, restricted-MPI room
+description, and exits. It ignores supplied arguments; it does not yet look
+at a specified object or list room contents. The same room presentation is
+used after movement. The built-in is overridable under the normal command
+dispatch rules. The internal `describe` method is restricted to the
+requester's current room. See [built-in commands](builtin-commands.md#look),
+[object methods](objectmethods.md#implemented-first-slice-room-describe),
+and [design](design.md#command-dispatch).
+
+## What the supplied `cmd-look` does
+
+### Parsing and matching
+
+The documented forms are `look [at] [<object> [on|in|= <object>]]`,
+`look at <player>['s] <object>`, and `look #help [<subject>]` (help
+lines 20-43). Source `main` also recognizes `#h` and `#v` prefixes for help
+and version before ordinary parsing (source lines 1082-1105); help dispatch
+itself is in an external library.
+
+An empty argument becomes `here`. The parser strips an initial `at `, then
+tries `=`, ` in `, and ` on ` in that order. If no container was found and
+the `at` flag is set, it tries possessive `'s ` or the first space as a
+separator, swapping the resulting player/container and target. The flag can
+also come from the invoked command name. Consequently names with spaces and
+separator text have parsing ambiguities; this is not a general grammar with
+escaping (source lines 224-273).
+
+An explicit container is matched first using the server `match` primitive.
+A transparent exit linked to a room is replaced with its destination for
+target matching, while retaining the exit as the through-object. A target
+inside an explicit non-exit container is looked up with `rmatch`. Otherwise
+the source uses the server matcher, with a special absolute numeric-dbref
+path. Server matching scope, exact-versus-prefix rules, and case handling
+must be checked in the actual server and configuration rather than inferred
+from this program alone (source lines 410-513).
+
+If object matching fails, the program tries a detail on the specified
+container, or the current location if there was none. No match and
+ambiguity produce distinct errors; a missing target on a non-current
+container gets an `on <container>` error. Matching is performed before the
+separate access check (source lines 277-312, 410-513).
+
+### Details
+
+The lookup order is exact `_thing/<name>`, then `_details/`, then
+`_look/t-`. Within the latter two directories the program first checks the
+literal property name, then scans for semicolon-separated aliases and
+partial matches at alias or word boundaries; multiple partial matches are
+ambiguous. The exact collision, ordering, case, and directory behavior
+depends in part on the property and string primitives. An object match wins
+over a detail match. Details can be on rooms, people, or other objects; a
+successful detail is displayed as a property-backed description (source
+lines 317-408, 896-899; help lines 84-98).
+
+`check-prop` also has a branch matching names against `[.@]*` that reports
+success without selecting one of the detail directories. Its comment refers
+to protected properties, but its exact implications depend on `smatch`
+and the subsequent property parsing. Do not copy this shortcut as a detail
+access rule; characterize it separately if compatibility requires it
+(source lines 372-382).
+
+### Access and remote looks
+
+After matching, `look-ok?` permits targets whose containing object is the
+current location or the viewer. For an explicit remote look in a container
+located directly in the current location or viewer, `_remote_look?:no` on
+the container denies the look; a detail otherwise passes, while an object
+requires `_remote_look?:yes` on the container or target. Values are checked
+by their first character, case-insensitively, not by a strict boolean parser.
+The source then has a separate look-through branch, a matched-exit exception,
+and an owner-or-wizard remote exception (source lines 110-120, 516-597).
+These are observations, not TinyMIRE authorization decisions.
+
+For a target whose containing object is a player, `do-thing` uses the
+target's nonempty `_remote_desc` when that player is not the viewer or the
+`at` flag is set. Otherwise it uses the ordinary description. Help describes
+this as a remote description, but the code's condition is more specific
+(source lines 901-917; help lines 100-113).
+
+### Rendering and evaluation
+
+For a room, `do-room` renders selected fields in order: name, description,
+success/failure output, then contents. The ordinary room path selects
+`ndsc`. A non-room equal to the viewer's location uses `ndc`: its name,
+inside description `_/ide`, and contents,
+without success/failure output. An ordinary player, thing, program, or
+non-transparent exit **does not first print its own name**: it displays its
+description and then visible contents. A missing ordinary description
+produces `You see nothing special.` A detail likewise does not print a
+separate name or contents. The room path directly parses its description
+field rather than using the ordinary-object missing-description fallback
+(source lines 697-705, 848-917, 965-981).
+
+For `s`, a room's lock determines `_/sc` and `_/osc` or `_/fl` and `_/ofl`.
+The other-facing field is prefixed with the viewer's name and sent to others
+in the viewer's current location. This is observable output, not merely a
+field lookup. The program lists no obvious exits: `Obvious Exits` is in its
+TODO, not its rendering path (source lines 38-48, 759-776, 848-888).
+
+`show-field` uses `parseprop` and, if its evaluated result starts with `@`,
+attempts to resolve a numeric or registered program reference and call an
+eligible program. The code controls command/trigger context and handles
+invalid or ineligible references differently from a successful call. This is
+legacy MUF behavior, not an available TinyMIRE script binding. The precise
+legacy server and program-library semantics need separate verification
+(source lines 169-216, 611-695).
+
+### Contents and presence
+
+The contents header appears only if at least one entry passes the filter.
+It is `Carrying:` for a player unless the viewer is inside that player,
+otherwise `Contents:`. The source excludes the viewer and rooms, but shows
+the viewer's own objects before testing the other filters. It then filters
+dark objects except when the containing object's owner is the viewer,
+objects in dark rooms, non-linkable programs for non-wizards, and sleeping
+players when sleeper hiding is active. These are legacy ownership/flag
+checks, not TinyMIRE's visibility policy (source lines 781-846).
+
+`_look/dark-sleepers?` on the viewer takes precedence when nonempty;
+otherwise `envpropstr` searches from the looked-at object or detail's
+container. A leading `y` hides sleepers. `_look/notify-awake` on the viewer
+adds an awake/asleep suffix to players and, conditionally by build version,
+zombie things. Name/dbref formatting depends on legacy viewer and object
+flags and control (source lines 707-757, 951-963; help lines 65-82).
+
+### Transparent exits and look-through
+
+A room-linked exit with `_look_transparent?:yes` displays its own
+description followed by destination-room fields unless the destination
+has `_remote_look?:no`. `_show` selects `n`, `d`, `s`, and `c`; if empty,
+the code tries `show`, then defaults to `ndsc`. Thus an empty value does
+not select zero fields. The destination's `s` messages include the
+other-facing output described above (source lines 919-949).
+
+When resolving a target `on` a transparent exit, the destination room
+becomes the matching container. A separate permission check requires
+`_look_through?:yes` and no `_remote_look?:no` on the destination. A
+denial uses `You can't see through that.` Transparent display and permission
+to look through are distinct; the source's check order and earlier local
+exceptions deserve tests rather than assumptions about every combination
+(source lines 410-435, 516-597; help lines 115-137).
+
+### Look notifications
+
+After an allowed normal look is rendered, `main` calls `do-look-notify`
+(source lines 1145-1164). `_look/notify` on an object notifies its owner;
+`_look/notify-contents` on the target's location, or the detail's container,
+notifies that container's owner. An object can cause both. Object `#0` is
+excluded from the location-notification branch. The viewer's
+`_look/notify-looker` optionally reports each notification. Message values
+are parsed through MPI first: an empty or leading `n` disables, a leading
+`y` selects the default, and other values are custom templates. `%name`,
+`%obj`, and `%on` substitutions depend on the message, with details shown
+in brackets and player objects/containers sometimes rendered as `you`
+(source lines 983-1080; help lines 45-63).
+
+The default object notice is `<%name just looked at %obj>`; the default
+contents notice is `<%name just looked at %obj on %on>`. The default notice
+to the viewer is `<%name has a look notify on %obj>`, with `%name` referring
+to the notified object's or container's owner. Although help lists `%on`
+for viewer notices, `notify-looker` substitutes only `%name` and `%obj`.
+That discrepancy needs a compatibility decision rather than being presented
+as working substitution.
+
+The user reports that the legacy `_lookq` event may be non-functional on
+Tapestries because `cmd-look` overrides the built-in. This has **not** been
+verified here; do not assume either that it fires or that it does not.
+
+## TinyMIRE direction and slice boundaries
+
+The intent is to move toward `cmd-look` presentation and useful workflows,
+not MUF source compatibility or automatic reproduction of legacy authority.
+`PERSONA` and `SCRIPT` replace player and program in the model; USER
+accounts are not in-world targets. ZOMBIE and VEHICLE are intentionally
+retired. The existing UUID/dbref model, centralized authorization, object
+methods, and explicit capability rules apply. See
+[design](design.md#world-object-model), [security](security.md), and
+[object methods](objectmethods.md). Legacy property names in this document
+omit the leading slash; their corresponding TinyMIRE paths are rooted, for
+example `_details/window` becomes `/_details/window`.
+
+Descriptions and other object/event behavior must not inherit WIZARD
+authority from the object's owner. Grant necessary capabilities explicitly.
+Do not treat a visible reference, a successful match, or permission to call a
+method as permission to read its properties directly. General method
+bindings, look events, and their authority are not implemented. Legacy `@`
+MUF execution requires migration to an explicitly authorized replacement;
+do not silently pretend it is already supported. Preserve or report such
+content for migration review.
+
+Each slice should update user-facing documentation and use focused tests
+with synthetic objects. The suggested order is flexible; a slice must not
+claim dependencies are implemented before they exist.
+
+### Slice 1: Local look and presentation
+
+- Accept bare `look`, `look here`, and `look [at] <local target>`, including
+  `me` and permitted references. Define exact name, alias, ambiguity, and
+  authorization behavior using the shared matcher and visibility policy;
+  protect against guessing inaccessible objects.
+- Render room names, descriptions, and visible contents in the legacy order.
+  Do not prepend a name for ordinary things, personas, scripts, or exits.
+  Display the ordinary-object missing-description fallback. Emit a contents
+  header only when something is visible, using `Carrying:` for personas and
+  `Contents:` otherwise.
+- Replace the prototype's `Persona:`, `Room:`, and `Exits:` presentation
+  for explicit and automatic room looks. The legacy program does not show
+  an obvious-exit list; a future exit-list feature is a separate choice.
+- Extend the current room-only description boundary deliberately for each
+  supported receiver and context. Retain the caller, receiver, authorization
+  and ownership rechecks; do not just remove its locality check. Apply
+  TinyMIRE visibility rules, not a blind copy of legacy DARK and flag rules.
+  Outcome fields are a later slice, so make their absence explicit.
+- Acceptance: bare look and automatic look render consistently; room and
+  ordinary-object name behavior differs as above; missing, denied, ambiguous,
+  hidden, empty-contents, and visible-contents cases are tested.
+
+### Slice 2: Details
+
+- Support local room details, then details on explicit containers when
+  container syntax is available. Preserve `_details/` aliases and useful
+  partial matching; investigate `_thing/` and `_look/t-` compatibility and
+  precedence for migration. Define exact collision, case, and ambiguity
+  handling with fixtures.
+- Resolve only approved detail namespaces, not arbitrary `[.@]*` paths.
+  Describe a detail as receiver-owned behavior with explicit call and
+  evaluation policy; selecting a detail must not expose unrelated properties.
+- Acceptance: object-versus-detail precedence, aliases, ambiguous partials,
+  missing details, protected-property probes, and evaluation errors.
+
+### Slice 3: Containers and remote descriptions
+
+- Add `in`, `on`, `=`, and the documented `look at <persona>['s] <object>`
+  forms. Decide how names containing separators are disambiguated rather
+  than accidentally inheriting parser quirks.
+- Preserve the useful `_remote_look?` and `_remote_desc` workflows where
+  they fit explicit access policies. Define local-container, child, detail,
+  remote-reference, and owner/control checks separately. A remote
+  description does not imply access to ordinary description or inventory.
+- Legacy inside-container presentation (`_/ide`, name and contents, no
+  outcome) is a future case if the object model allows personas inside
+  ordinary things. Do not reintroduce VEHICLE semantics implicitly.
+- Acceptance: container deny versus child allow, detail versus object,
+  remote-description selection, inaccessible references, and ambiguity.
+
+### Slice 4: Basic lock stub and room outcomes
+
+- For testing until expression locks exist, use one shared **basic lock**
+  check across the operations that use that lock: boolean `false` in the
+  primary lock property `/_/lok` means locked; otherwise it is unlocked.
+  This is a temporary behavior for player-controlled conditions, not
+  authorization. A database/read failure must remain an explicit error,
+  not be interpreted as an unlocked value.
+- Apply the shared check to the basic-lock operations as they are identified
+  and implemented, including the room success/failure display and relevant
+  movement/use checks. Inventory the actual call sites before changing them;
+  document where the stub applies. Specialized locks such as `@chown`
+  locks are a separate subject and deferred. Full lock expression parsing,
+  storage, evaluation, and migration remain future work; see
+  [locks](locks.md).
+- Add self-facing `_/sc` or `_/fl` and other-facing `_/osc` or `_/ofl`
+  with separately authorized evaluation and delivery. Define recipient
+  timing and failure behavior before implementing public messages.
+- Acceptance: absent, false, true, and non-boolean values; explicit read
+  errors; common checks at each supported operation; correct output and
+  recipients for both outcomes. Specialized locks remain unaffected.
+
+### Slice 5: Transparent exits and look-through
+
+- Add room-linked transparent previews and `_show` selection, including
+  the legacy fallback to `show` and then `ndsc` if compatibility is chosen.
+  Render exit description before selected room fields. `s` depends on the
+  basic-lock and outcome slice; do not silently substitute success.
+- Separately authorize previewing a destination and resolving a target
+  through an exit. Preserve the `_look_transparent?`, `_look_through?`,
+  and destination `_remote_look?` workflows subject to those checks.
+  A link alone grants neither destination visibility nor method execution.
+- Acceptance: field order and selection, non-room/unlinked destinations,
+  destination denial, preview without look-through, denied look-through,
+  visible detail/object, outcome recipients, and evaluation failures.
+
+### Slice 6: Presence and contents options
+
+- Support the viewer's `_look/notify-awake` and the viewer-first,
+  environment-fallback `_look/dark-sleepers?` workflow, subject to
+  presence-disclosure policy. An initial awake definition can be at least
+  one active persona session, but session transitions and disclosure require
+  an explicit contract. Do not display zombie status.
+- Acceptance: viewer override, inherited setting, awake/asleep visibility,
+  multiple sessions, and denied presence disclosure. Define how invisible
+  entries interact with headers and what an unavailable status reveals.
+
+### Slice 7: Look event and default notifications
+
+- Queue a look event after the command's successful rendering rather than
+  placing notifications inside the description method. This is a proposed
+  event-service feature: no event system or scheduler exists yet. Event
+  names, object/detail event shape, queue persistence, ordering, failure
+  behavior, and whether automatic movement looks fire events remain open.
+  Do not assume compatibility with legacy `_lookq`.
+- Supply a default handler reproducing the useful `_look/notify`,
+  `_look/notify-contents`, and `_look/notify-looker` workflows, including
+  the distinct target and container notifications and their templates.
+  Evaluate messages under explicit, bounded authority and deliver through
+  the messaging boundary, with independent privacy and recipient checks.
+- For a GROUP-owned object, the default recipient is the group's owning
+  persona. An authorized custom event handler may instead notify the group.
+  Define binding/override authority and account/persona privacy before
+  exposing such customization.
+- Acceptance: object and detail events, both notifications on one look,
+  viewer notice, group-owner delivery, denied looks, multiple connections,
+  policy changes, output/evaluation failures, and no authority amplification.
+
+### Slice 8: Help and migration
+
+- Provide in-game help for implemented features, and keep it synchronized
+  as slices land. `#version` is optional; the legacy help library and its
+  content need not be reproduced verbatim.
+- Inventory legacy properties and executable descriptions during import.
+  Preserve or report unsupported MUF references and ambiguous details;
+  do not silently change their behavior. The importer is not implemented.
+
+## Design questions to resolve per slice
+
+- How should TinyMIRE match local targets and detail aliases, especially
+  separator-containing names, duplicate exact aliases, and direct references?
+- Which existing object-visibility and presence policies govern a contents
+  listing without revealing hidden identity, location, or online status?
+- Which operations use the basic lock, and how should the stub be retired
+  without silently changing stored values or specialized locks?
+- Which remote and transparent-preview requests can invoke descriptions,
+  see contents, or send outcome messages? What happens on a mid-look policy
+  or ownership change?
+- How are event handlers selected and authorized; what is delivered if
+  rendering, queueing, or an asynchronous handler fails; and what may each
+  recipient learn about the viewer?

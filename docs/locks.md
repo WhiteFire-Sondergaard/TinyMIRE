@@ -6,6 +6,14 @@ does not yet parse, store, or enforce them. The current permissive prototype
 authorization policy is not security. Locks do not replace the system-wide
 authorization model.
 
+**Interim direction, not implemented:** For basic-lock testing, a shared
+check should treat a BOOLEAN `false` in `/_/lok` as locked and other values
+or an absent property as unlocked; read errors remain errors. Apply it to
+basic-lock operations as they are identified, not to specialized locks
+such as `@chown`. The proposed slice and its scope are described in the
+[look-command plan](look-command.md#slice-4-basic-lock-stub-and-room-outcomes).
+This temporary rule does not implement lock expressions.
+
 A typical use is deciding whether a persona may use an exit. Locks also let
 players express other object-specific conditions, including conditions that
 depend on properties or programs. Preserve the useful workflows and familiar
