@@ -194,6 +194,22 @@ eligible by default on the consumer side; explicit trust can also authorize
 sources such as a site's global environment. The source-side defaults,
 delegation, and precise trust and denial precedence remain to be designed.
 
+For an unapproved group-owned source, the intended ownership-based defaults
+also cover objects owned by that group and the group's owning persona.
+Ordinary group members do not gain those defaults merely through membership.
+These defaults remain subject to applicable denies and other authorization;
+they do not grant editing or general property-read access. How an operation
+identifies an object consumer or a persona consumer must be specified without
+letting a caller assert that identity. These envprop rules are not implemented.
+
+Registrations may need a different treatment: a member editing a group
+area may want a group registration such as `$parentroom`. Today a member can
+explicitly select the group registry using `$#42:parentroom`, but group
+membership does not make ordinary `$parentroom` lookup search that registry
+or automatically trust group-owned ancestors. Whether and how to support
+that workflow without an explicit selector remains a future design question;
+it must not imply broader envprop or macro access.
+
 For example, a lookup from A searches nearer room B before ancestor room C:
 
 | Candidate | Future decision |

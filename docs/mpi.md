@@ -145,13 +145,16 @@ See `msg_is_macro`, `msg_unparse_macro`, and `safegetprop_limited` in
 policy.
 
 **Future direction:** For description execution, an appropriate same-owner
-`_msgmacs/` source is eligible by default; using a cross-owner source requires
-explicit trust scoped to individual macro paths or subtrees. Receiver owners
-may approve use for their own objects, while site grant managers may approve
-broader sources such as global macros. Trust may select sources owned by a
-named persona or group as well as individual sources. Cross-owner use also
-requires source-side execution permission, which may be granted without
-general property-read access. Consumer denies scoped to an object or its
+`_msgmacs/` source is eligible by default. An unapproved group-owned source
+also receives the ownership-based default for objects owned by that group and
+its owning persona, but not for ordinary members solely through membership.
+Other cross-owner use requires explicit trust scoped to individual macro paths
+or subtrees. Receiver owners may approve use for their own objects, while
+site grant managers may approve broader sources such as global macros. Trust
+may select sources owned by a named persona or group as well as individual
+sources. Cross-owner use outside the ownership-based default also requires
+source-side execution permission, which may be granted without general
+property-read access. Consumer denies scoped to an object or its
 owner can override broader trust or default same-owner eligibility, including
 site-mandated trust.
 Source-side denies can also override broader execution grants, including
