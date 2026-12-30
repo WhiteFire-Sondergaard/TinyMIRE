@@ -65,6 +65,8 @@ script execution are not implemented.
   and their security boundaries.
 - [MPI research and design](docs/mpi.md) — legacy behavior, compatibility
   concerns, and the initial Java interpreter slice.
+- [MPI function status](docs/mpi-function-status.md) — per-function availability
+  in room descriptions and the standalone interpreter.
 - [Extension languages](docs/extensions.md) — shared scripting requirements,
   MUF capability research, and migration planning.
 - [JavaScript evaluation and API](docs/javascript.md) — current experimental

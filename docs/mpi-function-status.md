@@ -1,0 +1,189 @@
+# MPI function implementation status
+
+This inventory tracks the 128 legacy built-in names in TinyMIRE's
+[`FunctionTable`](../src/main/java/org/tinymire/mpi/FunctionTable.java).
+The list also matches the `include/mfunlist.h` in the locally supplied
+`muck_master` source tree inspected for this document. It does not imply
+that every detail has been compared with that tree or with deployed world data.
+The inventory was checked on 2026-12-29. Names are case-insensitive; update
+this table when the registry, function bodies or description allowlist change.
+
+The columns distinguish two different execution paths:
+
+- **Description** is the live, restricted MPI evaluator used by `look` for
+  the current room's `/_/de`. `Yes` means the name is permitted; `Partial`
+  highlights important restrictions or differences; `No` means it is not
+  available in that evaluator. Permission checks and errors still apply.
+- **Interpreter** indicates whether the standalone Java `MpiEngine` has a
+  registered function body. `Yes` does **not** mean it is wired to the live
+  world: world operations depend on a supplied `MpiWorld`, and the repository's
+  emulator is for tests. `No` means the registry's placeholder aborts with
+  “Not implemented.” The description evaluator has separate implementations
+  for some functions, so the two columns can differ.
+
+Availability is not a claim of full legacy compatibility. Common constraints
+and known differences apply even where the table says `Yes`: arithmetic uses
+32-bit integer conversion; text operations use Java strings; list and loop
+work is bounded. Description evaluation has limits on source, output,
+recursion, calls and property reads, and rejects unavailable built-ins before
+evaluating their arguments. The ordinary interpreter has different fallback
+and truncation behavior. See
+[description execution](objectmethods.md#implemented-first-slice-room-describe)
+and [MPI research](mpi.md) for authority, details and open questions.
+
+## Legacy built-ins
+
+| Function | Description | Interpreter | Notes |
+|---|---|---|---|
+| `abs` | Yes | Yes | Integer absolute value. |
+| `add` | Yes | Yes | Integer addition. |
+| `and` | Yes | Yes | Short-circuits. |
+| `awake` | No | No | Presence query. |
+| `center` | Yes | Yes | Width and fill are bounded. |
+| `commas` | No | No | Format a list. |
+| `concat` | Partial | Yes | Description reads authorized legacy lists or ARRAYs, joins as prose; no implicit evaluation. |
+| `contains` | No | No | Containment relationship. |
+| `contents` | No | Yes | Interpreter object-store operation only; no live description access. |
+| `controls` | No | Yes | Interpreter authority adapter only. |
+| `convsecs` | No | No | Time conversion. |
+| `convtime` | No | No | Time conversion. |
+| `count` | Yes | Yes | Counts items in an MPI text list. |
+| `created` | No | No | Object creation time. |
+| `date` | Partial | Yes | Optional offset is in hours; legacy server timezone adjustment is not modeled. |
+| `dbeq` | No | Yes | Interpreter object matching only. |
+| `debug` | No | No | Diagnostic evaluation. |
+| `debugif` | No | No | Conditional diagnostic evaluation. |
+| `dec` | Yes | Yes | Changes an invocation-local variable. |
+| `default` | Yes | Yes | Evaluates fallback only when needed. |
+| `delay` | No | No | Scheduled execution is not implemented. |
+| `delprop` | No | Yes | Interpreter property-store write only; description writes are unavailable. |
+| `dice` | Yes | Yes | Random rolls; at most 8,888 dice. |
+| `dist` | Yes | Yes | Distance for 2, 3, 4, or 6 numeric arguments. |
+| `div` | Yes | Yes | Integer division; division by zero returns `0`. |
+| `eq` | Yes | Yes | Numeric or case-insensitive text comparison. |
+| `eval` | Yes | Yes | Parses the evaluated argument again in the same invocation. |
+| `exec` | No | Yes | Interpreter property execution only; no live description support. |
+| `exec!` | No | No | Strict property execution. |
+| `exits` | No | Yes | Interpreter object-store operation only. |
+| `filter` | Yes | Yes | Evaluates a predicate over a text list; bounded iterations. |
+| `flags` | No | No | Object flags. |
+| `fold` | No | No | List reduction. |
+| `for` | Yes | Yes | Numeric iteration; bounded iterations. |
+| `force` | No | No | Command execution as another object. |
+| `foreach` | Yes | Yes | Iterates over a text list; bounded iterations. |
+| `fox` | No | No | Legacy novelty function. |
+| `ftime` | No | No | Formatted time. |
+| `fullname` | No | Yes | Interpreter object-store name only. |
+| `func` | Partial | Yes | Invocation-local functions work; description property macros are unavailable. |
+| `ge` | Yes | Yes | Numeric or case-insensitive text comparison. |
+| `gt` | Yes | Yes | Numeric or case-insensitive text comparison. |
+| `holds` | No | No | Direct containment relationship. |
+| `idle` | No | No | Presence metadata. |
+| `if` | Yes | Yes | Only the selected branch is evaluated. |
+| `inc` | Yes | Yes | Changes an invocation-local variable. |
+| `index` | Partial | Yes | Authorized inherited double property read; result is parsed again. |
+| `index!` | Partial | No | Strict double property read and result parsing exist only in the description path. |
+| `instr` | Yes | Yes | Case-insensitive text search. |
+| `isdbref` | No | Yes | Interpreter object-store check only. |
+| `isnum` | Yes | Yes | Uses the interpreter's legacy-style number predicate. |
+| `istype` | No | Yes | Interpreter object-store type check only. |
+| `kill` | No | No | Cancel scheduled work. |
+| `lastused` | No | No | Object metadata. |
+| `lcommon` | No | No | List intersection. |
+| `le` | Yes | Yes | Numeric or case-insensitive text comparison. |
+| `left` | Yes | Yes | Width and fill are bounded. |
+| `lexec` | No | Yes | Interpreter property-list execution only. |
+| `links` | No | No | Object relationships. |
+| `list` | Partial | Yes | Description reads authorized legacy lists or ARRAYs, joined with carriage returns; no implicit evaluation. |
+| `listprops` | No | No | Property enumeration. |
+| `lit` | Yes | Yes | Returns literal argument text. |
+| `lmember` | Yes | Yes | Case-insensitive text-list membership. |
+| `loc` | No | Yes | Interpreter object-store location only. |
+| `locked` | No | No | Lock check. |
+| `lrand` | Yes | Yes | Selects a random text-list item. |
+| `lremove` | No | No | List difference. |
+| `lsort` | No | No | List sorting. |
+| `lt` | Yes | Yes | Numeric or case-insensitive text comparison. |
+| `ltimestr` | No | No | Duration formatting. |
+| `lunion` | No | No | List union. |
+| `lunique` | No | No | List deduplication. |
+| `max` | Yes | Yes | Uses numeric or case-insensitive text comparison. |
+| `midstr` | Yes | Yes | Positions operate on Java string indices. |
+| `min` | Yes | Yes | Uses numeric or case-insensitive text comparison. |
+| `mklist` | Yes | Yes | Builds a carriage-return-separated text list. |
+| `mod` | Yes | Yes | Integer remainder; modulo by zero returns `0`. |
+| `modified` | No | No | Object modification time. |
+| `money` | No | No | Legacy currency metadata. |
+| `muckname` | No | Yes | Interpreter returns a fixed TinyMIRE name. |
+| `muf` | No | No | TinyMIRE does not execute MUF. |
+| `mult` | Yes | Yes | Integer multiplication. |
+| `name` | Partial | Yes | Description accepts only `me` or `this`, subject to identity checks. |
+| `ne` | Yes | Yes | Numeric or case-insensitive text comparison. |
+| `nearby` | No | No | Proximity query. |
+| `nl` | Yes | Yes | Returns a carriage return. |
+| `not` | Yes | Yes | Legacy-style truth test. |
+| `null` | Yes | Yes | Evaluates arguments and returns empty text. |
+| `online` | No | No | Presence listing. |
+| `ontime` | No | No | Presence metadata. |
+| `or` | Yes | Yes | Short-circuits. |
+| `otell` | No | Yes | Interpreter returns notifications separately; not connected to live messaging. |
+| `owner` | No | Yes | Interpreter object-store owner only. |
+| `parse` | Yes | Yes | Evaluates an expression over a text list; bounded iterations. |
+| `pronouns` | No | No | MPI pronoun substitution is not wired to the live pronoun service. |
+| `prop` | Partial | Yes | Authorized inherited description read; inaccessible ancestors are skipped. |
+| `prop!` | Partial | Yes | Authorized strict description read; no inheritance. |
+| `propdir` | No | No | Property-directory test. |
+| `rand` | No | Yes | Interpreter property-list random selection and result parsing only; not `lrand`. |
+| `ref` | Partial | Yes | Description accepts only `me` or `this`, returning a dbref. |
+| `right` | Yes | Yes | Width and fill are bounded. |
+| `secs` | Yes | Yes | Current epoch seconds from the interpreter clock. |
+| `select` | No | No | Select a property-list entry. |
+| `set` | Yes | Yes | Changes an invocation-local variable, not a property. |
+| `sign` | Yes | Yes | Integer sign. |
+| `smatch` | No | No | Pattern matching. |
+| `stimestr` | No | No | Duration formatting. |
+| `store` | No | Yes | Interpreter property-store write only; description writes are unavailable. |
+| `strip` | Yes | Yes | Strips text using the current Java implementation. |
+| `strlen` | Yes | Yes | Counts Java UTF-16 code units, not UTF-8 bytes. |
+| `sublist` | Yes | Yes | Text-list selection; also used by `{&variable}` syntax. |
+| `subst` | Yes | Yes | Description output is bounded. |
+| `subt` | Yes | Yes | Integer subtraction. |
+| `tell` | No | Yes | Interpreter returns notifications separately; not connected to live messaging. |
+| `testlock` | No | No | Lock test; legacy polarity needs care. |
+| `time` | Partial | Yes | Optional offset is in hours; legacy server timezone adjustment is not modeled. |
+| `timestr` | No | No | Duration formatting. |
+| `timesub` | No | No | Time-based property-list selection. |
+| `tolower` | Yes | Yes | Uses Java case conversion. |
+| `toupper` | Yes | Yes | Uses Java case conversion. |
+| `type` | No | Yes | Interpreter object-store type only. |
+| `tzoffset` | No | No | Server timezone offset. |
+| `usecount` | No | No | Object usage metadata. |
+| `v` | Yes | Yes | Reads an invocation-local variable. |
+| `version` | No | Yes | Interpreter returns a fixed MPI version string. |
+| `while` | Yes | Yes | Conditional iteration; bounded iterations. |
+| `with` | Yes | Yes | Defines an invocation-local variable. |
+| `xor` | Yes | Yes | Legacy-style truth test. |
+
+Description property operations use the receiver owner's ordinary authority
+and applicable grants, not wizard-derived authority. They support selected
+typed-property conversions, matching, inheritance and live authorization
+rechecks, but not every legacy conversion or world operation. In particular,
+`index` and `index!` automatically evaluate the second property's value.
+See the [description contract](objectmethods.md#implemented-first-slice-room-describe)
+for the exact list precedence, supported types, limits and failure behavior.
+
+## Additional syntax and legacy macros
+
+`{&name}` reads an invocation-local variable through `sublist`; it is parser
+syntax rather than a separate registered function. `{func:...}` defines local
+functions for one invocation. Description evaluation does **not** load
+`_msgmacs/` property macros, although the standalone interpreter has its
+legacy-style property macro lookup against its supplied world.
+
+The legacy world's reported `print` is a macro, not one of the 128 registered
+built-ins. Description MPI supplies a special `{print:...}` that buffers
+its argument as a prefix to the final result; it is not foreground messaging.
+The standalone interpreter has no built-in `print`, although a supplied world
+can define a property macro by that name. Other reported world macros such as
+`gender`, `sex`, `species`, `minidle`, and `rpflag` are not currently supplied
+by the description evaluator.

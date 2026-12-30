@@ -25,6 +25,8 @@ identity access, and authorized read-only property access. It does not use
 the emulator's world or permissions. See
 [room describe](objectmethods.md#implemented-first-slice-room-describe) for
 the allowlist and limits. General MPI world adapters are not implemented.
+See the [function status inventory](mpi-function-status.md) for the current
+availability of every registered legacy function.
 
 The in-memory `LegacyPermissions` policy exists to characterize old behavior.
 It allows reads of any matched object and is **not** TinyMIRE authorization.
