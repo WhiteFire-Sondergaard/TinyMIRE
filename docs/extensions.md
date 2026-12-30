@@ -224,6 +224,12 @@ are skipped. See [Lua](user/lua.md#properties) for the return contract
 and limits. Reuse for MPI, its syntax and compatibility require separate
 research.
 
+**Future envprop direction:** Separate source permission to supply a value
+from consumer trust in that source. Skip untrusted or unauthorized candidates
+and continue searching; an envprop-specific permission need not also grant or
+require ordinary direct property read. This is not yet implemented. See
+[policy gates](policy-gates.md#environment-property-reads).
+
 Lua's `pronoun` and `pronoun_sub` helpers use a configurable defaults array
 on the global environment and selected object properties; see [Lua](user/lua.md#pronouns)
 for their access and substitution contract. The current legacy

@@ -25,6 +25,62 @@ principal, receiver, source and origin as appropriate, not caller-supplied
 claims. Do not grant WIZARD-derived authority to a description or event
 because its owner is a wizard.
 
+## Inherited-source eligibility and acceptance
+
+When an operation resolves a value or definition from an ordered set of
+sources, evaluate whether it fits this common pattern:
+
+1. **Eligibility:** Is the source authorized to supply this kind of value
+   for this use? A grant, site approval, or an applicable default might
+   establish eligibility. Approval is specific to its scope and operation;
+   it does not mean the source is universally safe or grant unrelated access.
+2. **Acceptance:** Does the consumer accept this eligible source? Consumer,
+   owner, or site policy may allow or reject it within the operation's
+   defined rules.
+
+In the intended model, both decisions must pass for a candidate to be used.
+Acceptance alone does not grant eligibility, and source approval does not
+force a consumer to accept it. Where an operation permits, an appropriate
+same-owner relationship may supply a default rather than requiring an
+explicit grant. Management of either decision is separate from permission
+to perform the operation.
+
+Use consistent concepts, naming, administration, inspection, and audit where
+practical, so users can recognize the pattern across the system. Do not
+assume identical defaults, scope, precedence, or resolution behavior:
+
+- **Registrations:** Existing ordinary lookup uses same-owner sources or
+  administrator-approved `registration.environment` sources. This is a
+  simpler eligibility mechanism, not the complete two-decision model; a
+  separate consumer acceptance gate is not implemented. Review its fit
+  before changing it.
+- **Envprops:** Source permission to supply a value and consumer acceptance
+  are separate future decisions; returning the value does not require
+  ordinary direct property-read permission.
+- **MPI macros:** The proposed model separates source execution permission
+  from consumer trust and has explicit denial and transfer rules. Macro
+  execution does not require ordinary property-read permission.
+
+These are not a promise that the current implementations already share a
+common engine or commands. In particular, a source approval for one use
+does not approve it for another. See the worked cases below and
+[registration lookup](security.md#object-matching-and-registration-trust).
+
+For each new candidate use, specify:
+
+- The trusted consumer, source, operation, and any owner or path selectors;
+  do not let caller-supplied identities assert authority.
+- Who can approve sources, manage acceptance, or delegate those powers;
+  what defaults apply; and how applicable allows and denies combine.
+- What happens to approvals and denials on ownership transfer or deletion,
+  and how policy changes are inspected and audited.
+- The traversal order and whether an ineligible or rejected candidate is
+  skipped. Define missing, invalid, and error behavior separately: for
+  example, existing registration lookup skips an untrusted ancestor but
+  stops on an invalid registration in an eligible source.
+- What access the result actually grants, how decisions are rechecked when
+  needed, and what explanations can be shown without revealing hidden data.
+
 ## First implemented shape
 
 An object rule associates a registered policy with an object UUID and an
@@ -88,32 +144,49 @@ dbref reuse must not transfer a rule to another UUID.
 Current Lua lookup checks candidate property reads in order, skips
 inaccessible candidates, and reports invalid requests or database errors;
 it does not disclose skipped values. See
-[extensions](extensions.md#properties-locks-and-mpi). No new gate is
-necessary to preserve that behavior. If consumer trust and source
-permission are added, they must be distinct from ordinary per-path read
-permission and evaluated for each candidate. Denial may mean skip that
-candidate, not abort the search; actual errors do not silently fall back.
+[extensions](extensions.md#properties-locks-and-mpi). It does not check
+whether the consumer trusts a source, so a readable nearer property can
+shadow a desired ancestor's value.
 
-The first object-only rule store cannot yet express consumer versus source,
-path/subtree restrictions, or relationships across owners. Design those
-selectors and their lifecycle before migrating envprop behavior.
+**Future direction:** Each candidate needs two separate decisions:
 
-For example, consider a lookup starting at object A, then searching its
-parent rooms B and C:
+1. A source-side grant or equivalent authority permits use of the particular
+   property through envprop.
+2. A consumer-side gate decides whether the consumer wants to use that
+   source, including the ability to allow or reject it.
 
-| Candidate | Ordinary read permission | Current result |
-|---|---|---|
-| A has the property | Denied | Skip A without revealing its value |
-| B has the property | Allowed | Return B's value; do not inspect C |
-| B's read fails with a database error | Unknown | Report the error; do not silently try C |
+Both decisions are required. Envprop permission authorizes returning the
+value; it does not require an additional ordinary property-read grant or
+grant general direct read access. Consumer trust alone does not grant
+source-side permission. An appropriate same-owner source is intended to be
+eligible by default on the consumer side; explicit trust can also authorize
+sources such as a site's global environment. The source-side defaults,
+delegation, and precise trust and denial precedence remain to be designed.
 
-A future gate could independently deny use of B as an environment source,
-even when B's property is readable. If that denial means "skip", C may
-still be considered; the gate must not itself grant read access. Whether
-every proposed denial should skip, or some site restrictions should abort
-the whole lookup, remains a design question. The current store cannot
-describe A trusting B for a particular path and cannot represent B permitting
-A's use separately. No envprop behavior changes in this slice.
+For example, a lookup from A searches nearer room B before ancestor room C:
+
+| Candidate | Future decision |
+|---|---|
+| B is readable and permits envprop use, but A does not trust B | Skip B; consider C |
+| C is trusted and permits envprop use, but ordinary direct read is not granted | Return C's value |
+| C is trusted, but its source-side permission is absent | Skip C |
+| Checking a candidate fails due to a database error | Report the error; do not silently try another candidate |
+
+Authorization-denied candidates are skipped without disclosing their
+values; invalid requests and actual errors are not treated as missing.
+The source handle returned by Lua does not grant further access. As with
+[registration environment trust](builtin-commands.md#register), this
+distinction prevents an unwanted nearer source from shadowing a desired
+ancestor. Registration trust is implemented for registrations only; it is
+not an envprop grant or gate.
+
+The design must support appropriately scoped source and consumer rules,
+including property paths or subtrees, without letting a caller-chosen start
+object assert its own trust or authority. Specify the trusted consumer
+identity, path matching, ownership-transfer lifecycle, type defaults, and
+administration before implementation. The first object-only rule store
+cannot yet express those selectors. Current Lua behavior is unchanged; MPI
+envprop remains unimplemented.
 
 ### MPI macro execution
 
