@@ -20,6 +20,9 @@ final class CapabilityGrants {
         if (option.equals("requestname") || option.equals("requestdefault")) {
             return RequesterNamePolicy.command(connection, actor, option, principal, argument, authorization);
         }
+        if (option.equals("remotelook")) {
+            return RemoteLookPolicy.command(connection, actor, principal, argument, authorization);
+        }
         if (List.of("audit", "auditactor", "auditcap", "auditobject").contains(option)) {
             return CapabilityAudit.command(connection, actor, option, principal, argument, authorization);
         }

@@ -53,7 +53,7 @@ import verification and rollback remain open.
 
 ### Schema versioning
 
-The current schema is version 4. `tinymire_schema_version` stores a single
+The current schema is version 5. `tinymire_schema_version` stores a single
 version row, and startup rejects a missing or unsupported version.
 [`migrate-1-to-2.sql`](../src/main/resources/db/migrate-1-to-2.sql) upgrades
 a version 1 schema transactionally, including baseline audit records for
@@ -62,16 +62,18 @@ adds invoker authority schema and transfer rules. It rejects malformed existing
 library approval grants or policies; revoke those explicitly before retrying,
 so their removals are audited. [`migrate-3-to-4.sql`](../src/main/resources/db/migrate-3-to-4.sql)
 adds requester-name policy and ownership-generation tracking for descriptions.
+[`migrate-4-to-5.sql`](../src/main/resources/db/migrate-4-to-5.sql) adds
+the experimental native remote-look policy and its transfer behavior.
 Earlier retired migrations are test fixtures only;
 recreate older disposable databases.
 
 Future schema migrations must each advance exactly one version and execute
-entirely in one transaction. For example, a migration from 4 to 5 starts:
+entirely in one transaction. For example, a migration from 5 to 6 starts:
 
 ```sql
 BEGIN;
-SELECT advance_schema_version(4);
--- Apply the version 5 schema changes here.
+SELECT advance_schema_version(5);
+-- Apply the version 6 schema changes here.
 COMMIT;
 ```
 

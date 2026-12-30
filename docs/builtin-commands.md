@@ -889,6 +889,7 @@ administer grants, see the
 @capability #objectgrant <object>=<capability> <principal|*>
 @capability #objectrevoke <object>=<capability> <principal|*>
 @capability #objectlist <object>[=<offset>]
+@capability #remotelook <object>[=inherit|allow|deny]
 @capability #audit <issuer-uuid|persona>[=<offset>]
 @capability #auditactor <actor-uuid|persona>[=<offset>]
 @capability #auditcap <capability>[=<offset>]
@@ -915,6 +916,10 @@ Object matching is the same as `examine`. Scopes are `global`,
 `object:<object>`, and `group:<group>` (objects currently owned by that
 group). Each capability supports only its catalogued scopes. Zone scopes
 are not supported.
+
+`#remotelook` manages the separate
+[remote-look policy prototype](user/capabilities.md#remote-look-policy-prototype);
+it does not yet enable looking at objects.
 
 The initial catalog contains:
 

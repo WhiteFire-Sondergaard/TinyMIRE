@@ -144,6 +144,37 @@ final class DatabaseAuthorization implements WorldAuthorization {
     }
 
     @Override
+    public boolean allowsRemoteLook(Connection connection, UUID actor, UUID container, UUID target)
+            throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT c.remote_look_policy, item.remote_look_policy
+                FROM objects viewer
+                JOIN personas p ON p.object_id=viewer.id AND p.is_active
+                JOIN users u ON u.object_id=viewer.owner_id AND u.is_active
+                JOIN objects c ON c.id=? AND c.object_type IN ('ROOM', 'THING', 'PERSONA')
+                LEFT JOIN objects item ON item.id=? AND item.location_id=c.id
+                    AND item.object_type IN ('THING', 'PERSONA', 'SCRIPT', 'EXIT')
+                WHERE viewer.id=? AND (c.location_id=viewer.id OR c.location_id=viewer.location_id)
+                    AND (?::uuid IS NULL OR item.id IS NOT NULL)
+                """)) {
+            query.setObject(1, container);
+            query.setObject(2, target);
+            query.setObject(3, actor);
+            query.setObject(4, target);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) return false;
+                String containerPolicy = rows.getString(1);
+                String targetPolicy = rows.getString(2);
+                if (enforce(actor, container, "flag.ordinary", "", facts(connection, actor, container, ""))) {
+                    return true;
+                }
+                if (containerPolicy.equals("deny")) return false;
+                return target == null || containerPolicy.equals("allow") || "allow".equals(targetPolicy);
+            }
+        }
+    }
+
+    @Override
     public boolean allowsProperty(Connection connection, UUID actor, UUID target, String path, String action)
             throws SQLException {
         return allowsProperty(connection, actor, null, null, target, path, action);

@@ -15,6 +15,12 @@ interface WorldAuthorization {
         return allows(actor, target, action);
     }
 
+    // Future callers must coordinate and recheck this decision before disclosing information.
+    default boolean allowsRemoteLook(Connection connection, UUID actor, UUID container, UUID target)
+            throws SQLException {
+        return false;
+    }
+
     default boolean allowsProperty(UUID actor, UUID target, String path, String action) {
         return allows(actor, target, action);
     }

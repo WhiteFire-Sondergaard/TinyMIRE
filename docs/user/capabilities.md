@@ -66,6 +66,36 @@ local to the receiver in the current room-only description slice, so its
 name can still be readable under the existing locality policy. These settings
 are separate from additive capability grants and their audit history.
 
+## Remote-look policy prototype
+
+The following setting is a permission-policy prototype. No command or Lua
+API currently looks at remote objects or uses this check:
+
+```text
+@capability #remotelook <object>
+@capability #remotelook <object>=inherit
+@capability #remotelook <object>=allow
+@capability #remotelook <object>=deny
+```
+
+Only an object controller or unquelled wizard may inspect or change the
+setting. It applies to in-world objects other than groups. For a container
+directly in the viewer's room or carried by the viewer, `deny` rejects
+remote inspection even if another object has `allow` or the viewer has a
+relationship-read grant. A container controller or unquelled wizard bypasses
+that restriction. Otherwise `inherit` permits details but requires `allow`
+on the container or directly contained target object; `allow` permits both.
+A target object's `deny` does not veto an allowing container: its setting
+applies when it is itself the container. `inherit` currently means the
+prototype default, not environmental inheritance.
+
+The check requires an active persona and, for an object target, verifies
+that the target is directly in the container. It does not grant description,
+property, identity, or relationship access. An ownership transfer resets
+`allow` to `inherit` but keeps `deny`. Existing legacy properties do not
+change this setting; import and compatibility mapping remain future work.
+These settings are separate from the additive grants and their audit history.
+
 ### References and command notation
 
 Examples use fictional dbrefs such as `#42`; replace them with objects in

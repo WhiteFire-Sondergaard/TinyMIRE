@@ -334,6 +334,10 @@ claim dependencies are implemented before they exist.
 
 ### Slice 3: Containers and remote descriptions
 
+- **Partial policy prototype implemented:** The authorization boundary
+  supports native per-object remote-look settings for local containers, but
+  the command, description access, and legacy-property mapping below are not
+  implemented. See [remote-look policy](user/capabilities.md#remote-look-policy-prototype).
 - Add `in`, `on`, `=`, and the documented `look at <persona>['s] <object>`
   forms. Decide how names containing separators are disambiguated rather
   than accidentally inheriting parser quirks.

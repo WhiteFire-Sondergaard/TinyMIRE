@@ -34,7 +34,7 @@ CREATE TABLE tinymire_schema_version (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
     version INTEGER NOT NULL CHECK (version >= 1)
 );
-INSERT INTO tinymire_schema_version (version) VALUES (4);
+INSERT INTO tinymire_schema_version (version) VALUES (5);
 
 CREATE FUNCTION advance_schema_version(expected_version INTEGER) RETURNS VOID AS $$
 DECLARE
@@ -159,6 +159,8 @@ CREATE TABLE IF NOT EXISTS objects (
     -- all other object types by PERSONAs or GROUPs.
     owner_id UUID NULL REFERENCES objects(id) DEFERRABLE INITIALLY DEFERRED,
     owner_generation BIGINT NOT NULL DEFAULT 0,
+    remote_look_policy TEXT NOT NULL DEFAULT 'inherit'
+        CHECK (remote_look_policy IN ('inherit', 'allow', 'deny')),
 
     -- Container/parent location:
     --   * For PERSONA / THING: the ROOM or container holding them.
@@ -182,6 +184,9 @@ CREATE FUNCTION track_object_owner_generation() RETURNS TRIGGER AS $$
 BEGIN
     NEW.owner_generation := OLD.owner_generation
         + CASE WHEN OLD.owner_id IS DISTINCT FROM NEW.owner_id THEN 1 ELSE 0 END;
+    IF OLD.owner_id IS DISTINCT FROM NEW.owner_id AND OLD.remote_look_policy = 'allow' THEN
+        NEW.remote_look_policy := 'inherit';
+    END IF;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;

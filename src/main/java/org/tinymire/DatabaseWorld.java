@@ -67,18 +67,18 @@ final class DatabaseWorld implements World {
                     """);
                     ResultSet rows = versionTable.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing schema version; expected version 4");
+                    throw new SQLException("Missing schema version; expected version 5");
                 }
             }
             try (PreparedStatement version = connection.prepareStatement(
                     "SELECT version FROM tinymire_schema_version WHERE singleton");
                     ResultSet rows = version.executeQuery()) {
                 if (!rows.next()) {
-                    throw new SQLException("Missing schema version row; expected version 4");
+                    throw new SQLException("Missing schema version row; expected version 5");
                 }
                 int actual = rows.getInt(1);
-                if (actual != 4) {
-                    throw new SQLException("Unsupported schema version " + actual + "; expected version 4");
+                if (actual != 5) {
+                    throw new SQLException("Unsupported schema version " + actual + "; expected version 5");
                 }
             }
             try (PreparedStatement auth = connection.prepareStatement("""
@@ -89,7 +89,7 @@ final class DatabaseWorld implements World {
                 auth.executeQuery().close();
             }
             try (PreparedStatement descriptionPolicy = connection.prepareStatement("""
-                    SELECT o.owner_generation, p.requester_name_policy, w.requester_name_default
+                    SELECT o.owner_generation, o.remote_look_policy, p.requester_name_policy, w.requester_name_default
                     FROM objects o, personas p, world_settings w LIMIT 0
                     """)) {
                 descriptionPolicy.executeQuery().close();

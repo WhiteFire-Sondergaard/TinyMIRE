@@ -504,6 +504,20 @@ denials and general policy precedence, still need explicit
 rules. Capability storage and administration exist, and Lua library approval
 and delegated script-publishing eligibility are enforced as described below.
 
+**Remote-look policy prototype:** A native per-object `inherit`/`allow`/`deny`
+setting and an authorization decision for local containers explore a
+restriction distinct from additive grants. Container denial overrides an
+ordinary relationship-read grant, but controllers and unquelled wizards
+can bypass it. A target or container can opt an object into remote looks;
+details are allowed by default. This check is not yet used by `look`, Lua,
+or a description method and does not itself authorize those operations.
+The [user guide](user/capabilities.md#remote-look-policy-prototype) describes
+scope, administration, and transfer behavior. It does not establish a general
+precedence rule for other permissions, MPI macros, or environment properties.
+Future consumers must coordinate the check with relevant policy, ownership,
+activity and location changes and recheck it before disclosure; the current
+prototype alone does not provide a complete invocation or consistency boundary.
+
 Store principal and object-scope references using stable object UUIDs, not
 reusable dbrefs. Recycling a referenced object must never transfer a grant to
 the new holder of its dbref, or turn a missing object scope into a broader

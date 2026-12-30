@@ -162,19 +162,51 @@ public class SchemaIntegrationTest {
 
     @Test
     public void migrationVersionChecksAreOrderedAndTransactional() throws Exception {
-        assertEquals(4, scalar("SELECT version FROM tinymire_schema_version"));
+        assertEquals(5, scalar("SELECT version FROM tinymire_schema_version"));
         assertTransactionFails("INSERT INTO tinymire_schema_version (version) VALUES (1)");
-        assertTransactionFails("SELECT advance_schema_version(5)");
-        assertEquals(4, scalar("SELECT version FROM tinymire_schema_version"));
-        assertTransactionFails("SELECT advance_schema_version(4); CREATE TABLE migration_probe (id INTEGER); SELECT 1/0");
-        assertEquals(4, scalar("SELECT version FROM tinymire_schema_version"));
+        assertTransactionFails("SELECT advance_schema_version(6)");
+        assertEquals(5, scalar("SELECT version FROM tinymire_schema_version"));
+        assertTransactionFails("SELECT advance_schema_version(5); CREATE TABLE migration_probe (id INTEGER); SELECT 1/0");
+        assertEquals(5, scalar("SELECT version FROM tinymire_schema_version"));
         assertEquals(0, scalar("SELECT count(*) FROM pg_class WHERE oid=to_regclass('migration_probe')"));
-        execute("BEGIN; SELECT advance_schema_version(4); CREATE TABLE migration_probe (id INTEGER); COMMIT");
-        assertEquals(5, scalar("SELECT version FROM tinymire_schema_version"));
-        assertTransactionFails("SELECT advance_schema_version(4)");
-        assertEquals(5, scalar("SELECT version FROM tinymire_schema_version"));
-        execute("DELETE FROM tinymire_schema_version");
+        execute("BEGIN; SELECT advance_schema_version(5); CREATE TABLE migration_probe (id INTEGER); COMMIT");
+        assertEquals(6, scalar("SELECT version FROM tinymire_schema_version"));
         assertTransactionFails("SELECT advance_schema_version(5)");
+        assertEquals(6, scalar("SELECT version FROM tinymire_schema_version"));
+        execute("DELETE FROM tinymire_schema_version");
+        assertTransactionFails("SELECT advance_schema_version(6)");
+    }
+
+    @Test
+    public void remoteLookPolicyMigrationPreservesWorldAndResetsTransferredAllow() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute(resource("/db/experimental-world.sql"));
+        execute("""
+                CREATE OR REPLACE FUNCTION track_object_owner_generation() RETURNS TRIGGER AS $$
+                BEGIN
+                    NEW.owner_generation := OLD.owner_generation
+                        + CASE WHEN OLD.owner_id IS DISTINCT FROM NEW.owner_id THEN 1 ELSE 0 END;
+                    RETURN NEW;
+                END;
+                $$ LANGUAGE plpgsql;
+                ALTER TABLE objects DROP COLUMN remote_look_policy;
+                UPDATE tinymire_schema_version SET version=4;
+                """);
+        execute(resource("/db/migrate-4-to-5.sql"));
+        assertEquals(5, scalar("SELECT version FROM tinymire_schema_version"));
+        assertEquals(0, scalar("SELECT count(*) FROM objects WHERE remote_look_policy <> 'inherit'"));
+        execute("UPDATE objects SET remote_look_policy='allow' WHERE dbref=1");
+        execute("UPDATE objects SET owner_id=(SELECT id FROM objects WHERE name='Explorer') WHERE dbref=1");
+        assertEquals(1, scalar("SELECT count(*) FROM objects WHERE dbref=1 AND remote_look_policy='inherit'"));
+        execute("UPDATE objects SET remote_look_policy='deny' WHERE dbref=1");
+        execute("UPDATE objects SET owner_id=(SELECT id FROM objects WHERE name='Wizard') WHERE dbref=1");
+        assertEquals(1, scalar("SELECT count(*) FROM objects WHERE dbref=1 AND remote_look_policy='deny'"));
+        try {
+            execute(resource("/db/migrate-4-to-5.sql"));
+            fail("Migration must reject an already upgraded schema");
+        } catch (SQLException expected) {
+            execute("ROLLBACK");
+        }
     }
 
     @Test
@@ -430,16 +462,16 @@ public class SchemaIntegrationTest {
         CountDownLatch attemptingMigration = new CountDownLatch(1);
         connection.setAutoCommit(false);
         try {
-            execute("SELECT advance_schema_version(4)");
+            execute("SELECT advance_schema_version(5)");
             Future<Boolean> second = executor.submit(() -> {
                 try (Connection other = database.connect(); Statement statement = other.createStatement()) {
                     statement.execute("SET search_path TO " + schema + ", public");
                     attemptingMigration.countDown();
                     try {
-                        statement.execute("SELECT advance_schema_version(4)");
+                        statement.execute("SELECT advance_schema_version(5)");
                         return false;
                     } catch (SQLException expected) {
-                        return expected.getMessage().contains("expected 4, found 5");
+                        return expected.getMessage().contains("expected 5, found 6");
                     }
                 }
             });
@@ -452,7 +484,7 @@ public class SchemaIntegrationTest {
             }
             connection.commit();
             assertTrue(second.get(5, TimeUnit.SECONDS));
-            assertEquals(5, scalar("SELECT version FROM tinymire_schema_version"));
+            assertEquals(6, scalar("SELECT version FROM tinymire_schema_version"));
         } finally {
             connection.rollback();
             connection.setAutoCommit(true);

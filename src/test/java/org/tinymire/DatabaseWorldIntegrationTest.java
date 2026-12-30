@@ -559,15 +559,66 @@ public class DatabaseWorldIntegrationTest {
 
     @Test
     public void startupRejectsMissingAndUnsupportedSchemaVersions() throws Exception {
-        execute(admin, "UPDATE tinymire_schema_version SET version=5");
+        execute(admin, "UPDATE tinymire_schema_version SET version=6");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("Unsupported schema version 5"));
+                .contains("Unsupported schema version 6"));
         execute(admin, "DELETE FROM tinymire_schema_version");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
                 .contains("Missing schema version row"));
         execute(admin, "DROP TABLE tinymire_schema_version");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("Missing schema version; expected version 4"));
+                .contains("Missing schema version; expected version 5"));
+    }
+
+    @Test
+    public void remoteLookPolicyUsesExplicitContainerDenialAndLocalOptIns() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        world.build(wizard, "@create", "Remote box");
+        world.build(wizard, "@create", "Remote item");
+        UUID box = objectId("Remote box");
+        UUID item = objectId("Remote item");
+        execute(admin, "UPDATE objects SET location_id='" + room + "' WHERE id='" + box + "'");
+        execute(admin, "UPDATE objects SET location_id='" + box + "' WHERE id='" + item + "'");
+        WorldAuthorization auth = new DatabaseAuthorization();
+
+        assertEquals(List.of("Remote look policy: inherit."),
+                world.capabilityCommand(wizard, "remotelook", "#" + box, ""));
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(wizard, "remotelook", "#" + box, "invalid"));
+        assertTrue(auth.allowsRemoteLook(admin, explorer, box, null));
+        assertFalse(auth.allowsRemoteLook(admin, explorer, box, item));
+        world.capabilityCommand(wizard, "remotelook", "#" + item, "allow");
+        assertTrue(auth.allowsRemoteLook(admin, explorer, box, item));
+        world.capabilityCommand(wizard, "remotelook", "#" + box, "deny");
+        assertFalse(auth.allowsRemoteLook(admin, explorer, box, null));
+        assertFalse(auth.allowsRemoteLook(admin, explorer, box, item));
+        world.capabilityCommand(wizard, "objectgrant", "#" + box, "object.read_relationships #" + explorer);
+        assertFalse(auth.allowsRemoteLook(admin, explorer, box, item));
+        assertTrue(auth.allowsRemoteLook(admin, wizard, box, item));
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(explorer, "remotelook", "#" + box, "allow"));
+        world.capabilityCommand(wizard, "remotelook", "#" + box, "allow");
+        world.capabilityCommand(wizard, "remotelook", "#" + item, "inherit");
+        assertTrue(auth.allowsRemoteLook(admin, explorer, box, item));
+        world.capabilityCommand(wizard, "remotelook", "#" + item, "deny");
+        assertTrue(auth.allowsRemoteLook(admin, explorer, box, item));
+        assertFalse(auth.allowsRemoteLook(admin, explorer, box, UUID.randomUUID()));
+        execute(admin, "UPDATE objects SET owner_id='" + explorer + "' WHERE id='" + box + "'");
+        world.capabilityCommand(explorer, "remotelook", "#" + box, "deny");
+        assertTrue(auth.allowsRemoteLook(admin, wizard, box, item));
+        assertFalse(auth.forScript(false).allowsRemoteLook(admin, wizard, box, item));
+        world.changeFlag(wizard, FlagCommand.parse("me=QUELL"));
+        assertFalse(auth.allowsRemoteLook(admin, wizard, box, item));
+        world.changeFlag(wizard, FlagCommand.parse("me=!QUELL"));
+        execute(admin, "UPDATE personas SET is_active=false WHERE object_id='" + explorer + "'");
+        assertFalse(auth.allowsRemoteLook(admin, explorer, box, null));
+        execute(admin, "UPDATE personas SET is_active=true WHERE object_id='" + explorer + "'");
+        execute(admin, "UPDATE objects SET location_id=(SELECT id FROM objects WHERE name='Garden') WHERE id='"
+                + box + "'");
+        assertFalse(auth.allowsRemoteLook(admin, explorer, box, null));
     }
 
     @Test
