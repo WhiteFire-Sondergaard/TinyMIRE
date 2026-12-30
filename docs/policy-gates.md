@@ -209,6 +209,8 @@ properties within an opened subtree, but may not authorize publication of
 wizard-read properties. This distinction applies to every path component,
 including protected descendants beneath the subtree root; an administrator
 may manage publication of wizard-read properties separately.
+Ownership alone also does not authorize an envprop lookup of a wizard-read
+property, even for the source owner; administrator approval is required.
 An owner's publication grant still requires consumer acceptance, but opening
 a path to owner publication also makes published values on that path accepted
 by default. A consumer may reject such a source. Site approval may also
