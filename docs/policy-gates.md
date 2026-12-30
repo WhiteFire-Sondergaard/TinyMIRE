@@ -81,6 +81,37 @@ For each new candidate use, specify:
 - What access the result actually grants, how decisions are rechecked when
   needed, and what explanations can be shown without revealing hidden data.
 
+### Ownership changes and trust
+
+The general design direction for ownership changes is to revoke affected
+positive grants and approvals while retaining applicable denies. A deny
+should not disappear merely because a source, consumer, or group changes
+owner and thereby cause a previously rejected source to be picked up.
+Each policy must define which relationships and scopes are affected; do not
+revoke unrelated grants or treat a no-op owner update as a transfer.
+
+Approving a group as a source expresses trust in the group's owner to manage
+who may edit the group's builds. A change of group owner changes that trust
+relationship, even though the group UUID and ownership of its objects may
+remain unchanged. Future group-scoped envprop approvals must therefore account
+for group-owner transfers: revoke affected positive approvals and preserve
+applicable denies. Group membership alone does not grant editing, protected
+property access, or policy-management authority. Protected writes and
+delegation remain separate permissions.
+
+Removing an explicit approval does not necessarily mean the operation is
+denied: an independently applicable grant, same-owner rule, or live site
+default may still allow it. Each policy must state how these interact with
+surviving denies and mandatory restrictions. Record transfer-driven changes
+in the applicable audit history.
+
+Future ownership-change workflows should warn about permissions or approvals
+the transfer will revoke, or report what was actually revoked after it
+succeeds, so affected users know to seek new approvals. Reports must respect
+the recipient's authority to inspect policy details and reflect the outcome
+of the transfer. These are design directions, not a claim that every current
+transfer or command implements them; see the individual policy contracts.
+
 ## First implemented shape
 
 An object rule associates a registered policy with an object UUID and an
