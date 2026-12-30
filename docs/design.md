@@ -143,7 +143,11 @@ recognizable references while mapping internal object relationships to UUIDs.
 New-world bootstrap is separate from import: a seed must not reserve dbrefs
 already used by the source world. The current seed assigns #0 to the global
 environment and #1 to Start/Limbo; the source world's actual objects and
-configuration must be mapped rather than overwritten.
+configuration must be mapped rather than overwritten. The desired user-facing
+dbref for the global environment is always #0; internal code should identify
+it by the configured UUID. If an import source uses #0 differently, reconcile
+this goal with preservation of legacy dbrefs through an explicit, reported
+mapping decision rather than silently overwriting an object.
 
 No importer exists yet. The importer will need to establish USER accounts for
 legacy personas, map source relationships and world settings, and decide how

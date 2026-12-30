@@ -79,6 +79,21 @@ their location. Nested calls must not silently amplify authority or reset
 resource limits. See [security](security.md#object-methods-and-request-scoped-relationships)
 and [execution](execution.md).
 
+### Possible future information methods
+
+The user reports that the existing world's `#0` MPI macros include `gender`,
+`sex` (an alternate name for gender), `species`, `minidle`, and `rpflag`;
+`rpflag` returns a three-character roleplaying-status flag. Consider these
+as candidates for object information methods and for adapting the
+corresponding MPI macros. This is a workflow inventory, not a verified
+specification or a commitment to particular names, aliases, return types,
+applicable object types, visibility, or availability. Examine the relevant
+legacy code and behavior before defining contracts.
+
+The existing global `print` macro is an output operation, not an object
+information method; its proposed TinyMIRE behavior is discussed under
+[MPI output](mpi.md#returned-output-versus-notifications).
+
 ## Calling convention and values
 
 **Proposed API direction:** Expose standard methods as named operations on
@@ -167,6 +182,47 @@ owner's general authority. Existing room presentation and property setters
 are unchanged. No Lua `object:describe()` entry point is exposed; adding one
 will need a caller/principal mapping and locality policy rather than allowing
 guest code to choose a trusted requester identity.
+
+### Proposed next slice: room description MPI
+
+The next slice is planned to evaluate current-room descriptions by default,
+not behind an opt-in switch. This intentionally changes how MPI syntax in
+existing descriptions is displayed. The existing call authorization remains
+in force. The server captures the requester, initiator, receiver, and pinned
+receiver-owner authority outside the interpreter; wizard-derived authority
+is excluded. The initial function set is intended to include bounded
+`{print}`, selected pure functions, and a narrowly authorized way to use
+requester or receiver identity. The proposed identity operations are
+`{name:me}`, `{name:this}`, `{ref:me}`, and `{ref:this}`, limited to those
+two targets. Make the requester's name available through an explicit default
+request-relationship permission, not blanket access to requester properties
+or authority.
+When a requester opts out, remove this relationship-based permission, but
+retain independently authorized identity reads. The first slice should
+provide a persona-managed `inherit`/`allow`/`deny` relationship policy; the
+site default initially allows requester-name access and authorized
+administrators can change it live. `inherit` follows the current default;
+an explicit `allow` or `deny` overrides it. Concrete administration and
+storage still need to be specified. If the description has read the
+requester's name and subsequently loses all effective permission to read
+it, invalidate the call and discard buffered output.
+
+Property macros, general property operations, notifications, and nested
+methods are not included in this proposed slice. Unsupported operations
+fail explicitly rather than executing through the interpreter's legacy
+test policies. Errors, limits, and invalidation discard buffered description
+output; there is no fallback to displaying the raw MPI after failure. The
+live mode needs explicit failure at resource limits rather than the current
+test interpreter's silent truncation or recursion-limit fallback. Recheck
+call authorization and pinned ownership before successful completion, with
+appropriate coordination against concurrent changes.
+
+Implementation should preserve missing, empty, and non-string description
+handling and existing room presentation. Focused tests should cover literal
+text, MPI evaluation, print ordering, both identity targets, policy defaults
+and overrides, independent identity permissions, limits, denials, and
+revocation or ownership-transfer races. Existing tests that require literal
+MPI output must change to reflect the intentional default behavior.
 
 ## Direction for executable descriptions
 
@@ -298,14 +354,153 @@ rules for messaging and nested calls as well as writes.
 MPI `_msgmacs/` lookup needs a separate eligibility decision for executable
 macro content: appropriate same-owner sources are eligible by default, while
 cross-owner sources require explicit authorization. A receiver owner may
-approve individual macro paths or subtrees for their own objects; site grant
-managers may approve broader use, including a global macro directory. Macro
-read access and authorization to execute a macro are distinct. A macro runs
-in the consuming description's frame, not with the source owner's authority.
+approve individual macro paths or subtrees for a particular object or for
+objects owned by a named persona or group they are authorized to manage.
+Consumer trust may also select macro sources owned by a named persona or
+group, rather than only individual source objects. Site grant managers may
+approve broader use, including a global macro directory. Macro read access
+and authorization to execute a macro are distinct. Cross-owner use requires
+source-side execution permission as well as consumer-side trust;
+consumer trust alone cannot authorize use of another owner's private macro.
+A consumer-side deny may exclude a macro source or path for an individual
+object or for objects owned by a named persona or group, despite broader
+consumer trust or default same-owner eligibility. Denied candidates are
+skipped; a deny also wins over site-wide or site-mandated trust.
+Source-side execution permission can permit use without granting general
+property reads and may be scoped by macro path or subtree to named consumers
+or to public eligibility. Named scopes can select a particular consuming
+object or objects owned by a named persona or group. A group-owned scope
+does not automatically include objects owned by individual group members.
+Explicit source-side denies can exclude consuming objects or owners despite
+broader execution grants, including public grants, or default same-owner
+eligibility. A source-side deny also wins over site-mandated execution grants.
+On either side, any applicable deny wins over an allow, even a more-specific
+allow. Site policy may also deny a macro source or path for all consumers,
+including same-owner consumers. These are restrictions on property-macro
+lookup, not bans on same-named invocation-local functions.
+Path-scoped rules use the database's case-insensitive property identity.
+Subtrees match complete path components: `_msgmacs/foo` covers
+`_msgmacs/foo/bar`, but not `_msgmacs/foobar`.
+Public eligibility does not itself make any consumer trust the macro. A
+macro runs in the consuming description's frame, not with the source owner's
+authority. Expansion or diagnostics may still disclose information, so
+execution permission is not a confidentiality guarantee.
 Approving a source also trusts those who can subsequently edit the approved
-content. Search order, the precise relationship to environment-property
-permissions, revocation, transfers, and active expansions remain to be
-specified.
+content. Lookup skips candidates not authorized for execution and continues
+to later sources; if none is eligible, report an unknown or unavailable macro
+without revealing hidden candidates. An empty macro value is also skipped,
+matching the inspected legacy behavior. A failure in a selected eligible macro
+or a database failure is an error, not a reason to fall back.
+For eligible non-string macro properties, aim to preserve legacy scalar
+conversions and empty-value behavior where practical. In the inspected legacy
+implementation, nonzero integers and dbrefs can become text, while integer
+zero is treated as empty. Standalone floating-point zero is also treated as
+empty; nonzero floats become numeric text. A standalone boolean becomes `1`
+or `0`, so false is a nonempty selected value. Resolve a standalone reference
+to its live target's current user-facing dbref, subject to the applicable
+disclosure policy; a dangling reference is an error. An eligible
+dictionary-valued macro is an error, not an implicit JSON conversion or a
+reason to fall back. Convert an array of strings to MPI list text by joining
+its elements, including empty elements, with carriage returns. Scalar
+elements such as numbers and booleans are also supported: numeric zero
+remains `0` in an array, and booleans become `1` or `0` for MPI truth
+compatibility. A reserved JSON reference string (`#` followed by a canonical
+UUID) is resolved to the live target's dbref under the same disclosure and
+dangling-reference rules as a standalone reference. Other exact numeric
+conversions remain to be defined. The separators become part of the parsed
+macro text. Preserve carriage returns already present in string elements,
+even though MPI cannot distinguish them from list separators.
+Nested arrays, dictionaries, and null elements are errors rather than
+implicitly flattened, serialized, or converted to empty text.
+Apply the empty-value skip after conversion: both `[]` and `[""]` yield empty
+text and are skipped, while `["", ""]` yields a carriage return and is
+selected.
+
+**Lookup direction:** Preserve the inspected legacy precedence: built-in MPI
+functions, invocation-local functions, a macro on the source object's owner,
+then eligible macros on the source object and its ancestor environments,
+followed by the configured global environment. The owner therefore wins over
+a same-named macro on the object when both are eligible. Resolve the global
+environment by its configured UUID, not by assuming dbref `#0`; `#0` is
+desired as its user-facing dbref, but internal identity does not depend on it.
+During nested property execution, lookup follows the current MPI execution
+source (`this`), rather than remaining anchored to the original description
+receiver. This changes lookup context, not effective authority: the original
+consumer's applicable trust and source-side execution permissions still
+govern cross-owner macros. Same-owner eligibility compares the macro source's
+owner with the consuming object's owner, not the nested lookup source's
+owner. When a property is inherited from an ancestor, the object targeted by
+the execution request remains `this`; retain the
+actual property holder separately for provenance and any applicable
+authorization. Invocation-local `{func}` definitions share the description
+invocation's function scope, including across nested property execution.
+Definitions and redefinitions made by nested content remain available for
+the rest of that invocation. A local function uses the current execution
+source at its call site, not the source where it was defined. A separately
+invoked method has its own function scope.
+Within one lookup, consider each object and macro path only once, at its
+earliest position in the search order, even if the object also appears later
+as an ancestor or the global environment.
+
+Revoke cross-owner approvals specific to a macro source when it changes owner,
+rather than carrying trust in the old owner's writers to the new owner.
+Source-owner-scoped approvals remain in place for their named owners: an
+object transferred to an approved owner is covered by that owner's existing
+approval. Recompute same-owner eligibility from current ownership. Stable
+group ownership may support joint projects without repeatedly transferring
+objects. Source-side execution grants, including public grants, are also
+revoked when the macro source changes owner; cross-owner execution still
+requires an applicable new source-side permission. Source-side denies are
+retained across the transfer until the new owner changes them.
+
+When a consuming object changes owner, revoke approvals scoped specifically
+to that object. An approval scoped to the previous owner stops applying to
+that object but remains valid for the owner's other objects. Site-wide
+approvals remain independently applicable. Source-side grants naming that
+specific consuming object are also revoked; source grants scoped to the
+previous owner stop matching it, while public grants remain public.
+Object-specific consumer denies remain until the new owner changes them.
+Source-side denies naming that consuming object also remain until the source
+policy is changed. Consumer denies scoped to an owner match dynamically:
+they apply to objects transferred in and stop matching objects transferred
+out.
+
+When a group itself changes owner, revoke affected macro approvals and grants
+for the group and its objects. This does not revoke the default same-owner
+eligibility between objects that remain owned by that group: their shared
+group UUID still establishes that relationship. This rule concerns macro
+permissions; applicable macro denies remain until their policy managers
+change them. Effects on other capabilities are a separate question. Ordinary
+group membership or role changes do not revoke approvals. Current group
+permissions determine who can edit; an approval trusts future authorized
+writers as well as current ones.
+
+If a selected macro loses effective eligibility during a description,
+invalidate the consuming call, even if its expansion has already finished.
+Discard buffered output and retain completed effects. Removing one approval
+does not invalidate the call if another still makes the same source eligible.
+An applicable consumer- or source-side deny can nevertheless make that
+source ineligible. Recheck the eligibility of macros selected during the
+description before each authorized side effect and before successful
+completion. A synchronous nested method also checks its callers' outstanding
+macro eligibility obligations at these boundaries; this does not transfer
+their authority or output buffers. After a nested method returns successfully,
+its selected macros remain obligations of the outer description until that
+description completes. Check each against the consuming context in which it
+was selected. Future calls perform lookup again and may skip the
+now-unapproved candidate.
+An environment change that removes the selected source from the current
+lookup path does not by itself invalidate the call: continue if the selected
+macro remains authorized. Later expansions perform a fresh lookup using the
+then-current environment.
+
+An expansion uses the approved macro text selected when that expansion
+begins. An authorized edit does not alter an expansion already in progress;
+a later expansion, including one in the same description, can select the
+updated text. Eligibility remains live throughout.
+
+Details of source-side execution grants and tracking and rechecking active
+expansions remain to be specified.
 
 ### Next steps
 

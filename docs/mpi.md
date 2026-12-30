@@ -145,10 +145,60 @@ policy.
 `_msgmacs/` source is eligible by default; using a cross-owner source requires
 explicit trust scoped to individual macro paths or subtrees. Receiver owners
 may approve use for their own objects, while site grant managers may approve
-broader sources such as global macros. Macro read permission and execution
-approval are distinct; a macro executes with the consuming frame's authority,
-not its source owner's. Eligibility of sources, approval revocation, transfer,
-and active expansion rules still need design. See
+broader sources such as global macros. Trust may select sources owned by a
+named persona or group as well as individual sources. Cross-owner use also
+requires source-side execution permission, which may be granted without
+general property-read access. Consumer denies scoped to an object or its
+owner can override broader trust or default same-owner eligibility, including
+site-mandated trust.
+Source-side denies can also override broader execution grants, including
+site-mandated grants, or default same-owner eligibility. On either side, any
+applicable deny wins over a more-specific allow. Site policy may deny a
+macro source or path for all consumers, without banning a same-named local
+function. Path scopes use case-insensitive property identity and
+component-bounded subtrees. A macro executes with the consuming frame's
+authority, not its source owner's. Changing a macro source's owner revokes
+its source-specific cross-owner trust approvals and source-side execution grants.
+Existing trust scoped to the new source owner can cover the transferred
+object, but cross-owner use still needs source-side permission; source-side
+denies remain until the new owner changes them. Consumer-object denies also
+remain across that object's ownership transfer, including source-side denies
+that name it. Owner-scoped consumer denies match current ownership dynamically.
+Applicable macro denies also survive a group ownership transfer.
+Detailed eligibility and active-expansion tracking still need design. Loss of
+effective eligibility of a selected macro invalidates the consuming description.
+Recheck selected macros before authorized side effects and successful
+completion, including outstanding caller obligations in synchronous nested
+methods. Macros selected by a successfully returned nested method remain
+obligations until the outer description completes.
+Changing the environment lookup path alone does not invalidate an already
+selected macro that remains authorized; later expansions use a fresh lookup.
+Lookup skips unapproved or empty candidates but reports failures in an
+eligible macro rather than silently falling back. Retain the legacy
+direction for scalar property-to-text conversion; standalone float zero is
+also empty, standalone booleans become nonempty `1` or `0`, and an eligible
+dictionary macro is an error. Resolve standalone references to live
+user-facing dbrefs under applicable disclosure policy; dangling references
+are errors.
+Convert array scalar elements to text and join them with carriage returns to
+form MPI list text; preserve embedded carriage returns despite ambiguous
+boundaries. Booleans become `1` or `0`, and
+numeric zero remains `0` as an array element. Reserved JSON reference strings
+resolve to live dbrefs under the standalone reference rules. Exact scalar
+rules remain open; nested arrays, dictionaries, and null elements are errors.
+Skip an array candidate if its converted text is empty.
+Retain the legacy owner-before-source precedence and resolve the final global environment by
+its configured UUID, independently of its display dbref. Check each object
+and macro path only once per lookup, at its earliest position. Nested property
+execution follows the current MPI execution source (`this`) for macro lookup,
+without changing the consumer's authority
+or bypassing macro eligibility checks. Same-owner eligibility compares the
+macro source's owner with the consuming object's owner. If the property is
+inherited, the execution target remains `this`, while the actual property holder is tracked
+separately. Invocation-local `{func}` definitions are shared across nested
+execution for the duration of a description invocation and use the current
+execution source at their call site; separately invoked methods have their
+own function scopes. See
 [executable descriptions](objectmethods.md#executable-content-and-macros).
 
 Most MPI lists are strings separated by carriage returns, including the
