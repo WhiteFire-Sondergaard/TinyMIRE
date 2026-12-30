@@ -173,13 +173,11 @@ final class DatabaseAuthorization implements WorldAuthorization {
             query.setObject(4, target);
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) return false;
-                String containerPolicy = rows.getString(1);
-                String targetPolicy = rows.getString(2);
-                if (enforce(actor, container, "flag.ordinary", "", facts(connection, actor, container, ""))) {
-                    return true;
-                }
-                if (containerPolicy.equals("deny")) return false;
-                return target == null || containerPolicy.equals("allow") || "allow".equals(targetPolicy);
+                GateDecision.Effect containerPolicy = GateDecision.Effect.fromStorage(rows.getString(1));
+                GateDecision.Effect targetPolicy = GateDecision.Effect.fromStorage(rows.getString(2));
+                boolean controller = enforce(actor, container, "flag.ordinary", "",
+                        facts(connection, actor, container, ""));
+                return GateDecision.remoteLook(containerPolicy, targetPolicy, controller, target != null);
             }
         }
     }

@@ -125,6 +125,9 @@ walks environment parents.
 
 The shared storage records rules, type defaults and their audit events; the
 specific authorization service defines how each effective value is used.
+The shared gate decision code now evaluates the existing remote-look
+decision and defines the intended envprop acceptance precedence. Envprop
+rules are not yet stored or consulted by Lua.
 The first policy is `look.remote`. Its object is the container when deciding
 whether a look is restricted, or the target when looking for its opt-in. The
 same setting's target-side `deny` is not a veto on an allowing container:
