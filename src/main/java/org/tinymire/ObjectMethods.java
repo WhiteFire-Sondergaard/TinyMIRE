@@ -6,8 +6,30 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Optional;
 import java.util.UUID;
+import org.tinymire.mpi.DescriptionMpi;
 
 final class ObjectMethods {
+    private record Frame(UUID initiator, UUID requester, UUID receiver, UUID principal, long ownerGeneration) { }
+    private record Start(Frame frame, Optional<String> source) { }
+
+    private static final class NameUse {
+        boolean requester;
+    }
+
+    @FunctionalInterface
+    private interface Checked<T> {
+        T run() throws SQLException;
+    }
+
+    private static final class DatabaseFailure extends RuntimeException {
+        private final SQLException failure;
+
+        DatabaseFailure(SQLException cause) {
+            super(cause);
+            this.failure = cause;
+        }
+    }
+
     private final Connection connection;
     private final WorldAuthorization authorization;
 
@@ -17,9 +39,40 @@ final class ObjectMethods {
     }
 
     Optional<String> describe(UUID requester, UUID receiver) throws SQLException {
+        Start start = coordinated(() -> {
+            Frame frame = authorize(requester, receiver, null);
+            return new Start(frame, staticDescription(receiver));
+        });
+        Frame frame = start.frame();
+        NameUse nameUse = new NameUse();
+        Optional<String> result;
+        try {
+            result = start.source().map(source -> DescriptionMpi.evaluate(source, (operation, target) -> {
+                try {
+                    return coordinated(() -> identity(frame, operation, target, nameUse));
+                } catch (SQLException e) {
+                    throw new DatabaseFailure(e);
+                }
+            }));
+        } catch (DatabaseFailure e) {
+            throw e.failure;
+        }
+        coordinated(() -> {
+            authorize(requester, receiver, frame);
+            if (nameUse.requester && !canReadRequesterName(frame)) {
+                throw new IllegalArgumentException("Requester name access was revoked.");
+            }
+            return null;
+        });
+        return result;
+    }
+
+    private Frame authorize(UUID requester, UUID receiver, Frame expected) throws SQLException {
         DatabaseWorld.requirePersona(connection, requester, false);
+        Frame frame;
         try (PreparedStatement query = connection.prepareStatement("""
-                SELECT 1 FROM objects requester
+                SELECT room.owner_id, room.owner_generation
+                FROM objects requester
                 JOIN objects room ON room.id=requester.location_id AND room.object_type='ROOM'
                 WHERE requester.id=? AND room.id=?
                 """)) {
@@ -29,12 +82,94 @@ final class ObjectMethods {
                 if (!rows.next()) {
                     throw new SQLException("Describe requires the requester's current room");
                 }
+                frame = new Frame(requester, requester, receiver, rows.getObject(1, UUID.class), rows.getLong(2));
             }
+        }
+        if (expected != null && (!frame.principal().equals(expected.principal())
+                || frame.ownerGeneration() != expected.ownerGeneration())) {
+            throw new IllegalArgumentException("Description receiver ownership changed.");
         }
         if (!authorization.allows(connection, requester, receiver, "look")) {
             throw new SQLException("Policy denied looking at the room");
         }
-        return staticDescription(receiver);
+        try {
+            ExecutionContext.requirePrincipal(connection, frame.principal());
+        } catch (ScriptPermissionException e) {
+            throw new IllegalArgumentException("Description principal is unavailable.", e);
+        }
+        return frame;
+    }
+
+    private String identity(Frame frame, String operation, String target, NameUse nameUse)
+            throws SQLException {
+        authorize(frame.requester(), frame.receiver(), frame);
+        target = target.strip();
+        boolean requester = target.equalsIgnoreCase("me");
+        if (!requester && !target.equalsIgnoreCase("this")) {
+            throw new IllegalArgumentException("MPI description identity requires me or this.");
+        }
+        UUID object = requester ? frame.requester() : frame.receiver();
+        if (operation.equals("NAME")) {
+            if (requester) {
+                if (!canReadRequesterName(frame)) {
+                    throw new IllegalArgumentException("Requester name access denied.");
+                }
+                nameUse.requester = true;
+            } else if (!information(frame).canIdentity(object)) {
+                throw new IllegalArgumentException("Receiver identity access denied.");
+            }
+        }
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT name, dbref FROM objects WHERE id=? AND object_type <> 'USER'")) {
+            query.setObject(1, object);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) throw new SQLException("Description identity is unavailable");
+                return operation.equals("NAME") ? rows.getString(1) : "#" + rows.getLong(2);
+            }
+        }
+    }
+
+    private boolean canReadRequesterName(Frame frame) throws SQLException {
+        return RequesterNamePolicy.allows(connection, frame.requester())
+                || information(frame).canIdentity(frame.requester())
+                || authorization.forScript(false).hasCapability(connection, frame.receiver(),
+                        "object.read_identity", frame.requester());
+    }
+
+    private ObjectInformation information(Frame frame) {
+        return new ObjectInformation(connection, authorization.forScript(false), frame.principal(), frame.receiver());
+    }
+
+    private <T> T coordinated(Checked<T> action) throws SQLException {
+        if (!connection.getAutoCommit()) {
+            throw new IllegalStateException("Description requires an unallocated database transaction.");
+        }
+        connection.setAutoCommit(false);
+        Throwable failure = null;
+        try {
+            Building.lockStructure(connection);
+            try (PreparedStatement lock = connection.prepareStatement("SELECT pg_advisory_xact_lock(1414348114, 3)")) {
+                lock.execute();
+            }
+            T result = action.run();
+            connection.commit();
+            return result;
+        } catch (SQLException | RuntimeException | Error e) {
+            failure = e;
+            try {
+                connection.rollback();
+            } catch (SQLException rollbackError) {
+                e.addSuppressed(rollbackError);
+            }
+            throw e;
+        } finally {
+            try {
+                connection.setAutoCommit(true);
+            } catch (SQLException e) {
+                if (failure != null) failure.addSuppressed(e);
+                else throw e;
+            }
+        }
     }
 
     private Optional<String> staticDescription(UUID receiver) throws SQLException {
@@ -44,9 +179,7 @@ final class ObjectMethods {
                 """)) {
             query.setObject(1, receiver);
             try (ResultSet rows = query.executeQuery()) {
-                if (!rows.next()) {
-                    return Optional.empty();
-                }
+                if (!rows.next()) return Optional.empty();
                 if (!rows.getString(1).equals("STRING")) {
                     throw new SQLException("Room description must be a STRING property");
                 }

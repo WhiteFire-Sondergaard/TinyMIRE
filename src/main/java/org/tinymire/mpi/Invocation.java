@@ -3,11 +3,13 @@ package org.tinymire.mpi;
 import static org.tinymire.mpi.LegacyText.BUFFER_LEN;
 import static org.tinymire.mpi.LegacyText.truncate;
 
+import java.nio.charset.StandardCharsets;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The state of one MPI run, and the parser: a port of mesg_parse in legacy/src/msgparse.c.
@@ -26,6 +28,10 @@ final class Invocation {
     static final int MAX_ARGS = 9;
     /** The pseudo-function that {&name} calls. */
     private static final String VARIABLE_FUNCTION = "SUBLIST";
+    private static final Set<String> DESCRIPTION_FUNCTIONS = Set.of(
+            "ADD", "SUBT", "MULT", "DIV", "MOD", "ABS", "SIGN",
+            "EQ", "NE", "GT", "LT", "GE", "LE", "NOT", "AND", "OR", "XOR",
+            "IF", "LIT", "NL", "NAME", "REF", "PRINT");
 
     private static final class Variable {
         final String name;
@@ -53,14 +59,38 @@ final class Invocation {
     private final List<Variable> variables = new ArrayList<>();
     private final List<UserFunction> userFunctions = new ArrayList<>();
     private final List<Notification> notifications = new ArrayList<>();
+    private final DescriptionMpi.Identity descriptionIdentity;
+    private final StringBuilder printed = new StringBuilder();
     private int recursion;
     private int instructions;
 
     Invocation(MpiEngine engine, MpiRequest request) {
+        this(engine, request, null);
+    }
+
+    Invocation(MpiEngine engine, MpiRequest request, DescriptionMpi.Identity descriptionIdentity) {
         this.engine = engine;
+        this.descriptionIdentity = descriptionIdentity;
         defineVariable("how", request.how());
         defineVariable("cmd", request.cmd());
         defineVariable("arg", request.arg());
+    }
+
+    String runDescription(String source) {
+        Context ctx = new Context(0, 1, 1);
+        try {
+            String result = parse(source, ctx);
+            return checked(printed.toString() + result, ctx);
+        } catch (MpiAbort abort) {
+            throw new IllegalArgumentException("MPI description: " + abort.getMessage(), abort);
+        }
+    }
+
+    private String checked(String text, Context ctx) {
+        if (descriptionIdentity != null && text.getBytes(StandardCharsets.UTF_8).length >= BUFFER_LEN) {
+            throw abort(ctx, "MPI", "Output or input limit exceeded.");
+        }
+        return text;
     }
 
     private void defineVariable(String name, String value) {
@@ -175,9 +205,12 @@ final class Invocation {
         recursion++;
         try {
             if (recursion > MAX_RECURSION) {
+                if (descriptionIdentity != null) {
+                    throw abort(ctx, "MPI", "Recursion limit exceeded.");
+                }
                 return truncate(text);
             }
-            return parseText(truncate(text), ctx);
+            return parseText(truncate(checked(text, ctx)), ctx);
         } finally {
             recursion--;
         }
@@ -188,7 +221,8 @@ final class Invocation {
         Cursor cursor = new Cursor(text);
         boolean literal = false;
         // C quirk: once the output fills, the rest of the text is silently not run.
-        while (cursor.pos < cursor.buf.length() && out.length() < BUFFER_LEN - 1) {
+        while (cursor.pos < cursor.buf.length()
+                && (descriptionIdentity != null || out.length() < BUFFER_LEN - 1)) {
             char ch = cursor.buf.charAt(cursor.pos);
             if (ch == MpiSyntax.ESCAPE) {
                 cursor.pos++;
@@ -203,9 +237,12 @@ final class Invocation {
             } else {
                 out.append(ch);
             }
+            if (descriptionIdentity != null && out.length() >= BUFFER_LEN) {
+                throw abort(ctx, "MPI", "Output limit exceeded.");
+            }
             cursor.pos++;
         }
-        return truncate(out.toString());
+        return truncate(checked(out.toString(), ctx));
     }
 
     /** Handles the '{' under the cursor, leaving the cursor on the last character used. */
@@ -233,7 +270,8 @@ final class Invocation {
             out.append(callBuiltin(name, cursor, nameEnd, ctx));
             return;
         }
-        Optional<String> macro = name.isEmpty() ? Optional.empty() : findMacro(name, ctx);
+        Optional<String> macro = name.isEmpty() || descriptionIdentity != null
+                ? Optional.empty() : findMacro(name, ctx);
         if (macro.isEmpty()) {
             throw abort(ctx, name, "Unrecognized function.");
         }
@@ -254,7 +292,9 @@ final class Invocation {
     }
 
     private boolean isBuiltin(String name) {
-        return isVariableReference(name) || (!name.isEmpty() && functions().containsKey(LegacyText.upper(name)));
+        return isVariableReference(name) || (!name.isEmpty()
+                && (functions().containsKey(LegacyText.upper(name))
+                    || descriptionIdentity != null && name.equalsIgnoreCase("PRINT")));
     }
 
     private static boolean isVariableReference(String name) {
@@ -263,7 +303,23 @@ final class Invocation {
 
     private String callBuiltin(String name, Cursor cursor, int nameEnd, Context ctx) {
         boolean isVariable = isVariableReference(name);
-        FunctionSpec spec = functions().get(isVariable ? VARIABLE_FUNCTION : LegacyText.upper(name));
+        String key = isVariable ? VARIABLE_FUNCTION : LegacyText.upper(name);
+        if (descriptionIdentity != null && !DESCRIPTION_FUNCTIONS.contains(key)) {
+            throw abort(ctx, name, "Function is unavailable in descriptions.");
+        }
+        FunctionSpec spec;
+        if (descriptionIdentity != null && key.equals("PRINT")) {
+            spec = new FunctionSpec("PRINT", (mpi, context, args) -> {
+                printed.append(args.getFirst());
+                checked(printed.toString(), context);
+                return "";
+            }, true, false, false, 1, 1);
+        } else if (descriptionIdentity != null && (key.equals("NAME") || key.equals("REF"))) {
+            spec = new FunctionSpec(key, (mpi, context, args) ->
+                    descriptionIdentity.resolve(key, args.getFirst()), true, false, true, 1, 1);
+        } else {
+            spec = functions().get(key);
+        }
         String shownName = isVariable ? name : spec.name();
         instructions++;
         if (instructions > engine.maxCommands()) {
@@ -290,7 +346,7 @@ final class Invocation {
         if (spec.maxArgs() > 0 && args.size() > spec.maxArgs()) {
             throw abort(ctx, shownName, "Too many arguments");
         }
-        String result = truncate(spec.body().call(this, ctx, args));
+        String result = truncate(checked(spec.body().call(this, ctx, args), ctx));
         return spec.postparse() ? parseArg(ctx, result, shownName, "returned string") : result;
     }
 

@@ -36,8 +36,8 @@ editing properties and script drafts, building objects, and live room speech
 in a PostgreSQL world. Multiple connections can select the same persona.
 An active persona can invoke a published JavaScript or opt-in Lua script through
 a single-destination room exit. An importer and production-ready messaging
-services are not implemented. An initial Java MPI interpreter slice is present
-for tests, but it is not connected to the live world or script execution.
+services are not implemented. Current-room descriptions run a restricted
+MPI slice; general MPI world access and script execution are not implemented.
 
 ## Documentation
 

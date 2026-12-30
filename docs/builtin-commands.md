@@ -123,11 +123,11 @@ look
 ```
 
 Displays the persona, current room, its description, and its exits. The internal
-built-in [`describe` method](objectmethods.md#implemented-first-slice-room-describe)
-checks that the requester is an active persona in that room and that the
-`look` policy permits the call, then returns the `STRING` property `/_/de`.
-This does not grant direct property access. A missing description is omitted;
-a non-`STRING` description is an error. MPI and scripts are not evaluated.
+[`describe` method](objectmethods.md#implemented-first-slice-room-describe)
+checks the request and evaluates the `STRING` property `/_/de` using restricted
+MPI. This does not grant direct property access. A missing description is
+omitted; a non-`STRING` description or MPI failure is an error. General MPI
+world operations and scripts are not executed.
 
 ## `home`
 

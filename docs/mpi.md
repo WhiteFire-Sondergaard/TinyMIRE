@@ -1,9 +1,7 @@
 # MPI: legacy behavior and a TinyMIRE design
 
-**Status:** Research, proposals, and an initial Java interpreter slice; not a
-finalized compatibility specification or a live runtime. The interpreter is
-not connected to the TinyMIRE world or script execution. Existing experimental
-authorization policies must not be treated as an MPI security boundary.
+**Status:** Research, proposals, and a restricted room-description runtime;
+not a finalized compatibility specification or a general MPI runtime.
 
 MPI is a text-oriented language embedded in world data: descriptions, message
 properties, event handlers, and other text can combine literal prose with
@@ -21,9 +19,11 @@ The upstream MIT notice is preserved in
 [`mpi-tools-LICENSE`](../src/main/resources/META-INF/LICENSES/mpi-tools-LICENSE).
 The `org.tinymire.mpi` package includes the parser, function registry, common
 legacy functions, request/result types, dbref-facing interfaces, and an
-in-memory legacy emulator for tests. The interpreter is not invoked by
-`DatabaseWorld`; there is no TinyMIRE dbref mapping or authorized world adapter
-yet, so saved MPI content cannot run in TinyMIRE.
+in-memory legacy emulator for tests. A separate restricted invocation evaluates
+current-room `/_/de` with pure functions, buffered `{print}`, and `me`/`this`
+identity access. It does not use the emulator's world or permissions. See
+[room describe](objectmethods.md#implemented-first-slice-room-describe) for
+the allowlist and limits. General MPI world adapters are not implemented.
 
 The in-memory `LegacyPermissions` policy exists to characterize old behavior.
 It allows reads of any matched object and is **not** TinyMIRE authorization.
@@ -356,15 +356,15 @@ the same permitted messaging API available to ordinary commands.
 ### Returned output versus notifications
 
 Treat an invocation's evaluated text and bounded response output as
-request-scoped. For a future description call, `{print:...}` accumulates
+request-scoped. For a room description, `{print:...}` accumulates
 values in execution order without automatic separators, returning an empty
 string at its expression position. On success the printed prefix precedes
-the final result; `A{print:B}C{print:D}E` produces `BDACE`. Same-frame
-macros and `{exec}` share the buffer; a separate method call buffers and
-returns its own output. Failure discards the description's buffered output
-but not completed effects. A future foreground calling mode may deliver
-prints directly and needs its own contract. This is not implemented;
-`ResponseBuffer` currently buffers command responses, not MPI output.
+the final result; `A{print:B}C{print:D}E` produces `BDACE`. Failure discards
+the buffered output. Future same-frame macros and `{exec}` should share the
+buffer; a separate method call should buffer and return its own output.
+Future authorized effects would not be rolled back on later failure. A
+foreground calling mode may deliver prints directly and needs its own
+contract. `ResponseBuffer` buffers command responses, not MPI output.
 
 Route `tell`/`otell`-style side effects through authorized messaging services,
 not directly to sockets. Preserve structured message metadata to connection
@@ -437,9 +437,8 @@ ambiguous side effects.
    evaluation order. Inventory use of each built-in and macro.
 2. **Implement a bounded pure core.** An initial Java parser, per-invocation
    state, common control/numeric/text/list functions, explicit errors, and
-   an in-memory legacy test world now exist. Keep this slice disconnected from
-   live world content until its execution context and resource boundaries are
-   integrated.
+   an in-memory legacy test world now exist. The restricted room-description
+   mode has its own execution context and resource boundaries.
 3. **Add authorized read-only world access.** Introduce typed reference and
    property adapters and strict/inherited lookup under real policies. Mark
    incompatible or unavailable functions explicitly.

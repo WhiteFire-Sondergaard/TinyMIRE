@@ -3,6 +3,8 @@ package org.tinymire.mpi;
 import java.time.Clock;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.random.RandomGenerator;
 
 /**
@@ -16,7 +18,7 @@ public final class MpiEngine {
     /** The legacy default for @tune mpi_max_commands. */
     public static final int DEFAULT_MAX_COMMANDS = 2048;
 
-    private final MpiWorld world;
+    private final Optional<MpiWorld> world;
     private final RandomGenerator random;
     private final Clock clock;
     private final int maxCommands;
@@ -31,7 +33,7 @@ public final class MpiEngine {
         if (maxCommands < 1) {
             throw new IllegalArgumentException("maxCommands must be at least 1, was " + maxCommands);
         }
-        this.world = Objects.requireNonNull(world, "world");
+        this.world = Optional.of(Objects.requireNonNull(world, "world"));
         this.random = Objects.requireNonNull(random, "random");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.maxCommands = maxCommands;
@@ -39,6 +41,17 @@ public final class MpiEngine {
 
     public MpiEngine(MpiWorld world, RandomGenerator random) {
         this(world, random, Clock.systemDefaultZone(), DEFAULT_MAX_COMMANDS);
+    }
+
+    private MpiEngine() {
+        this.world = Optional.empty();
+        this.random = ThreadLocalRandom.current();
+        this.clock = Clock.systemDefaultZone();
+        this.maxCommands = DEFAULT_MAX_COMMANDS;
+    }
+
+    static MpiEngine descriptionEngine() {
+        return new MpiEngine();
     }
 
     public RunResult run(MpiRequest request) {
@@ -50,7 +63,7 @@ public final class MpiEngine {
     }
 
     MpiWorld world() {
-        return world;
+        return world.orElseThrow(() -> new IllegalStateException("World access is unavailable in descriptions."));
     }
 
     RandomGenerator random() {

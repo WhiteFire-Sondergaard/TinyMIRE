@@ -723,13 +723,15 @@ to active personas; nested delegation is not implemented. See
 
 ## Object methods and request-scoped relationships
 
-**Implemented first slice:** Room `look` calls an internal fixed built-in
+**Implemented slice:** Room `look` calls an internal fixed built-in
 `describe` method. It validates an active persona and account, restricts the
 receiver to that persona's current room, and checks the existing `look` policy
 before reading `/_/de`. This intentional disclosure does not grant direct
-property access. No script receives receiver authority, and MPI is not
-evaluated. The `look` policy remains permissive; there is no general method-call
-grant model yet. See [object methods](objectmethods.md#implemented-first-slice-room-describe)
+property access. A restricted MPI evaluator uses the receiver owner's
+ordinary identity without wizard-derived authority; it exposes only selected
+pure functions, buffered output, and requester/receiver identity. The `look`
+policy remains permissive; there is no general method-call grant model yet.
+See [object methods](objectmethods.md#implemented-first-slice-room-describe)
 for the contract and next steps.
 
 **Direction:** A request for another object's information, such as `look` or
@@ -755,8 +757,8 @@ individuals may allow or restrict their own method access relative to the
 defaults, subject to site-wide constraints. Fine-grained policies, nested
 calls, and precedence need implementation design.
 
-Descriptions may perform individually authorized side effects; completed
-effects survive a later failure. The proposed `{print:...}` response buffer
+Future descriptions may perform individually authorized side effects; completed
+effects survive a later failure. The implemented `{print:...}` response buffer
 is separate from notifications and is discarded on description failure.
 Limits and the operations available by default remain open. See
 [executable descriptions](objectmethods.md#direction-for-executable-descriptions)

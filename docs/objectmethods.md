@@ -1,9 +1,9 @@
 # Object methods
 
 **Status:** An internal, fixed built-in room `describe` method is implemented
-and used by `look`. General method dispatch, script bindings, user-defined
-methods, guest-language calls, and MPI evaluation through methods are not
-implemented. The broader design below remains proposals and open questions.
+and used by `look`, including restricted MPI evaluation. General method
+dispatch, script bindings, user-defined methods, and guest-language calls
+are not implemented. The broader design remains proposals and open questions.
 
 ## Motivation
 
@@ -11,8 +11,8 @@ Callers should be able to request behavior from a world object without knowing
 which properties contain its data or which language implements that behavior.
 For example, `look` could request a description rather than execute or read a
 description property itself. Properties remain useful as data: a default
-description method could read `/_/de`, and later a method could evaluate
-existing MPI or use other data.
+description method could read `/_/de`, evaluate existing MPI, or use other
+data.
 
 Separate a **method contract** (name, arguments, result, and policies), an
 **implementation** (built-in code or a script export), and a **binding**
@@ -142,11 +142,11 @@ service, not automatically to a formatting method.
 ## Implemented first slice: room `describe`
 
 **Current behavior:** `look` displays the active persona's current room,
-its `STRING` property `/_/de`, and its exits. It obtains the description through
-the internal built-in `ObjectMethods.describe(requester, receiver)` operation,
-which checks the current `look` policy rather than granting direct property
-access, and does not execute MPI or scripts. A
-missing description is omitted; a non-`STRING` description is an error.
+its `STRING` property `/_/de`, and its exits. The internal built-in
+`ObjectMethods.describe(requester, receiver)` checks the current `look`
+policy rather than granting direct property access, then evaluates the
+description with restricted MPI. A missing description is omitted; a
+non-`STRING` description is an error.
 See [built-in commands](builtin-commands.md#look),
 [property security](security.md#property-access), and
 [design](design.md#descriptions-and-mpi-migration).
@@ -165,71 +165,43 @@ follows:
    go through the check; authorization to read the underlying property is
    not implied. The default `look` policy remains permissive; the explicit
    current-room restriction prevents it from authorizing remote descriptions.
-3. The fixed implementation reads only that receiver's `/_/de` using the
-   existing special description behavior. It returns an optional string:
-   missing means no description, an empty string remains a present value,
-   and a non-`STRING` property is an error. It does not evaluate the text.
-4. `look` renders the returned value using the existing output handling and
-   continues to show the same persona, room, and exits. A denied call or
-   read failure is an error, not a reason to bypass the boundary or fall
-   back to the property.
+3. The implementation snapshots the description and its receiver owner's
+   identity, then runs the bounded evaluator. It rechecks call authorization,
+   requester-name access if used, and the receiver's ownership generation
+   before returning. In-game changes coordinate with those checks. A transfer
+   away and back still invalidates the call.
+4. `look` renders the result using its existing output handling. Missing means
+   no description, and an empty string remains present. Errors and limit
+   failures discard buffered output and do not fall back to raw text.
 
-This establishes call authorization and a concrete result without delegating
-receiver authority to a script. It does **not** test script trust, a guest
-language return value, JSON translation, or user overrides. The implementation
-is a fixed internal service, not a configurable script or a grant of the room
-owner's general authority. Existing room presentation and property setters
-are unchanged. No Lua `object:describe()` entry point is exposed; adding one
-will need a caller/principal mapping and locality policy rather than allowing
-guest code to choose a trusted requester identity.
+The evaluator permits `{print}`, `{name:me}`, `{name:this}`, `{ref:me}`,
+`{ref:this}`, and these pure functions: `add`, `subt`, `mult`, `div`, `mod`,
+`abs`, `sign`, `eq`, `ne`, `gt`, `lt`, `ge`, `le`, `not`, `and`, `or`, `xor`,
+`if`, `lit`, and `nl`. Only `me` and `this` are accepted identity targets.
+`{print}` accumulates output in order and prefixes the final result:
+`A{print:B}C{print:D}E` produces `BDACE`. Source and combined output are
+limited to 4095 UTF-8 bytes, recursion to 26 levels, and calls to 2048.
+Limits fail explicitly; this synchronous slice has no separate wall-clock
+timeout or cancellation API.
 
-### Proposed next slice: room description MPI
+The server retains the initiator, requester, receiver, and pinned room-owner
+principal; it never grants WIZARD-derived authority. Requester-name access
+has a live site default and persona `inherit`/`allow`/`deny` override; see
+[requester-name policy](user/capabilities.md#requester-name-policy).
+An opt-out removes only the relationship permission, not independently
+authorized identity access. In this room-only slice the requester is local
+to the receiver, so ordinary local identity access may still permit the name.
 
-The next slice is planned to evaluate current-room descriptions by default,
-not behind an opt-in switch. This intentionally changes how MPI syntax in
-existing descriptions is displayed. The existing call authorization remains
-in force. The server captures the requester, initiator, receiver, and pinned
-receiver-owner authority outside the interpreter; wizard-derived authority
-is excluded. The initial function set is intended to include bounded
-`{print}`, selected pure functions, and a narrowly authorized way to use
-requester or receiver identity. The proposed identity operations are
-`{name:me}`, `{name:this}`, `{ref:me}`, and `{ref:this}`, limited to those
-two targets. Make the requester's name available through an explicit default
-request-relationship permission, not blanket access to requester properties
-or authority.
-When a requester opts out, remove this relationship-based permission, but
-retain independently authorized identity reads. The first slice should
-provide a persona-managed `inherit`/`allow`/`deny` relationship policy; the
-site default initially allows requester-name access and authorized
-administrators can change it live. `inherit` follows the current default;
-an explicit `allow` or `deny` overrides it. Concrete administration and
-storage still need to be specified. If the description has read the
-requester's name and subsequently loses all effective permission to read
-it, invalidate the call and discard buffered output.
-
-Property macros, general property operations, notifications, and nested
-methods are not included in this proposed slice. Unsupported operations
-fail explicitly rather than executing through the interpreter's legacy
-test policies. Errors, limits, and invalidation discard buffered description
-output; there is no fallback to displaying the raw MPI after failure. The
-live mode needs explicit failure at resource limits rather than the current
-test interpreter's silent truncation or recursion-limit fallback. Recheck
-call authorization and pinned ownership before successful completion, with
-appropriate coordination against concurrent changes.
-
-Implementation should preserve missing, empty, and non-string description
-handling and existing room presentation. Focused tests should cover literal
-text, MPI evaluation, print ordering, both identity targets, policy defaults
-and overrides, independent identity permissions, limits, denials, and
-revocation or ownership-transfer races. Existing tests that require literal
-MPI output must change to reflect the intentional default behavior.
+Property macros, general property operations, notifications, nested methods,
+guest-language method calls, and general script execution are unavailable.
+Unsupported functions fail without evaluating their arguments or invoking the
+legacy test-world permissions. No Lua `object:describe()` entry point exists.
 
 ## Direction for executable descriptions
 
-The following decisions describe a future method implementation, not behavior
-of the static room `describe` method above. In particular, there is no
-description MPI execution, method-call policy, guest-visible method context,
-or requester-method API yet.
+The following describes the broader future method design. The restricted room
+description implementation above does not yet provide general method-call
+policy, guest-visible method context, or a requester-method API.
 
 ### Authority and identity
 
@@ -511,21 +483,18 @@ failure, and allowing exactly the intended protected description read. The
 current exit-only execution and captured output are not a method-return API.
 These choices should be explicit before implementing that alternative.
 
-The static method is also the intended integration point for an initial MPI
-description experiment. The [MPI interpreter](mpi.md#current-java-implementation-slice)
-currently runs only in tests and must not be connected to the live world using
-its in-memory legacy permission policy. Define the allowed evaluation
-context, authorized world adapter, limits, and notification handling before
-enabling MPI here. Static descriptions remain literal in this slice. Legacy
-description, detail, and action-message dispatch distinctions are recorded as
+The restricted description evaluator does not use the test interpreter's
+in-memory legacy permission policy. General authorized world adapters, macro
+trust, and notification handling remain future work. Legacy description,
+detail, and action-message dispatch distinctions are recorded as
 [soft compatibility requirements](execution.md#legacy-property-execution-soft-compatibility-requirements);
 their program-reference syntax does not automatically authorize a method or
 script call.
 
 Focused integration tests cover allowed and denied calls, current-room scope,
 inactive requesters and accounts, missing/empty/non-string properties,
-case-insensitive property lookup, literal MPI text, no direct-property access
-granted by a successful call, and preserved room results. A later script-backed
+case-insensitive property lookup, bounded MPI evaluation, no direct-property
+access granted by a successful call, and preserved room results. A later script-backed
 slice should test typed results, failure without fallback, trust and revocation,
 and nested-call budgets before offering object-owner overrides.
 

@@ -106,21 +106,22 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
-    public void describeReturnsStaticValuesWithoutEvaluatingMpiOrGrantingPropertyAccess() throws Exception {
+    public void describeEvaluatesMpiWithoutGrantingPropertyAccess() throws Exception {
         loadFixture();
         UUID explorer = actor();
         UUID room = objectId("Start/Limbo");
         DatabaseAuthorization authorization = new DatabaseAuthorization();
         ObjectMethods methods = new ObjectMethods(admin, authorization);
         String text = "  A room with {add:2,3} left as text.  ";
+        String evaluated = "  A room with 5 left as text.  ";
         execute(admin, """
                 UPDATE object_properties SET prop_path='/_/DE', prop_text='%s'
                 WHERE object_id='%s' AND lower(prop_path)='/_/de'
                 """.formatted(text, room));
 
         assertFalse(authorization.allowsProperty(admin, explorer, room, "/_/de", "read_property"));
-        assertEquals(Optional.of(text), methods.describe(explorer, room));
-        assertEquals(new World.Room("Explorer", "Start/Limbo", text, List.of("north")), world.look(explorer));
+        assertEquals(Optional.of(evaluated), methods.describe(explorer, room));
+        assertEquals(new World.Room("Explorer", "Start/Limbo", evaluated, List.of("north")), world.look(explorer));
         assertFalse(authorization.allowsProperty(admin, explorer, room, "/_/de", "read_property"));
 
         execute(admin, "UPDATE object_properties SET prop_text='' WHERE object_id='" + room
@@ -132,6 +133,181 @@ public class DatabaseWorldIntegrationTest {
                 + "' AND lower(prop_path)='/_/de'");
         assertEquals(Optional.empty(), methods.describe(explorer, room));
         assertEquals(null, world.look(explorer).description());
+    }
+
+    @Test
+    public void describeEvaluatesIdentityAndRejectsUnsupportedWorldOperations() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                UPDATE object_properties SET prop_text='A{print:B}C{print:D}E {name:me}/{name:this} {ref:me}/{ref:this}'
+                WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room));
+        long explorerRef = dbref(explorer);
+        long roomRef = dbref(room);
+        assertEquals("BDACE Explorer/Start/Limbo #" + explorerRef + "/#" + roomRef,
+                world.look(explorer).description());
+        execute(admin, """
+                UPDATE object_properties SET prop_text='{print:discard}{store:secret,value}'
+                WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer))
+                .getMessage().contains("unavailable"));
+        execute(admin, """
+                UPDATE object_properties SET prop_text='{ref:here}'
+                WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer))
+                .getMessage().contains("me or this"));
+    }
+
+    @Test
+    public void descriptionIdentityNeverRequestsWizardAuthority() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, "UPDATE object_properties SET prop_text='{name:this}' WHERE object_id='" + room
+                + "' AND lower(prop_path)='/_/de'");
+        DatabaseAuthorization delegate = new DatabaseAuthorization();
+        AtomicInteger scoped = new AtomicInteger();
+        WorldAuthorization policy = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID actor, UUID target, String action) {
+                return delegate.allows(actor, target, action);
+            }
+
+            @Override
+            public boolean allows(Connection connection, UUID actor, UUID target, String action) throws SQLException {
+                return delegate.allows(connection, actor, target, action);
+            }
+
+            @Override
+            public WorldAuthorization forScript(boolean wizardAuthority) {
+                assertFalse(wizardAuthority);
+                scoped.incrementAndGet();
+                return delegate.forScript(false);
+            }
+        };
+        assertEquals(Optional.of("Start/Limbo"), new ObjectMethods(admin, policy).describe(explorer, room));
+        assertEquals(1, scoped.get());
+    }
+
+    @Test
+    public void requesterNamePolicyIsLiveAndIndependentlyAuthorizedReadsRemainAvailable() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID wizard = objectId("Wizard");
+        assertTrue(RequesterNamePolicy.allows(admin, explorer));
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(explorer, "requestdefault", "name", "deny"));
+        world.capabilityCommand(wizard, "requestdefault", "name", "deny");
+        assertFalse(RequesterNamePolicy.allows(admin, explorer));
+        world.capabilityCommand(explorer, "requestname", "me", "allow");
+        assertTrue(RequesterNamePolicy.allows(admin, explorer));
+        world.capabilityCommand(explorer, "requestname", "me", "deny");
+        assertFalse(RequesterNamePolicy.allows(admin, explorer));
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(explorer, "requestname", "Wizard", "allow"));
+        UUID room = objectId("Start/Limbo");
+        execute(admin, "UPDATE object_properties SET prop_text='{name:me}' WHERE object_id='" + room
+                + "' AND lower(prop_path)='/_/de'");
+        assertEquals("Explorer", world.look(explorer).description());
+        world.capabilityCommand(explorer, "requestname", "me", "inherit");
+        assertFalse(RequesterNamePolicy.allows(admin, explorer));
+        world.capabilityCommand(wizard, "requestdefault", "name", "allow");
+        assertTrue(RequesterNamePolicy.allows(admin, explorer));
+    }
+
+    @Test
+    public void descriptionRechecksCallPermissionBeforeReturning() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        AtomicInteger checks = new AtomicInteger();
+        WorldAuthorization changing = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID requester, UUID receiver, String action) {
+                throw new AssertionError("Expected connection-aware authorization");
+            }
+
+            @Override
+            public boolean allows(Connection connection, UUID requester, UUID receiver, String action) {
+                return checks.incrementAndGet() == 1;
+            }
+        };
+        assertEquals("Policy denied looking at the room",
+                assertThrows(SQLException.class, () -> new ObjectMethods(admin, changing).describe(explorer, room))
+                        .getMessage());
+        assertEquals(2, checks.get());
+    }
+
+    @Test(timeout = 15000)
+    public void descriptionInvalidatesWhenOwnershipChangesAndChangesBack() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID wizard = objectId("Wizard");
+        UUID room = objectId("Start/Limbo");
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger checks = new AtomicInteger();
+        WorldAuthorization blocking = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID requester, UUID receiver, String action) {
+                throw new AssertionError("Expected connection-aware authorization");
+            }
+
+            @Override
+            public boolean allows(Connection connection, UUID requester, UUID receiver, String action)
+                    throws SQLException {
+                if (checks.incrementAndGet() == 1) {
+                    entered.countDown();
+                    try {
+                        if (!release.await(5, TimeUnit.SECONDS)) throw new SQLException("Test timed out");
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new SQLException("Test interrupted", e);
+                    }
+                }
+                return true;
+            }
+        };
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> looking = executor.submit(() -> {
+                try (Connection connection = database.connect()) {
+                    return new ObjectMethods(connection, blocking).describe(explorer, room);
+                }
+            });
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            CountDownLatch transferStarted = new CountDownLatch(1);
+            Future<?> transfer = executor.submit(() -> {
+                try (Connection connection = database.connect()) {
+                    connection.setAutoCommit(false);
+                    transferStarted.countDown();
+                    Building.lockStructure(connection);
+                    try (PreparedStatement update = connection.prepareStatement("UPDATE objects SET owner_id=? WHERE id=?")) {
+                        update.setObject(1, explorer);
+                        update.setObject(2, room);
+                        update.executeUpdate();
+                        update.setObject(1, wizard);
+                        update.executeUpdate();
+                    }
+                    connection.commit();
+                }
+                return null;
+            });
+            assertTrue(transferStarted.await(5, TimeUnit.SECONDS));
+            assertThrows(TimeoutException.class, () -> transfer.get(200, TimeUnit.MILLISECONDS));
+            release.countDown();
+            transfer.get(5, TimeUnit.SECONDS);
+            ExecutionException failure = assertThrows(ExecutionException.class, () -> looking.get(5, TimeUnit.SECONDS));
+            assertTrue(failure.getCause().getMessage().contains("ownership changed"));
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        }
     }
 
     @Test
@@ -202,15 +378,15 @@ public class DatabaseWorldIntegrationTest {
 
     @Test
     public void startupRejectsMissingAndUnsupportedSchemaVersions() throws Exception {
-        execute(admin, "UPDATE tinymire_schema_version SET version=4");
+        execute(admin, "UPDATE tinymire_schema_version SET version=5");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("Unsupported schema version 4"));
+                .contains("Unsupported schema version 5"));
         execute(admin, "DELETE FROM tinymire_schema_version");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
                 .contains("Missing schema version row"));
         execute(admin, "DROP TABLE tinymire_schema_version");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("Missing schema version; expected version 3"));
+                .contains("Missing schema version; expected version 4"));
     }
 
     @Test
@@ -218,6 +394,13 @@ public class DatabaseWorldIntegrationTest {
         execute(admin, "DROP TRIGGER after_change_script_trust_owner ON objects");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
                 .contains("Missing invoker authority policies"));
+    }
+
+    @Test
+    public void startupRejectsMissingDescriptionOwnershipTracking() throws Exception {
+        execute(admin, "DROP TRIGGER before_change_object_owner_generation ON objects");
+        assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
+                .contains("Missing description ownership tracking"));
     }
 
     @Test
@@ -4445,6 +4628,12 @@ public class DatabaseWorldIntegrationTest {
             readUntil(client, "Connect with: connect <persona> <password>\r\n");
             command(client, "connect Wizard ignored");
             assertTrue(command(client, "@capability #catalog").contains("grant.manage:"));
+            assertTrue(command(client, "@capability #requestname me=deny")
+                    .contains("Requester name policy: deny"));
+            assertTrue(command(client, "@capability #requestdefault name=deny")
+                    .contains("Requester name default: deny"));
+            assertTrue(command(client, "@capability #requestname me=inherit")
+                    .contains("Requester name policy: inherit (site default: deny)"));
             assertTrue(command(client, "@capability #grant Explorer=script.publish_delegated global")
                     .contains("Capability granted."));
             assertTrue(command(client, "@capability #list Explorer").contains("script.publish_delegated global"));
@@ -6387,6 +6576,16 @@ public class DatabaseWorldIntegrationTest {
         Socket socket = new Socket("127.0.0.1", server.getPort());
         socket.setSoTimeout(3000);
         return socket;
+    }
+
+    private long dbref(UUID object) throws SQLException {
+        try (PreparedStatement query = admin.prepareStatement("SELECT dbref FROM objects WHERE id=?")) {
+            query.setObject(1, object);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) throw new SQLException("Test object is missing");
+                return rows.getLong(1);
+            }
+        }
     }
 
     private UUID actor() throws SQLException {

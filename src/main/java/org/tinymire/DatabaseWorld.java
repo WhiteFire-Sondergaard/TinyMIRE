@@ -67,18 +67,18 @@ final class DatabaseWorld implements World {
                     """);
                     ResultSet rows = versionTable.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing schema version; expected version 3");
+                    throw new SQLException("Missing schema version; expected version 4");
                 }
             }
             try (PreparedStatement version = connection.prepareStatement(
                     "SELECT version FROM tinymire_schema_version WHERE singleton");
                     ResultSet rows = version.executeQuery()) {
                 if (!rows.next()) {
-                    throw new SQLException("Missing schema version row; expected version 3");
+                    throw new SQLException("Missing schema version row; expected version 4");
                 }
                 int actual = rows.getInt(1);
-                if (actual != 3) {
-                    throw new SQLException("Unsupported schema version " + actual + "; expected version 3");
+                if (actual != 4) {
+                    throw new SQLException("Unsupported schema version " + actual + "; expected version 4");
                 }
             }
             try (PreparedStatement auth = connection.prepareStatement("""
@@ -87,6 +87,21 @@ final class DatabaseWorld implements World {
                     FROM login_failures f, login_ip_blocks b, login_persona_locks l LIMIT 0
                     """)) {
                 auth.executeQuery().close();
+            }
+            try (PreparedStatement descriptionPolicy = connection.prepareStatement("""
+                    SELECT o.owner_generation, p.requester_name_policy, w.requester_name_default
+                    FROM objects o, personas p, world_settings w LIMIT 0
+                    """)) {
+                descriptionPolicy.executeQuery().close();
+            }
+            try (PreparedStatement trigger = connection.prepareStatement("""
+                    SELECT EXISTS (SELECT 1 FROM pg_trigger
+                        WHERE tgrelid='objects'::regclass
+                          AND tgname='before_change_object_owner_generation' AND NOT tgisinternal)
+                    """); ResultSet rows = trigger.executeQuery()) {
+                if (!rows.next() || !rows.getBoolean(1)) {
+                    throw new SQLException("Missing description ownership tracking");
+                }
             }
             try (PreparedStatement capability = connection.prepareStatement("""
                     SELECT 1 FROM capability_definitions d JOIN capability_allowed_scopes s ON s.capability=d.name
@@ -1395,6 +1410,9 @@ final class DatabaseWorld implements World {
     public Room look(UUID actor) throws SQLException {
         try (Connection connection = database.connect()) {
             requirePersona(connection, actor, false);
+            UUID roomId;
+            String name;
+            String persona;
             try (PreparedStatement statement = connection.prepareStatement("""
                     SELECT room.id, room.name, player.name
                     FROM objects player
@@ -1406,24 +1424,23 @@ final class DatabaseWorld implements World {
                     if (!result.next()) {
                         throw new SQLException("Persona is not in a room");
                     }
-                    UUID roomId = result.getObject(1, UUID.class);
-                    Optional<String> description = new ObjectMethods(connection, authorization).describe(actor, roomId);
-                    String name = result.getString(2);
-                    List<String> exits = new ArrayList<>();
-                    try (PreparedStatement exitQuery = connection.prepareStatement("""
-                            SELECT name FROM objects WHERE location_id = ? AND object_type = 'EXIT'
-                            ORDER BY location_order DESC, id
-                            """)) {
-                        exitQuery.setObject(1, roomId);
-                        try (ResultSet rows = exitQuery.executeQuery()) {
-                            while (rows.next()) {
-                                exits.add(rows.getString(1));
-                            }
-                        }
-                    }
-                    return new Room(result.getString(3), name, description.orElse(null), List.copyOf(exits));
+                    roomId = result.getObject(1, UUID.class);
+                    name = result.getString(2);
+                    persona = result.getString(3);
                 }
             }
+            Optional<String> description = new ObjectMethods(connection, authorization).describe(actor, roomId);
+            List<String> exits = new ArrayList<>();
+            try (PreparedStatement exitQuery = connection.prepareStatement("""
+                    SELECT name FROM objects WHERE location_id = ? AND object_type = 'EXIT'
+                    ORDER BY location_order DESC, id
+                    """)) {
+                exitQuery.setObject(1, roomId);
+                try (ResultSet rows = exitQuery.executeQuery()) {
+                    while (rows.next()) exits.add(rows.getString(1));
+                }
+            }
+            return new Room(persona, name, description.orElse(null), List.copyOf(exits));
         }
     }
 

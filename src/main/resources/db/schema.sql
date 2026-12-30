@@ -34,7 +34,7 @@ CREATE TABLE tinymire_schema_version (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
     version INTEGER NOT NULL CHECK (version >= 1)
 );
-INSERT INTO tinymire_schema_version (version) VALUES (3);
+INSERT INTO tinymire_schema_version (version) VALUES (4);
 
 CREATE FUNCTION advance_schema_version(expected_version INTEGER) RETURNS VOID AS $$
 DECLARE
@@ -158,6 +158,7 @@ CREATE TABLE IF NOT EXISTS objects (
     -- USERs have no owner; PERSONAs are owned by USERs; GROUPs by PERSONAs;
     -- all other object types by PERSONAs or GROUPs.
     owner_id UUID NULL REFERENCES objects(id) DEFERRABLE INITIALLY DEFERRED,
+    owner_generation BIGINT NOT NULL DEFAULT 0,
 
     -- Container/parent location:
     --   * For PERSONA / THING: the ROOM or container holding them.
@@ -176,6 +177,16 @@ CREATE TABLE IF NOT EXISTS objects (
     last_used_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     use_count BIGINT NOT NULL DEFAULT 0
 );
+
+CREATE FUNCTION track_object_owner_generation() RETURNS TRIGGER AS $$
+BEGIN
+    NEW.owner_generation := OLD.owner_generation
+        + CASE WHEN OLD.owner_id IS DISTINCT FROM NEW.owner_id THEN 1 ELSE 0 END;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER before_change_object_owner_generation
+    BEFORE UPDATE ON objects FOR EACH ROW EXECUTE FUNCTION track_object_owner_generation();
 
 COMMENT ON TABLE objects IS
     'Base registry for all TinyMIRE world entities. Uses UUIDv7 for internal FKs and reusable BIGINT dbref for display.';
@@ -317,6 +328,8 @@ CREATE TABLE IF NOT EXISTS personas (
     legacy_password_hash TEXT NULL,
     home_id UUID NOT NULL REFERENCES objects(id),
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    requester_name_policy TEXT NOT NULL DEFAULT 'inherit'
+        CHECK (requester_name_policy IN ('inherit', 'allow', 'deny')),
     last_active_at TIMESTAMPTZ
 );
 
@@ -984,7 +997,8 @@ CREATE TABLE world_settings (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
     global_room_id UUID NOT NULL REFERENCES rooms(object_id),
     player_start_id UUID NOT NULL REFERENCES rooms(object_id),
-    lost_found_id UUID NOT NULL REFERENCES rooms(object_id)
+    lost_found_id UUID NOT NULL REFERENCES rooms(object_id),
+    requester_name_default BOOLEAN NOT NULL DEFAULT TRUE
 );
 
 -- Exits & actions (Object Type: EXIT / E)

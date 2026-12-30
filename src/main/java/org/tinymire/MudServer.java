@@ -607,7 +607,7 @@ final class MudServer implements Closeable {
         String option = (space < 0 ? argument : argument.substring(0, space)).toLowerCase(Locale.ROOT);
         String body = space < 0 ? "" : argument.substring(space + 1).trim();
         if (!option.startsWith("#")) {
-            player.sendLine("Use @capability #catalog, #grant, #revoke, #list, #check, #object*, #prop*, or #type*.");
+            player.sendLine("Use @capability #catalog, #grant, #revoke, #list, #check, #object*, #prop*, #type*, #requestname, or #requestdefault.");
             return;
         }
 
@@ -725,6 +725,8 @@ final class MudServer implements Closeable {
                 exits.add(safeText(exit));
             }
             player.sendLine("Exits: " + (exits.isEmpty() ? "(none)" : String.join(", ", exits)));
+        } catch (IllegalArgumentException e) {
+            player.sendLine("Unable to display the room: " + safeText(e.getMessage()));
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Unable to look in experimental world", e);
             criticalAlerts.databaseFailure();

@@ -39,6 +39,33 @@ QUELL suppresses wizard-derived authority, but does not suppress independent
 grants. A quelled wizard can unset their own QUELL flag. In this guide,
 “wizard” means an active, unquelled WIZARD unless otherwise stated.
 
+## Requester-name policy
+
+Room descriptions can use `{name:me}` for the requester. A persona controls
+its own request-relationship permission:
+
+```text
+@capability #requestname me
+@capability #requestname me=inherit
+@capability #requestname me=allow
+@capability #requestname me=deny
+```
+
+`inherit` follows the live site default, initially `allow`. Grant managers
+can inspect or change that default:
+
+```text
+@capability #requestdefault name
+@capability #requestdefault name=allow
+@capability #requestdefault name=deny
+```
+
+An explicit persona choice overrides the default. Denying the relationship
+permission does not remove independent identity access: the requester is
+local to the receiver in the current room-only description slice, so its
+name can still be readable under the existing locality policy. These settings
+are separate from additive capability grants and their audit history.
+
 ### References and command notation
 
 Examples use fictional dbrefs such as `#42`; replace them with objects in

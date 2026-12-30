@@ -184,7 +184,7 @@ personas or owners. Enabling does not change passwords or other active flags.
 
 Run the packaged application with the chosen server and disposable database
 properties files as arguments, then connect as above. Selecting Explorer
-shows the persona's current room, plain-text description, and exits. Try
+shows the persona's current room, evaluated description, and exits. Try
 `look`, `go north`, `look`, and `go south`; disconnecting and reconnecting
 keeps the persona's location. `help` lists available commands.
 
@@ -269,8 +269,10 @@ accept arguments, including after multiword names; see the
 Single links to rooms and `HOME` links to the persona's home room work.
 Active personas can also invoke a single JavaScript or enabled Lua script destination.
 Unlinked, multiple-destination, other non-room, and ambiguous exits are rejected.
-Descriptions are read as `STRING` properties from `/_/de`; MPI and scripts
-are not evaluated. jCasbin is called through a small server interface, but
+Room descriptions are read as `STRING` properties from `/_/de` and evaluated
+with a restricted MPI function set; scripts are not invoked. See the
+[object-method design](objectmethods.md) for the current limits.
+jCasbin is called through a small server interface, but
 the prototype policy permits every `look`, `move`, and `examine`: it does **not** enforce
 locks, zone restrictions, blocking, events, arrival/departure messages,
 or the acceptance scenarios. Property access and building use the partial

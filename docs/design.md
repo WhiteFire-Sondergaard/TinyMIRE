@@ -32,9 +32,9 @@ examining and building objects, property editing, live room speech, and script
 editing and publication. An active persona can invoke a single enabled,
 published JavaScript or opt-in Lua destination through a room exit. This is
 experimental: substantial authorization remains permissive, and there is no
-live-world MPI integration, importer, complete security policy, or
-implementation of the other proposed messaging services. An initial MPI
-interpreter exists for tests. See [usage](usage.md), [database](database.md),
+importer, complete security policy, or implementation of the other proposed
+messaging services. A restricted MPI slice runs room descriptions; broader MPI
+world integration remains future work. See [usage](usage.md), [database](database.md),
 and [execution](execution.md) for precise limits.
 
 ## World object model
@@ -162,7 +162,7 @@ other languages; an opt-in Lua runtime is available for experiments. MPI
 remains relevant for existing descriptions and related content; JavaScript and MPI
 are intended to share server-managed execution contexts and may call each
 other. Experimental JavaScript and Lua runtimes are available through
-single-script exits; the initial MPI interpreter is test-only and not
+single-script exits; MPI world access is not
 connected to the live world. The schema's MUF language tag is only a
 representation, not an undertaking to execute legacy MUF.
 
@@ -200,7 +200,7 @@ The experimental [Lua property-list library](user/lua.md#property-lists)
 reads several formats and writes ARRAYs by default, with important limitations.
 MPI property-list functions will also need legacy support during migration;
 see [MPI research](mpi.md#properties-and-property-lists). Neither the importer
-nor live-world MPI execution is implemented.
+nor general live-world MPI property-list execution is implemented.
 
 ## Descriptions and MPI migration
 
@@ -223,8 +223,9 @@ directly. See [MPI output](mpi.md#returned-output-versus-notifications).
 best-effort basis, preserve original MPI, and report uncertain cases for
 review. Shared code and conditional calls can make it impossible to infer
 whether a tell contributes to a description. Exact conversion rules, response
-limits, compatibility behavior, and the range of authorized side effects
-remain open; `{print}` and conversion are not implemented.
+limits beyond the initial room slice, compatibility behavior, and the range
+of authorized side effects remain open. `{print}` is implemented for room
+descriptions; the proposed conversion is not.
 
 ## Design sequence and open questions
 
