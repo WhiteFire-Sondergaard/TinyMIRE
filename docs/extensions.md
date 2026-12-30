@@ -463,7 +463,9 @@ relationship are explained in [security](security.md).
 Ordinary commands and user scripts should use the same domain APIs and
 permissions. An API may permit a normal persona's custom speech or building
 action without granting that script general notification, impersonation,
-property or administrator authority.
+property or administrator authority. The broader direction, including
+review and documentation of cases where a script API does not make sense,
+is described in [built-in commands and shared APIs](design.md#built-in-commands-and-shared-apis).
 
 ### Execution, resources, and failures
 

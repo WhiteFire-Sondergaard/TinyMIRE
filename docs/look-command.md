@@ -234,6 +234,16 @@ methods, and explicit capability rules apply. See
 omit the leading slash; their corresponding TinyMIRE paths are rooted, for
 example `_details/window` becomes `/_details/window`.
 
+As an application of the project-wide
+[shared-API direction](design.md#built-in-commands-and-shared-apis), `look`
+should be a command parser and presentation layer that delegates permission
+decisions and information retrieval to shared services and object methods.
+The eventual aim is for a Lua override to perform the same look using the
+invoking persona's ordinary permissions, without special grants for the look
+operations. This does not bypass separate publication, invocation, or
+override policy, and the required Lua APIs and execution model do not yet
+exist.
+
 Descriptions and other object/event behavior must not inherit WIZARD
 authority from the object's owner. Grant necessary capabilities explicitly.
 Do not treat a visible reference, a successful match, or permission to call a

@@ -135,6 +135,45 @@ their names, aliases, and prefixes. The `go <exit>` form remains available.
 TinyMIRE displays no prompt. A customizable JavaScript shell could optionally
 provide one, but its design remains open.
 
+### Built-in commands and shared APIs
+
+**Direction:** Over time, built-in commands should primarily parse input,
+call permission-checked domain services and object methods, and present
+results. Where reasonable, use the same operations and authorization
+boundaries that scripts can call rather than privileged built-in shortcuts.
+Refactor existing commands incrementally as those interfaces become available.
+This is an architectural goal, not a claim that the current APIs or commands
+already satisfy it.
+
+The goal is that a future script can implement or override a command using
+the invoking persona's ordinary permissions, without special grants merely
+to perform operations that persona could perform through the built-in.
+Actual operations still require their normal permissions; invocation,
+publication, and command override eligibility are separate decisions. The
+server must retain the real caller and execution context rather than trusting
+a script-supplied identity. Calls to object methods can have their own
+receiver authority and call policy; they do not automatically execute as the
+command's persona. See [object methods](objectmethods.md) and
+[security](security.md).
+
+Not every operation necessarily belongs in a script API. Examine and
+document exceptions and their rationale rather than adding an interface
+solely for symmetry or silently relying on an internal shortcut. For example,
+a wizard-only shutdown might be a core-only operation, but a scheduled
+shutdown with advance warnings could also be a useful scriptable workflow.
+That example does not settle whether or how shutdown should be exposed.
+Any administrative API would need explicit authorization, lifecycle and
+failure semantics; avoiding an API is not a reason to bypass checks in a
+built-in. Commands used before persona selection also need an appropriate
+non-persona security context.
+
+The proposed [look command](look-command.md#tinymire-direction-and-slice-boundaries)
+is an initial application of this direction: matching, permission decisions,
+descriptions, contents, and events should be available through suitable
+shared boundaries, with the command responsible for presentation. Lua does
+not yet provide all the necessary APIs or execution modes; no general
+scripted command replacement is promised by this direction.
+
 ## Import and compatibility
 
 **Direction:** Build an importer that reads the existing MUCK database and
