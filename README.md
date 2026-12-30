@@ -63,6 +63,8 @@ script execution are not implemented.
   periodic work, and command dispatch.
 - [Security and execution](docs/security.md) — identities, execution context,
   authorization, and privacy.
+- [Policy gates](docs/policy-gates.md) — shared policy rules, defaults, and
+  exploration of remote look, environment properties, and MPI macro trust.
 - [Messaging and presence](docs/messaging.md) — proposed conversation types
   and their security boundaries.
 - [MPI research and design](docs/mpi.md) — legacy behavior, compatibility

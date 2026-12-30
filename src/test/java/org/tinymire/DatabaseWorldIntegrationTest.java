@@ -559,15 +559,15 @@ public class DatabaseWorldIntegrationTest {
 
     @Test
     public void startupRejectsMissingAndUnsupportedSchemaVersions() throws Exception {
-        execute(admin, "UPDATE tinymire_schema_version SET version=6");
+        execute(admin, "UPDATE tinymire_schema_version SET version=7");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("Unsupported schema version 6"));
+                .contains("Unsupported schema version 7"));
         execute(admin, "DELETE FROM tinymire_schema_version");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
                 .contains("Missing schema version row"));
         execute(admin, "DROP TABLE tinymire_schema_version");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("Missing schema version; expected version 5"));
+                .contains("Missing schema version; expected version 6"));
     }
 
     @Test
@@ -583,8 +583,21 @@ public class DatabaseWorldIntegrationTest {
         execute(admin, "UPDATE objects SET location_id='" + room + "' WHERE id='" + box + "'");
         execute(admin, "UPDATE objects SET location_id='" + box + "' WHERE id='" + item + "'");
         WorldAuthorization auth = new DatabaseAuthorization();
+        for (String containerPolicy : List.of("inherit", "allow", "deny")) {
+            for (String targetPolicy : List.of("inherit", "allow", "deny")) {
+                world.capabilityCommand(wizard, "remotelook", "#" + box, containerPolicy);
+                world.capabilityCommand(wizard, "remotelook", "#" + item, targetPolicy);
+                assertEquals(!containerPolicy.equals("deny"),
+                        auth.allowsRemoteLook(admin, explorer, box, null));
+                assertEquals(!containerPolicy.equals("deny")
+                                && (containerPolicy.equals("allow") || targetPolicy.equals("allow")),
+                        auth.allowsRemoteLook(admin, explorer, box, item));
+            }
+        }
+        world.capabilityCommand(wizard, "remotelook", "#" + box, "inherit");
+        world.capabilityCommand(wizard, "remotelook", "#" + item, "inherit");
 
-        assertEquals(List.of("Remote look policy: inherit."),
+        assertEquals(List.of("Remote look policy: inherit.", "Type default: inherit; effective: inherit."),
                 world.capabilityCommand(wizard, "remotelook", "#" + box, ""));
         assertThrows(IllegalArgumentException.class,
                 () -> world.capabilityCommand(wizard, "remotelook", "#" + box, "invalid"));
@@ -622,6 +635,84 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
+    public void policyTypeDefaultsAreLiveAndObjectRulesOverrideThem() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        world.build(wizard, "@create", "Default box");
+        world.build(wizard, "@create", "Default item");
+        UUID box = objectId("Default box");
+        UUID item = objectId("Default item");
+        execute(admin, "UPDATE objects SET location_id='" + room + "' WHERE id='" + box + "'");
+        execute(admin, "UPDATE objects SET location_id='" + box + "' WHERE id='" + item + "'");
+        WorldAuthorization auth = new DatabaseAuthorization();
+        assertTrue(auth.allowsRemoteLook(admin, explorer, box, null));
+        assertFalse(auth.allowsRemoteLook(admin, explorer, box, item));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(explorer, "policydefault", "THING", "look.remote deny"));
+        world.capabilityCommand(wizard, "policydefault", "THING", "look.remote deny");
+        assertFalse(auth.allowsRemoteLook(admin, explorer, box, null));
+        assertFalse(auth.allowsRemoteLook(admin, explorer, box, item));
+        world.capabilityCommand(wizard, "policy", "#" + box, "look.remote allow");
+        assertTrue(auth.allowsRemoteLook(admin, explorer, box, item));
+        world.capabilityCommand(wizard, "policy", "#" + box, "look.remote inherit");
+        assertFalse(auth.allowsRemoteLook(admin, explorer, box, item));
+        world.capabilityCommand(wizard, "policydefault", "THING", "look.remote allow");
+        assertTrue(auth.allowsRemoteLook(admin, explorer, box, item));
+        world.capabilityCommand(wizard, "policy", "#" + box, "look.remote deny");
+        assertFalse(auth.allowsRemoteLook(admin, explorer, box, item));
+        world.capabilityCommand(wizard, "policydefault", "THING", "look.remote inherit");
+        world.capabilityCommand(wizard, "policy", "#" + box, "look.remote inherit");
+        assertTrue(auth.allowsRemoteLook(admin, explorer, box, null));
+        assertFalse(auth.allowsRemoteLook(admin, explorer, box, item));
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(wizard, "policydefault", "USER", "look.remote allow"));
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(wizard, "policydefault", "THING", "unknown allow"));
+    }
+
+    @Test
+    public void policyManagementIsScopedAndAuditedSeparatelyFromRemoteLook() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        world.build(wizard, "@create", "Managed box");
+        world.build(wizard, "@create", "Unmanaged box");
+        UUID box = objectId("Managed box");
+        UUID other = objectId("Unmanaged box");
+        execute(admin, "UPDATE objects SET location_id='" + room + "' WHERE id='" + box + "'");
+        execute(admin, "UPDATE objects SET location_id='" + room + "' WHERE id='" + other + "'");
+        world.capabilityCommand(wizard, "grant", "#" + explorer, "policy.manage object:#" + box);
+        world.capabilityCommand(explorer, "policy", "#" + box, "look.remote deny");
+        assertFalse(new DatabaseAuthorization().allowsRemoteLook(admin, explorer, box, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(explorer, "policy", "#" + other, "look.remote allow"));
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(explorer, "policydefault", "THING", "look.remote allow"));
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(wizard, "objectgrant", "#" + box, "policy.manage *"));
+        assertTrue(world.capabilityCommand(wizard, "auditobject", "#" + box, "").stream()
+                .anyMatch(line -> line.contains("POLICY_OBJECT GRANT") && line.contains(explorer.toString())));
+        world.capabilityCommand(explorer, "policy", "#" + box, "look.remote deny");
+        try (PreparedStatement query = admin.prepareStatement("""
+                SELECT count(*) FROM capability_grant_history WHERE source_kind='POLICY_OBJECT'
+                    AND event='GRANT' AND details->>'object_id'=?
+                """)) {
+            query.setString(1, box.toString());
+            try (ResultSet rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                assertEquals(1, rows.getInt(1));
+            }
+        }
+        world.capabilityCommand(wizard, "revoke", "#" + explorer, "policy.manage object:#" + box);
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(explorer, "policy", "#" + box, "look.remote inherit"));
+    }
+
+    @Test
     public void startupRejectsMissingInvokerAuthorityEnforcement() throws Exception {
         execute(admin, "DROP TRIGGER after_change_script_trust_owner ON objects");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
@@ -633,6 +724,13 @@ public class DatabaseWorldIntegrationTest {
         execute(admin, "DROP TRIGGER before_change_object_owner_generation ON objects");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
                 .contains("Missing description ownership tracking"));
+    }
+
+    @Test
+    public void startupRejectsMissingObjectPolicyTransferEnforcement() throws Exception {
+        execute(admin, "DROP TRIGGER after_change_object_policy_owner ON objects");
+        assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
+                .contains("Missing object policy definitions or transfer enforcement"));
     }
 
     @Test
@@ -1954,6 +2052,9 @@ public class DatabaseWorldIntegrationTest {
                 CREATE TRIGGER before_change_hide_object_default
                     BEFORE INSERT OR UPDATE ON object_capability_type_defaults
                     FOR EACH ROW EXECUTE FUNCTION check_hide_contents_policy();
+                CREATE TRIGGER before_policy_manage_default
+                    BEFORE INSERT OR UPDATE ON object_capability_type_defaults
+                    FOR EACH ROW EXECUTE FUNCTION check_policy_manage_capability();
                 """);
         world.verify();
         assertTrue(new DatabaseAuthorization().allowsProperty(admin, actor(), objectId("Wizard"),

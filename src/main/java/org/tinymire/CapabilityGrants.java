@@ -23,6 +23,9 @@ final class CapabilityGrants {
         if (option.equals("remotelook")) {
             return RemoteLookPolicy.command(connection, actor, principal, argument, authorization);
         }
+        if (option.equals("policy") || option.equals("policydefault")) {
+            return ObjectPolicies.command(connection, actor, option, principal, argument, authorization);
+        }
         if (List.of("audit", "auditactor", "auditcap", "auditobject").contains(option)) {
             return CapabilityAudit.command(connection, actor, option, principal, argument, authorization);
         }
@@ -128,7 +131,7 @@ final class CapabilityGrants {
         }
         String[] parts = splitArgument(argument);
         Definition definition = definition(connection, parts[0]);
-        if (List.of("script.approve_library", "script.approve_invoker", "exit.manage_invoker")
+        if (List.of("script.approve_library", "script.approve_invoker", "exit.manage_invoker", "policy.manage")
                 .contains(definition.name())) {
             throw new IllegalArgumentException("Use a principal grant for " + definition.name() + ".");
         }

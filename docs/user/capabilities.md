@@ -76,25 +76,36 @@ API currently looks at remote objects or uses this check:
 @capability #remotelook <object>=inherit
 @capability #remotelook <object>=allow
 @capability #remotelook <object>=deny
+@capability #policy <object>=look.remote [inherit|allow|deny]
+@capability #policydefault <object-type>=look.remote [inherit|allow|deny]
 ```
 
-Only an object controller or unquelled wizard may inspect or change the
-setting. It applies to in-world objects other than groups. For a container
+An object controller, grant manager, unquelled wizard, or persona with
+`policy.manage` scoped to the object may inspect or change its setting.
+Only a grant manager or unquelled wizard can inspect or change type defaults.
+`#policy` and `#remotelook` manage the same rule; omit the effect to inspect
+it. `inherit` removes that rule, exposing the live type default; removing
+the type default exposes the built-in fallback. Type defaults apply to both
+container and target roles and are not environment inheritance.
+
+The policy applies to in-world objects other than groups. For a container
 directly in the viewer's room or carried by the viewer, `deny` rejects
 remote inspection even if another object has `allow` or the viewer has a
 relationship-read grant. A container controller or unquelled wizard bypasses
 that restriction. Otherwise `inherit` permits details but requires `allow`
 on the container or directly contained target object; `allow` permits both.
 A target object's `deny` does not veto an allowing container: its setting
-applies when it is itself the container. `inherit` currently means the
-prototype default, not environmental inheritance.
+applies when it is itself the container. These rules use the effective
+object setting after resolving the type default.
 
 The check requires an active persona and, for an object target, verifies
 that the target is directly in the container. It does not grant description,
 property, identity, or relationship access. An ownership transfer resets
-`allow` to `inherit` but keeps `deny`. Existing legacy properties do not
-change this setting; import and compatibility mapping remain future work.
-These settings are separate from the additive grants and their audit history.
+an explicit `allow` but keeps `deny`; any type default still applies.
+Existing legacy properties do not change this setting; import and
+compatibility mapping remain future work. Changes are recorded in the
+capability audit under `policy:look.remote`; migration creates baseline
+records without reconstructing the prototype's earlier history.
 
 ### References and command notation
 
@@ -207,6 +218,7 @@ capability must allow object scope.
 | Capability | Where and how it is used | Allowed grants and administration |
 | --- | --- | --- |
 | `grant.manage` | Manage capability grants and defaults, property delegations, and grant history system-wide. This is broad administrative authority. | Principal `global`; manager only. An unquelled WIZARD also has it without a grant. |
+| `policy.manage` | Manage object policy rules in scope, not type defaults or the governed operation itself. | Principal `global`, `object:<object>`, or `group:<group>`; manager only. |
 | `grant.view` | A **current group member** may list and check grants on objects owned by that group. It does not grant control or membership. | PERSONA principal, `group:<group>`; manager only. |
 | `build.create` | Create rooms, things, exits, actions, and scripts. Source, destination, and other command checks still apply. | Principal `global`; manager only. WIZARD and the PERSONA BUILDER flag also allow creation. |
 | `script.publish_delegated` | Publish an eligible script revision using `@program #publish-delegated`, allowing an exit to select exit-owner authority. Normal publication permission is also required, even for a WIZARD. | Principal `global`, `object:<script>`, or `group:<group>`, or script object policy/default; manager only. |

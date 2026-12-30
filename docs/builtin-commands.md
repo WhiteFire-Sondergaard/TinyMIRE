@@ -890,6 +890,8 @@ administer grants, see the
 @capability #objectrevoke <object>=<capability> <principal|*>
 @capability #objectlist <object>[=<offset>]
 @capability #remotelook <object>[=inherit|allow|deny]
+@capability #policy <object>=<policy> [inherit|allow|deny]
+@capability #policydefault <object-type>=<policy> [inherit|allow|deny]
 @capability #audit <issuer-uuid|persona>[=<offset>]
 @capability #auditactor <actor-uuid|persona>[=<offset>]
 @capability #auditcap <capability>[=<offset>]
@@ -927,6 +929,7 @@ The initial catalog contains:
 | --- | --- | --- |
 | `grant.manage` | global | Administer grants system-wide. |
 | `grant.view` | group | Allow a persona who is currently a member to view grants on objects owned by that group. |
+| `policy.manage` | global, object, group | Manage object policy rules in scope, not type defaults. |
 | `build.create` | global | Create world objects, subject to separate source and destination checks. |
 | `script.publish_delegated` | global, object, group | Publish scripts eligible for exit-owner authority; object scope requires a script target. |
 | `script.approve_library` | global, object, group | Permit a persona to manage library approval for scripts in scope. |

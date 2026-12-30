@@ -109,7 +109,7 @@ final class TypeDefaults {
         if (definition.name().equals("object.hide_contents")) {
             throw new IllegalArgumentException("Hide contents requires an individual object policy.");
         }
-        if (List.of("script.approve_library", "script.approve_invoker", "exit.manage_invoker")
+        if (List.of("script.approve_library", "script.approve_invoker", "exit.manage_invoker", "policy.manage")
                 .contains(definition.name())) {
             throw new IllegalArgumentException("Use a principal grant for " + definition.name() + ".");
         }

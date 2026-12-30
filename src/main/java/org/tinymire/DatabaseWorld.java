@@ -67,18 +67,18 @@ final class DatabaseWorld implements World {
                     """);
                     ResultSet rows = versionTable.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing schema version; expected version 5");
+                    throw new SQLException("Missing schema version; expected version 6");
                 }
             }
             try (PreparedStatement version = connection.prepareStatement(
                     "SELECT version FROM tinymire_schema_version WHERE singleton");
                     ResultSet rows = version.executeQuery()) {
                 if (!rows.next()) {
-                    throw new SQLException("Missing schema version row; expected version 5");
+                    throw new SQLException("Missing schema version row; expected version 6");
                 }
                 int actual = rows.getInt(1);
-                if (actual != 5) {
-                    throw new SQLException("Unsupported schema version " + actual + "; expected version 5");
+                if (actual != 6) {
+                    throw new SQLException("Unsupported schema version " + actual + "; expected version 6");
                 }
             }
             try (PreparedStatement auth = connection.prepareStatement("""
@@ -89,10 +89,15 @@ final class DatabaseWorld implements World {
                 auth.executeQuery().close();
             }
             try (PreparedStatement descriptionPolicy = connection.prepareStatement("""
-                    SELECT o.owner_generation, o.remote_look_policy, p.requester_name_policy, w.requester_name_default
+                    SELECT o.owner_generation, p.requester_name_policy, w.requester_name_default
                     FROM objects o, personas p, world_settings w LIMIT 0
                     """)) {
                 descriptionPolicy.executeQuery().close();
+            }
+            try (PreparedStatement policy = connection.prepareStatement("""
+                    SELECT r.effect, d.effect FROM object_policy_rules r, object_policy_type_defaults d LIMIT 0
+                    """)) {
+                policy.executeQuery().close();
             }
             try (PreparedStatement trigger = connection.prepareStatement("""
                     SELECT EXISTS (SELECT 1 FROM pg_trigger
@@ -296,6 +301,31 @@ final class DatabaseWorld implements World {
                     """); ResultSet rows = registrations.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
                     throw new SQLException("Missing registration environment policy; schema does not match the current version");
+                }
+            }
+            try (PreparedStatement policyCatalog = connection.prepareStatement("""
+                    SELECT EXISTS (SELECT 1 FROM policy_definitions WHERE name='look.remote'
+                                   AND clear_allow_on_transfer AND NOT clear_deny_on_transfer)
+                       AND (SELECT count(*) FROM policy_object_types WHERE policy_name='look.remote'
+                            AND object_type IN ('ROOM', 'THING', 'PERSONA', 'SCRIPT', 'EXIT'))=5
+                       AND (SELECT count(*) FROM capability_allowed_scopes
+                            WHERE capability='policy.manage'
+                              AND scope_kind IN ('GLOBAL', 'OBJECT', 'GROUP_OWNED'))=3
+                       AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='objects'::regclass
+                                   AND tgname='after_change_object_policy_owner' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='object_policy_rules'::regclass
+                                   AND tgname='before_change_object_policy_rule' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='object_policy_rules'::regclass
+                                   AND tgname='audit_object_policy_rule' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='object_policy_type_defaults'::regclass
+                                   AND tgname='audit_object_policy_type_default' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='object_capability_policies'::regclass
+                                   AND tgname='before_policy_manage_object' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='object_capability_type_defaults'::regclass
+                                   AND tgname='before_policy_manage_default' AND NOT tgisinternal)
+                    """); ResultSet rows = policyCatalog.executeQuery()) {
+                if (!rows.next() || !rows.getBoolean(1)) {
+                    throw new SQLException("Missing object policy definitions or transfer enforcement");
                 }
             }
             try (PreparedStatement names = connection.prepareStatement("""

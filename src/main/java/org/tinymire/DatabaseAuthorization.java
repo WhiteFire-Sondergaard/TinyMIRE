@@ -94,6 +94,7 @@ final class DatabaseAuthorization implements WorldAuthorization {
         enforcer.addPolicy("capability.has", "grant.view", "manager");
         enforcer.addPolicy("capability.has", "grant.view", "owner");
         enforcer.addPolicy("capability.has", "grant.view", "member_grant");
+        enforcer.addPolicy("capability.has", "policy.manage", "grant");
         enforcer.addPolicy("capability.has", "script.publish_delegated", "grant");
         enforcer.addPolicy("capability.has", "script.approve_library", "grant");
         enforcer.addPolicy("capability.has", "script.approved_library", "grant");
@@ -147,15 +148,24 @@ final class DatabaseAuthorization implements WorldAuthorization {
     public boolean allowsRemoteLook(Connection connection, UUID actor, UUID container, UUID target)
             throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
-                SELECT c.remote_look_policy, item.remote_look_policy
+                SELECT COALESCE(cr.effect, cd.effect, 'inherit'),
+                       COALESCE(ir.effect, idf.effect, 'inherit')
                 FROM objects viewer
                 JOIN personas p ON p.object_id=viewer.id AND p.is_active
                 JOIN users u ON u.object_id=viewer.owner_id AND u.is_active
                 JOIN objects c ON c.id=? AND c.object_type IN ('ROOM', 'THING', 'PERSONA')
+                JOIN policy_object_types ct ON ct.policy_name='look.remote' AND ct.object_type=c.object_type
+                LEFT JOIN object_policy_rules cr ON cr.object_id=c.id AND cr.policy_name=ct.policy_name
+                LEFT JOIN object_policy_type_defaults cd
+                    ON cd.policy_name=ct.policy_name AND cd.object_type=c.object_type
                 LEFT JOIN objects item ON item.id=? AND item.location_id=c.id
                     AND item.object_type IN ('THING', 'PERSONA', 'SCRIPT', 'EXIT')
+                LEFT JOIN policy_object_types it ON it.policy_name='look.remote' AND it.object_type=item.object_type
+                LEFT JOIN object_policy_rules ir ON ir.object_id=item.id AND ir.policy_name=it.policy_name
+                LEFT JOIN object_policy_type_defaults idf
+                    ON idf.policy_name=it.policy_name AND idf.object_type=item.object_type
                 WHERE viewer.id=? AND (c.location_id=viewer.id OR c.location_id=viewer.location_id)
-                    AND (?::uuid IS NULL OR item.id IS NOT NULL)
+                    AND (?::uuid IS NULL OR (item.id IS NOT NULL AND it.policy_name IS NOT NULL))
                 """)) {
             query.setObject(1, container);
             query.setObject(2, target);

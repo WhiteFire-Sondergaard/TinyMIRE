@@ -162,19 +162,19 @@ public class SchemaIntegrationTest {
 
     @Test
     public void migrationVersionChecksAreOrderedAndTransactional() throws Exception {
-        assertEquals(5, scalar("SELECT version FROM tinymire_schema_version"));
+        assertEquals(6, scalar("SELECT version FROM tinymire_schema_version"));
         assertTransactionFails("INSERT INTO tinymire_schema_version (version) VALUES (1)");
-        assertTransactionFails("SELECT advance_schema_version(6)");
-        assertEquals(5, scalar("SELECT version FROM tinymire_schema_version"));
-        assertTransactionFails("SELECT advance_schema_version(5); CREATE TABLE migration_probe (id INTEGER); SELECT 1/0");
-        assertEquals(5, scalar("SELECT version FROM tinymire_schema_version"));
+        assertTransactionFails("SELECT advance_schema_version(7)");
+        assertEquals(6, scalar("SELECT version FROM tinymire_schema_version"));
+        assertTransactionFails("SELECT advance_schema_version(6); CREATE TABLE migration_probe (id INTEGER); SELECT 1/0");
+        assertEquals(6, scalar("SELECT version FROM tinymire_schema_version"));
         assertEquals(0, scalar("SELECT count(*) FROM pg_class WHERE oid=to_regclass('migration_probe')"));
-        execute("BEGIN; SELECT advance_schema_version(5); CREATE TABLE migration_probe (id INTEGER); COMMIT");
-        assertEquals(6, scalar("SELECT version FROM tinymire_schema_version"));
-        assertTransactionFails("SELECT advance_schema_version(5)");
-        assertEquals(6, scalar("SELECT version FROM tinymire_schema_version"));
-        execute("DELETE FROM tinymire_schema_version");
+        execute("BEGIN; SELECT advance_schema_version(6); CREATE TABLE migration_probe (id INTEGER); COMMIT");
+        assertEquals(7, scalar("SELECT version FROM tinymire_schema_version"));
         assertTransactionFails("SELECT advance_schema_version(6)");
+        assertEquals(7, scalar("SELECT version FROM tinymire_schema_version"));
+        execute("DELETE FROM tinymire_schema_version");
+        assertTransactionFails("SELECT advance_schema_version(7)");
     }
 
     @Test
@@ -189,7 +189,7 @@ public class SchemaIntegrationTest {
                     RETURN NEW;
                 END;
                 $$ LANGUAGE plpgsql;
-                ALTER TABLE objects DROP COLUMN remote_look_policy;
+                ALTER TABLE objects DROP COLUMN IF EXISTS remote_look_policy;
                 UPDATE tinymire_schema_version SET version=4;
                 """);
         execute(resource("/db/migrate-4-to-5.sql"));
@@ -203,6 +203,97 @@ public class SchemaIntegrationTest {
         assertEquals(1, scalar("SELECT count(*) FROM objects WHERE dbref=1 AND remote_look_policy='deny'"));
         try {
             execute(resource("/db/migrate-4-to-5.sql"));
+            fail("Migration must reject an already upgraded schema");
+        } catch (SQLException expected) {
+            execute("ROLLBACK");
+        }
+    }
+
+    @Test
+    public void sharedPolicyMigrationPreservesRulesAndAuditsTransfer() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute(resource("/db/experimental-world.sql"));
+        execute("""
+                DROP TRIGGER after_change_object_policy_owner ON objects;
+                DROP FUNCTION revoke_object_policies_on_transfer();
+                DROP TRIGGER before_policy_manage_object ON object_capability_policies;
+                DROP TRIGGER before_policy_manage_default ON object_capability_type_defaults;
+                DROP FUNCTION check_policy_manage_capability();
+                DROP TABLE object_policy_rules, object_policy_type_defaults;
+                DROP FUNCTION audit_policy_rule();
+                DROP FUNCTION check_object_policy_type();
+                DROP TABLE policy_object_types, policy_definitions;
+                ALTER TABLE capability_grant_history DROP CONSTRAINT capability_grant_history_source_kind_check;
+                ALTER TABLE capability_grant_history ADD CONSTRAINT capability_grant_history_source_kind_check
+                    CHECK (source_kind IN ('PRINCIPAL', 'OBJECT', 'PRINCIPAL_DEFAULT', 'OBJECT_DEFAULT', 'FLAG'));
+                DELETE FROM capability_allowed_scopes WHERE capability='policy.manage';
+                DELETE FROM capability_definitions WHERE name='policy.manage';
+                ALTER TABLE objects ADD COLUMN remote_look_policy TEXT NOT NULL DEFAULT 'inherit'
+                    CHECK (remote_look_policy IN ('inherit', 'allow', 'deny'));
+                UPDATE objects SET remote_look_policy='allow' WHERE dbref=1;
+                UPDATE objects SET remote_look_policy='deny' WHERE dbref=0;
+                UPDATE objects SET remote_look_policy='allow' WHERE object_type='USER';
+                UPDATE tinymire_schema_version SET version=5;
+                """);
+        try {
+            execute(resource("/db/migrate-5-to-6.sql"));
+            fail("Unsupported existing settings must be reported");
+        } catch (SQLException expected) {
+            execute("ROLLBACK");
+            assertTrue(expected.getMessage().contains("USER or GROUP"));
+        }
+        assertEquals(5, scalar("SELECT version FROM tinymire_schema_version"));
+        execute("UPDATE objects SET remote_look_policy='inherit' WHERE object_type='USER'");
+        execute(resource("/db/migrate-5-to-6.sql"));
+        assertEquals(6, scalar("SELECT version FROM tinymire_schema_version"));
+        assertEquals(1, scalar("""
+                SELECT count(*) FROM object_policy_rules r JOIN objects o ON o.id=r.object_id
+                WHERE o.dbref=1 AND r.policy_name='look.remote' AND r.effect='allow'
+                """));
+        assertEquals(1, scalar("""
+                SELECT count(*) FROM object_policy_rules r JOIN objects o ON o.id=r.object_id
+                WHERE o.dbref=0 AND r.policy_name='look.remote' AND r.effect='deny'
+                """));
+        assertEquals(2, scalar("""
+                SELECT count(*) FROM capability_grant_history
+                WHERE source_kind='POLICY_OBJECT' AND event='BASELINE'
+                  AND capability='policy:look.remote' AND changed_by IS NULL
+                """));
+        execute("UPDATE objects SET owner_id=owner_id WHERE dbref=1");
+        assertEquals(1, scalar("""
+                SELECT count(*) FROM object_policy_rules r JOIN objects o ON o.id=r.object_id
+                WHERE o.dbref=1 AND r.effect='allow'
+                """));
+        execute("UPDATE objects SET owner_id=(SELECT id FROM objects WHERE name='Explorer') WHERE dbref IN (0,1)");
+        assertEquals(0, scalar("""
+                SELECT count(*) FROM object_policy_rules r JOIN objects o ON o.id=r.object_id WHERE o.dbref=1
+                """));
+        assertEquals(1, scalar("""
+                SELECT count(*) FROM capability_grant_history
+                WHERE source_kind='POLICY_OBJECT' AND event='REVOKE' AND details->>'effect'='allow'
+                """));
+        assertEquals(1, scalar("""
+                SELECT count(*) FROM object_policy_rules r JOIN objects o ON o.id=r.object_id
+                WHERE o.dbref=0 AND r.effect='deny'
+                """));
+        assertTransactionFails("""
+                INSERT INTO object_capability_policies (object_id, capability)
+                SELECT id, 'policy.manage' FROM objects WHERE dbref=1
+                """);
+        assertTransactionFails("""
+                INSERT INTO object_capability_type_defaults (target_type, capability)
+                VALUES ('ROOM', 'policy.manage')
+                """);
+        assertTransactionFails("""
+                INSERT INTO object_policy_rules (object_id, policy_name, effect)
+                SELECT id, 'look.remote', 'allow' FROM objects WHERE object_type='USER' LIMIT 1
+                """);
+        assertTransactionFails("""
+                INSERT INTO object_policy_type_defaults (policy_name, object_type, effect)
+                VALUES ('look.remote', 'USER', 'allow')
+                """);
+        try {
+            execute(resource("/db/migrate-5-to-6.sql"));
             fail("Migration must reject an already upgraded schema");
         } catch (SQLException expected) {
             execute("ROLLBACK");
@@ -462,16 +553,16 @@ public class SchemaIntegrationTest {
         CountDownLatch attemptingMigration = new CountDownLatch(1);
         connection.setAutoCommit(false);
         try {
-            execute("SELECT advance_schema_version(5)");
+            execute("SELECT advance_schema_version(6)");
             Future<Boolean> second = executor.submit(() -> {
                 try (Connection other = database.connect(); Statement statement = other.createStatement()) {
                     statement.execute("SET search_path TO " + schema + ", public");
                     attemptingMigration.countDown();
                     try {
-                        statement.execute("SELECT advance_schema_version(5)");
+                        statement.execute("SELECT advance_schema_version(6)");
                         return false;
                     } catch (SQLException expected) {
-                        return expected.getMessage().contains("expected 5, found 6");
+                        return expected.getMessage().contains("expected 6, found 7");
                     }
                 }
             });
@@ -484,7 +575,7 @@ public class SchemaIntegrationTest {
             }
             connection.commit();
             assertTrue(second.get(5, TimeUnit.SECONDS));
-            assertEquals(6, scalar("SELECT version FROM tinymire_schema_version"));
+            assertEquals(7, scalar("SELECT version FROM tinymire_schema_version"));
         } finally {
             connection.rollback();
             connection.setAutoCommit(true);
