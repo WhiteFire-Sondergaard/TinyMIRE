@@ -47,13 +47,16 @@ final class CapabilityAudit {
                         (details @> jsonb_build_object('object_id', ?::text)
                           OR details @> jsonb_build_object('principal_id', ?::text)
                           OR details @> jsonb_build_object('scope_object_id', ?::text)
-                          OR details @> jsonb_build_object('scope_group_id', ?::text))
+                          OR details @> jsonb_build_object('scope_group_id', ?::text)
+                          OR (source_kind='POLICY_GATE' AND
+                              (details @> jsonb_build_object('consumer_id', ?::text)
+                               OR details @> jsonb_build_object('source_id', ?::text))))
                         """;
                 value = identity(connection, actor, text).toString();
             }
             default -> throw new IllegalArgumentException("Unknown capability audit option.");
         }
-        int repetitions = option.equals("auditobject") ? 4 : 1;
+        int repetitions = option.equals("auditobject") ? 6 : 1;
         String sql = """
                 SELECT source_kind, event, source_id, capability, issued_by, changed_by, occurred_at, details::text
                 FROM capability_grant_history WHERE

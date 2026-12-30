@@ -53,7 +53,7 @@ import verification and rollback remain open.
 
 ### Schema versioning
 
-The current schema is version 6. `tinymire_schema_version` stores a single
+The current schema is version 7. `tinymire_schema_version` stores a single
 version row, and startup rejects a missing or unsupported version.
 [`migrate-1-to-2.sql`](../src/main/resources/db/migrate-1-to-2.sql) upgrades
 a version 1 schema transactionally, including baseline audit records for
@@ -69,16 +69,20 @@ explicit remote-look settings into shared object-policy rules, records
 baseline audit entries, and adds policy type defaults and management. It
 rejects non-inherited legacy settings on USER or GROUP objects, which the
 old command did not support; review and resolve those before retrying.
+[`migrate-6-to-7.sql`](../src/main/resources/db/migrate-6-to-7.sql) adds
+envprop gate rule storage, audit, selector checks, and transfer revocation;
+it preserves existing remote-look policies and history. Stored envprop rules
+are not yet used by Lua lookup.
 Earlier retired migrations are test fixtures only;
 recreate older disposable databases.
 
 Future schema migrations must each advance exactly one version and execute
-entirely in one transaction. For example, a migration from 6 to 7 starts:
+entirely in one transaction. For example, a migration from 7 to 8 starts:
 
 ```sql
 BEGIN;
-SELECT advance_schema_version(6);
--- Apply the version 7 schema changes here.
+SELECT advance_schema_version(7);
+-- Apply the version 8 schema changes here.
 COMMIT;
 ```
 

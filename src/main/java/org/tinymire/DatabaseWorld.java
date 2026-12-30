@@ -67,18 +67,18 @@ final class DatabaseWorld implements World {
                     """);
                     ResultSet rows = versionTable.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
-                    throw new SQLException("Missing schema version; expected version 6");
+                    throw new SQLException("Missing schema version; expected version 7");
                 }
             }
             try (PreparedStatement version = connection.prepareStatement(
                     "SELECT version FROM tinymire_schema_version WHERE singleton");
                     ResultSet rows = version.executeQuery()) {
                 if (!rows.next()) {
-                    throw new SQLException("Missing schema version row; expected version 6");
+                    throw new SQLException("Missing schema version row; expected version 7");
                 }
                 int actual = rows.getInt(1);
-                if (actual != 6) {
-                    throw new SQLException("Unsupported schema version " + actual + "; expected version 6");
+                if (actual != 7) {
+                    throw new SQLException("Unsupported schema version " + actual + "; expected version 7");
                 }
             }
             try (PreparedStatement auth = connection.prepareStatement("""
@@ -95,7 +95,8 @@ final class DatabaseWorld implements World {
                 descriptionPolicy.executeQuery().close();
             }
             try (PreparedStatement policy = connection.prepareStatement("""
-                    SELECT r.effect, d.effect FROM object_policy_rules r, object_policy_type_defaults d LIMIT 0
+                    SELECT r.effect, d.effect, g.effect
+                    FROM object_policy_rules r, object_policy_type_defaults d, policy_gate_rules g LIMIT 0
                     """)) {
                 policy.executeQuery().close();
             }
@@ -323,6 +324,13 @@ final class DatabaseWorld implements World {
                                    AND tgname='before_policy_manage_object' AND NOT tgisinternal)
                        AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='object_capability_type_defaults'::regclass
                                    AND tgname='before_policy_manage_default' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM policy_definitions WHERE name='envprop')
+                       AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='objects'::regclass
+                                   AND tgname='after_change_policy_gate_owner' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='policy_gate_rules'::regclass
+                                   AND tgname='before_change_policy_gate_rule' AND NOT tgisinternal)
+                       AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='policy_gate_rules'::regclass
+                                   AND tgname='audit_policy_gate_rule' AND NOT tgisinternal)
                     """); ResultSet rows = policyCatalog.executeQuery()) {
                 if (!rows.next() || !rows.getBoolean(1)) {
                     throw new SQLException("Missing object policy definitions or transfer enforcement");

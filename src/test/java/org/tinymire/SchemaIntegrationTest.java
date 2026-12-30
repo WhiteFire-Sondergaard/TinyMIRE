@@ -162,19 +162,88 @@ public class SchemaIntegrationTest {
 
     @Test
     public void migrationVersionChecksAreOrderedAndTransactional() throws Exception {
-        assertEquals(6, scalar("SELECT version FROM tinymire_schema_version"));
+        assertEquals(7, scalar("SELECT version FROM tinymire_schema_version"));
         assertTransactionFails("INSERT INTO tinymire_schema_version (version) VALUES (1)");
-        assertTransactionFails("SELECT advance_schema_version(7)");
-        assertEquals(6, scalar("SELECT version FROM tinymire_schema_version"));
-        assertTransactionFails("SELECT advance_schema_version(6); CREATE TABLE migration_probe (id INTEGER); SELECT 1/0");
-        assertEquals(6, scalar("SELECT version FROM tinymire_schema_version"));
+        assertTransactionFails("SELECT advance_schema_version(8)");
+        assertEquals(7, scalar("SELECT version FROM tinymire_schema_version"));
+        assertTransactionFails("SELECT advance_schema_version(7); CREATE TABLE migration_probe (id INTEGER); SELECT 1/0");
+        assertEquals(7, scalar("SELECT version FROM tinymire_schema_version"));
         assertEquals(0, scalar("SELECT count(*) FROM pg_class WHERE oid=to_regclass('migration_probe')"));
-        execute("BEGIN; SELECT advance_schema_version(6); CREATE TABLE migration_probe (id INTEGER); COMMIT");
-        assertEquals(7, scalar("SELECT version FROM tinymire_schema_version"));
-        assertTransactionFails("SELECT advance_schema_version(6)");
-        assertEquals(7, scalar("SELECT version FROM tinymire_schema_version"));
-        execute("DELETE FROM tinymire_schema_version");
+        execute("BEGIN; SELECT advance_schema_version(7); CREATE TABLE migration_probe (id INTEGER); COMMIT");
+        assertEquals(8, scalar("SELECT version FROM tinymire_schema_version"));
         assertTransactionFails("SELECT advance_schema_version(7)");
+        assertEquals(8, scalar("SELECT version FROM tinymire_schema_version"));
+        execute("DELETE FROM tinymire_schema_version");
+        assertTransactionFails("SELECT advance_schema_version(8)");
+    }
+
+    @Test
+    public void gateRuleMigrationPreservesRemotePolicyAndRevokesOnlyPositiveRulesOnTransfer() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute(resource("/db/experimental-world.sql"));
+        execute("""
+                INSERT INTO object_policy_rules (object_id, policy_name, effect)
+                    SELECT id, 'look.remote', 'deny' FROM objects WHERE dbref=1;
+                DROP TRIGGER after_change_policy_gate_owner ON objects;
+                DROP FUNCTION revoke_policy_gates_on_transfer();
+                DROP TABLE policy_gate_rules;
+                DROP FUNCTION check_policy_gate_selectors();
+                DELETE FROM policy_definitions WHERE name='envprop';
+                ALTER TABLE capability_grant_history DROP CONSTRAINT capability_grant_history_source_kind_check;
+                ALTER TABLE capability_grant_history ADD CONSTRAINT capability_grant_history_source_kind_check
+                    CHECK (source_kind IN ('PRINCIPAL', 'OBJECT', 'PRINCIPAL_DEFAULT', 'OBJECT_DEFAULT', 'FLAG',
+                                           'POLICY_OBJECT', 'POLICY_TYPE_DEFAULT'));
+                UPDATE tinymire_schema_version SET version=6;
+                """);
+        long remoteHistory = scalar("""
+                SELECT count(*) FROM capability_grant_history WHERE capability='policy:look.remote'
+                """);
+        assertTrue(remoteHistory > 0);
+        execute(resource("/db/migrate-6-to-7.sql"));
+        assertEquals(7, scalar("SELECT version FROM tinymire_schema_version"));
+        assertEquals(remoteHistory, scalar("""
+                SELECT count(*) FROM capability_grant_history WHERE capability='policy:look.remote'
+                """));
+        assertEquals(1, scalar("""
+                SELECT count(*) FROM object_policy_rules r JOIN objects o ON o.id=r.object_id
+                WHERE o.dbref=1 AND r.effect='deny'
+                """));
+        execute("""
+                INSERT INTO policy_gate_rules
+                    (policy_name, rule_kind, authority, consumer_kind, consumer_id, source_kind, source_id,
+                     prop_path, subtree, effect)
+                SELECT 'envprop', 'ACCEPT', 'CONSUMER', 'OBJECT', viewer.id, 'OBJECT', source.id,
+                       '/_weather', true, 'allow'
+                FROM objects viewer, objects source
+                WHERE viewer.name='Explorer' AND source.dbref=1;
+                INSERT INTO policy_gate_rules
+                    (policy_name, rule_kind, authority, consumer_kind, consumer_id, source_kind, source_id,
+                     prop_path, subtree, effect)
+                SELECT 'envprop', 'ACCEPT', 'CONSUMER', 'OBJECT', viewer.id, 'OBJECT', source.id,
+                       '/_weather/private', true, 'deny'
+                FROM objects viewer, objects source WHERE viewer.name='Explorer' AND source.dbref=1;
+                UPDATE objects SET owner_id=owner_id WHERE dbref=1;
+                """);
+        assertEquals(2, scalar("SELECT count(*) FROM policy_gate_rules"));
+        execute("UPDATE objects SET owner_id=(SELECT id FROM objects WHERE name='Explorer') WHERE dbref=1");
+        assertEquals(1, scalar("SELECT count(*) FROM policy_gate_rules WHERE effect='deny'"));
+        assertEquals(1, scalar("""
+                SELECT count(*) FROM capability_grant_history
+                WHERE source_kind='POLICY_GATE' AND event='REVOKE' AND details->>'effect'='allow'
+                """));
+        assertTransactionFails("""
+                INSERT INTO policy_gate_rules
+                    (policy_name, rule_kind, authority, consumer_kind, source_kind, prop_path, subtree, effect)
+                VALUES ('envprop', 'ACCEPT', 'CONSUMER', 'ANY', 'ANY', '/_weather', true, 'mandatory_allow')
+                """);
+        assertTransactionFails("""
+                INSERT INTO policy_gate_rules
+                    (policy_name, rule_kind, authority, consumer_kind, source_kind, source_id,
+                     prop_path, subtree, effect)
+                SELECT 'envprop', 'SOURCE', 'SITE', 'ANY', 'OWNER', id, '/_weather', true, 'allow'
+                FROM objects WHERE object_type='USER' LIMIT 1
+                """);
+        assertTransactionFails("SELECT advance_schema_version(6)");
     }
 
     @Test
@@ -214,6 +283,10 @@ public class SchemaIntegrationTest {
         execute(resource("/db/seed-new-world.sql"));
         execute(resource("/db/experimental-world.sql"));
         execute("""
+                DROP TRIGGER after_change_policy_gate_owner ON objects;
+                DROP FUNCTION revoke_policy_gates_on_transfer();
+                DROP TABLE policy_gate_rules;
+                DROP FUNCTION check_policy_gate_selectors();
                 DROP TRIGGER after_change_object_policy_owner ON objects;
                 DROP FUNCTION revoke_object_policies_on_transfer();
                 DROP TRIGGER before_policy_manage_object ON object_capability_policies;
@@ -553,16 +626,16 @@ public class SchemaIntegrationTest {
         CountDownLatch attemptingMigration = new CountDownLatch(1);
         connection.setAutoCommit(false);
         try {
-            execute("SELECT advance_schema_version(6)");
+            execute("SELECT advance_schema_version(7)");
             Future<Boolean> second = executor.submit(() -> {
                 try (Connection other = database.connect(); Statement statement = other.createStatement()) {
                     statement.execute("SET search_path TO " + schema + ", public");
                     attemptingMigration.countDown();
                     try {
-                        statement.execute("SELECT advance_schema_version(6)");
+                        statement.execute("SELECT advance_schema_version(7)");
                         return false;
                     } catch (SQLException expected) {
-                        return expected.getMessage().contains("expected 6, found 7");
+                        return expected.getMessage().contains("expected 7, found 8");
                     }
                 }
             });
@@ -575,7 +648,7 @@ public class SchemaIntegrationTest {
             }
             connection.commit();
             assertTrue(second.get(5, TimeUnit.SECONDS));
-            assertEquals(7, scalar("SELECT version FROM tinymire_schema_version"));
+            assertEquals(8, scalar("SELECT version FROM tinymire_schema_version"));
         } finally {
             connection.rollback();
             connection.setAutoCommit(true);

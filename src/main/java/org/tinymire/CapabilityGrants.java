@@ -23,6 +23,9 @@ final class CapabilityGrants {
         if (option.equals("remotelook")) {
             return RemoteLookPolicy.command(connection, actor, principal, argument, authorization);
         }
+        if (List.of("gatecreate", "gaterevoke", "gatelist").contains(option)) {
+            return PolicyGates.command(connection, actor, option, principal, argument, authorization);
+        }
         if (option.equals("policy") || option.equals("policydefault")) {
             return ObjectPolicies.command(connection, actor, option, principal, argument, authorization);
         }

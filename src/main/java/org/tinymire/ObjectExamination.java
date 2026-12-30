@@ -479,6 +479,11 @@ final class ObjectExamination {
         if (type.equals("EXIT")) {
             appendDestinations(connection, object, output, information);
         }
+        List<String> gates = PolicyGates.direct(connection, actor, object, authorization);
+        if (!gates.isEmpty()) {
+            output.add("Direct envprop gate rules (not active yet):");
+            output.addAll(gates);
+        }
         return output;
     }
 

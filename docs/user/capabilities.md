@@ -107,6 +107,80 @@ compatibility mapping remain future work. Changes are recorded in the
 capability audit under `policy:look.remote`; migration creates baseline
 records without reconstructing the prototype's earlier history.
 
+## Environment-property gate rules
+
+These commands store and inspect rules for a future envprop gate. **They do
+not yet change Lua `prop_env` behavior or grant property access.** Do not
+rely on a stored rejection to block a lookup. Existing property-read checks
+continue to apply.
+
+```text
+@capability #gatecreate envprop=<kind> <authority> <consumer> <source> <exact|tree> <path> <effect>
+@capability #gatelist <object>[=<offset>]
+@capability #gaterevoke <rule-id>
+```
+
+Selectors are `*`, `object:<target>`, or `owner:<persona-or-group>`.
+Use single-token targets such as `object:#42` or `owner:me`. An owner
+selector covers that owner and objects currently owned by them; group
+ownership is distinct from membership. `exact` selects one path and `tree`
+selects its component-bounded subtree. Paths are case-insensitive; `/` is
+valid only as a tree. The same kind, authority, selectors, and path/scope
+identify one rule: creating it again changes its effect.
+
+| Kind | Authority | Meaning | Permitted effects |
+| --- | --- | --- | --- |
+| `publish` | `site` | Site opens or closes paths to source-owner publication; both selectors must be `*`. | `allow`, `deny` |
+| `source` | `site` or `source` | Site or source manager approves or rejects a source for a consumer. Source authority requires a non-`*` source. | `allow`, `deny` |
+| `accept` | `site` or `consumer` | Site or consumer manager accepts or rejects a source. Consumer authority requires a non-`*` consumer. | `allow`, `deny`; site may also use `mandatory_allow` |
+
+For example:
+
+```text
+@capability #gatecreate envprop=publish site * * tree /_userenv allow
+@capability #gatecreate envprop=source source * owner:me tree /_userenv/weather allow
+@capability #gatecreate envprop=accept consumer object:me object:#42 tree /_userenv/weather deny
+@capability #gatelist me
+@capability #gaterevoke <rule-id>
+```
+
+Only a grant manager or unquelled wizard manages site rules, including
+mandatory acceptance. A source or consumer controller, or a persona with
+`policy.manage` scoped to that selector, can manage the corresponding
+source- or consumer-authority rule. Managing rules is separate from changing
+properties or granting capabilities. A source-authority `allow` must fit
+entirely within a site `publish` allow and must not overlap a site `publish`
+deny, even at a descendant of a requested tree. The site may later change
+these openings; future lookup must recheck them. Source managers cannot
+approve a path with an `@` component, although `~` components are allowed.
+An allowed tree can contain `@` descendants, which future lookup must not
+authorize merely from that owner rule.
+
+`#gatelist` is available to an object's controller, a scoped policy manager,
+or a grant manager. It lists potentially relevant direct and owner-scoped
+rules and site-wide rules, not an evaluated result or all live defaults.
+`examine` shows up to five directly related rules to a controller. Both
+views hide inaccessible identities and paths; site managers can see all
+details. The returned rule ID is used to revoke a rule; revocation requires
+authority over that rule. Grant managers can inspect changes through the
+capability audit, including `#auditcap policy:envprop` and `#auditobject`.
+
+Changing an object's owner removes positive rules that directly select it,
+including mandatory acceptance, but preserves denials. Changing a group's
+owner also removes positive rules selecting the group or its owned objects;
+denials survive. No-op transfers do nothing. Live defaults and unrelated
+rules may still apply, and a new owner may need to seek new approvals.
+Changes, including transfer-driven revocations, are audited. Warnings during
+ownership changes are not yet implemented.
+
+When these gates are integrated, source eligibility and consumer acceptance
+are intended to be separate: accepting does not make an ineligible source
+eligible, and mandatory acceptance does not change nearest-first resolution.
+The execution principal, not a caller-chosen starting object, will determine
+whose acceptance is used. Scripts normally run as their owner; approved
+invoker-mode execution instead selects the invoker as principal. Review the
+integration's documentation before relying on any of these intended effects.
+
 ### References and command notation
 
 Examples use fictional dbrefs such as `#42`; replace them with objects in

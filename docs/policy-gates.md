@@ -1,10 +1,11 @@
 # Policy gates: shared rules and exploration
 
-**Status:** Design under exploration. The first implementation covers the
-remote-look object setting and object-type defaults only. Environment
-properties, MPI macros, general path-scoped rules, mandatory site rules,
-and cross-owner trust are design cases, not implemented policy gates.
-Existing capability and property-grant behavior is unchanged.
+**Status:** Design under exploration. Remote-look object settings and
+object-type defaults use the shared decision logic. Envprop path-scoped
+publication, source, and acceptance rules can be stored, inspected, audited,
+and revoked, but are **not evaluated by Lua**. MPI macro gates and envprop
+resolution behavior remain design cases. Existing capability and
+property-grant behavior is unchanged.
 
 ## Purpose and boundaries
 
@@ -127,7 +128,7 @@ The shared storage records rules, type defaults and their audit events; the
 specific authorization service defines how each effective value is used.
 The shared gate decision code now evaluates the existing remote-look
 decision and defines the intended envprop acceptance precedence. Envprop
-rules are not yet stored or consulted by Lua.
+rules are stored but are not yet consulted by Lua.
 The first policy is `look.remote`. Its object is the container when deciding
 whether a look is restricted, or the target when looking for its opt-in. The
 same setting's target-side `deny` is not a veto on an allowing container:
@@ -229,7 +230,8 @@ should identify both rules that directly mention an object and indirect
 effects such as owner-scoped rules or defaults. `examine` should show a
 concise section for rules directly involving the object. Both views must
 respect policy visibility and avoid disclosing hidden identities or paths.
-These inspection features are not implemented for envprops yet.
+The first inspection views now expose potentially relevant stored rules;
+they do not evaluate eligibility, acceptance, or defaults.
 
 For an unapproved group-owned source, the intended ownership-based defaults
 also cover objects owned by that group and the group's owning persona.
@@ -237,7 +239,7 @@ Ordinary group members do not gain those defaults merely through membership.
 These defaults remain subject to applicable denies and other authorization;
 they do not grant editing or general property-read access. How an operation
 identifies an object consumer or a persona consumer must be specified without
-letting a caller assert that identity. These envprop rules are not implemented.
+letting a caller assert that identity. These envprop defaults are not implemented.
 
 Registrations may need a different treatment: a member editing a group
 area may want a group registration such as `$parentroom`. Today a member can
@@ -268,9 +270,9 @@ The design must support appropriately scoped source and consumer rules,
 including property paths or subtrees, without letting a caller-chosen start
 object assert its own trust or authority. Specify the trusted consumer
 identity, path matching, ownership-transfer lifecycle, type defaults, and
-administration before implementation. The first object-only rule store
-cannot yet express those selectors. Current Lua behavior is unchanged; MPI
-envprop remains unimplemented.
+administration before lookup integration. The newer envprop store expresses
+these selectors, but does not yet evaluate them. Current Lua behavior is
+unchanged; MPI envprop remains unimplemented.
 
 ### MPI macro execution
 
@@ -282,8 +284,8 @@ overrides allows on that side, including broader site trust, and source
 execution permission need not confer property-read access. These are
 different semantics from an object rule overriding a type default.
 
-The initial object/type store does not represent these selectors or deny
-composition. It must not be presented as an MPI implementation. Model
+The envprop rule store is restricted to that policy and does not implement
+MPI macro decisions or deny composition. It must not be presented as an MPI implementation. Model
 cross-owner transfers, active-expansion rechecks, and candidate skipping
 before choosing how to extend it. Preserve receiver execution authority and
 existing notification and output boundaries.

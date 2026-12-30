@@ -106,6 +106,125 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
+    public void envpropGateManagementRequiresAuthorityAndAnOpenedPath() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        String sourceRule = "source source * object:me tree /_open/~managed allow";
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(explorer, "gatecreate", "envprop", sourceRule));
+        assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(explorer, "gatecreate",
+                "envprop", "publish site * * tree /_open allow"));
+        String siteRule = world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "publish site * * tree /_open allow").getFirst().split(" ")[3];
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(explorer, "gaterevoke", siteRule, ""));
+        assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(explorer, "gatecreate",
+                "envprop", "source source * object:me tree /_openly allow"));
+        world.capabilityCommand(wizard, "gatecreate", "envprop", "publish site * * exact /_exact allow");
+        world.capabilityCommand(explorer, "gatecreate", "envprop",
+                "source source * object:me exact /_EXACT allow");
+        assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(explorer, "gatecreate",
+                "envprop", "source source * object:me tree /_exact allow"));
+        assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(explorer, "gatecreate",
+                "envprop", "source source * object:me tree /_open/@private allow"));
+        assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(explorer, "gatecreate",
+                "envprop", "accept consumer object:me * tree /_open mandatory_allow"));
+        world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "publish site * * exact /_open/blocked deny");
+        assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(explorer, "gatecreate",
+                "envprop", "source source * object:me exact /_open/blocked allow"));
+        assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(explorer, "gatecreate",
+                "envprop", "source source * object:me tree /_open allow"));
+        String created = world.capabilityCommand(explorer, "gatecreate", "envprop", sourceRule).getFirst();
+        String id = created.split(" ")[3];
+        assertTrue(created.contains("not active"));
+        assertTrue(world.capabilityCommand(explorer, "gatecreate", "envprop",
+                "source source * object:me tree /_OPEN/~MANAGED allow").getFirst().contains(id));
+        assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(explorer, "gatecreate",
+                "envprop", "source source * object:#1 exact /_open/weather allow"));
+        world.capabilityCommand(explorer, "gatecreate", "envprop",
+                "accept consumer object:me object:#1 exact /_OPEN/weather deny");
+        world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "accept site object:#" + dbref(explorer) + " * exact /_open/weather mandatory_allow");
+        world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "accept site object:#" + dbref(explorer) + " object:#0 exact /_hiddenpath allow");
+        List<String> listed = world.capabilityCommand(explorer, "gatelist", "me", "");
+        assertTrue(listed.stream().anyMatch(line -> line.contains(id) && line.contains("/_open/~managed")));
+        assertTrue(listed.stream().anyMatch(line -> line.contains("mandatory_allow")));
+        assertTrue(listed.stream().anyMatch(line -> line.contains("object:(hidden)") && line.contains("(hidden)")));
+        assertFalse(listed.stream().anyMatch(line -> line.contains("/_hiddenpath")));
+        List<String> examined = world.examine(explorer, "me", "");
+        assertTrue(examined.stream().anyMatch(line -> line.contains(id)));
+        assertFalse(examined.stream().anyMatch(line -> line.contains("/_hiddenpath")));
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(explorer, "gatelist", "#1", ""));
+        world.capabilityCommand(wizard, "grant", "#" + explorer, "policy.manage object:#1");
+        String delegated = world.capabilityCommand(explorer, "gatecreate", "envprop",
+                "source source * object:#1 exact /_open/weather allow").getFirst().split(" ")[3];
+        assertTrue(world.capabilityCommand(explorer, "gatelist", "#1", "").stream()
+                .anyMatch(line -> line.contains(delegated) && line.contains("(hidden)")));
+        world.capabilityCommand(wizard, "revoke", "#" + explorer, "policy.manage object:#1");
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(explorer, "gaterevoke", delegated, ""));
+        assertThrows(IllegalArgumentException.class,
+                () -> world.capabilityCommand(wizard, "gaterevoke", id, "unexpected"));
+        assertEquals(List.of("Envprop gate rule revoked."),
+                world.capabilityCommand(explorer, "gaterevoke", id, ""));
+        assertTrue(world.capabilityCommand(wizard, "auditobject", "Explorer", "").stream()
+                .anyMatch(line -> line.contains(id) && line.contains("POLICY_GATE")));
+        try (PreparedStatement query = admin.prepareStatement("""
+                SELECT count(*) FROM capability_grant_history
+                WHERE source_kind='POLICY_GATE' AND source_id=? AND event IN ('GRANT', 'REVOKE')
+                """)) {
+            query.setObject(1, UUID.fromString(id));
+            try (ResultSet rows = query.executeQuery()) {
+                rows.next();
+                assertEquals(2, rows.getInt(1));
+            }
+        }
+    }
+
+    @Test
+    public void envpropGateGroupTransferRevokesPositiveRulesButKeepsDenials() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id)
+                VALUES (50, 'GROUP', 'Gate team', '%s');
+                INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=50;
+                INSERT INTO objects (dbref, object_type, name, owner_id)
+                SELECT 51, 'THING', 'Gate object', id FROM objects WHERE dbref=50;
+                INSERT INTO things (object_id, home_id)
+                SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects WHERE dbref=51;
+                """.formatted(explorer));
+        world.capabilityCommand(wizard, "gatecreate", "envprop", "publish site * * tree /_open allow");
+        String ownerRule = world.capabilityCommand(explorer, "gatecreate", "envprop",
+                "source source * owner:#50 tree /_open allow").getFirst().split(" ")[3];
+        world.capabilityCommand(explorer, "gatecreate", "envprop",
+                "accept consumer object:#51 * exact /_open/deny deny");
+        world.capabilityCommand(explorer, "gatecreate", "envprop",
+                "accept consumer object:#51 * exact /_open/allow allow");
+        assertTrue(world.capabilityCommand(explorer, "gatelist", "#51", "").stream()
+                .anyMatch(line -> line.contains(ownerRule)));
+        assertFalse(world.examine(explorer, "#51", "").stream().anyMatch(line -> line.contains(ownerRule)));
+        execute(admin, "UPDATE objects SET owner_id=owner_id WHERE dbref=50");
+        try (Statement query = admin.createStatement();
+             ResultSet rows = query.executeQuery("SELECT count(*) FROM policy_gate_rules WHERE authority<>'SITE'")) {
+            rows.next();
+            assertEquals(3, rows.getInt(1));
+        }
+        execute(admin, "UPDATE objects SET owner_id='" + wizard + "' WHERE dbref=50");
+        try (Statement query = admin.createStatement();
+             ResultSet rows = query.executeQuery("SELECT effect FROM policy_gate_rules WHERE authority<>'SITE'")) {
+            assertTrue(rows.next());
+            assertEquals("deny", rows.getString(1));
+            assertFalse(rows.next());
+        }
+    }
+
+    @Test
     public void describeEvaluatesMpiWithoutGrantingPropertyAccess() throws Exception {
         loadFixture();
         UUID explorer = actor();
@@ -559,15 +678,15 @@ public class DatabaseWorldIntegrationTest {
 
     @Test
     public void startupRejectsMissingAndUnsupportedSchemaVersions() throws Exception {
-        execute(admin, "UPDATE tinymire_schema_version SET version=7");
+        execute(admin, "UPDATE tinymire_schema_version SET version=8");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("Unsupported schema version 7"));
+                .contains("Unsupported schema version 8"));
         execute(admin, "DELETE FROM tinymire_schema_version");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
                 .contains("Missing schema version row"));
         execute(admin, "DROP TABLE tinymire_schema_version");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("Missing schema version; expected version 6"));
+                .contains("Missing schema version; expected version 7"));
     }
 
     @Test
