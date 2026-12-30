@@ -94,6 +94,12 @@ The existing global `print` macro is an output operation, not an object
 information method; its proposed TinyMIRE behavior is discussed under
 [MPI output](mpi.md#returned-output-versus-notifications).
 
+Room-defined obvious exits are another possible method: a room could select
+exit display names and potentially customize their presentation. The
+contract, authorization, formatting, and interaction with legacy success
+messages remain open; see the
+[obvious-exits slice](look-command.md#slice-9-room-defined-obvious-exits).
+
 ## Calling convention and values
 
 **Proposed API direction:** Expose standard methods as named operations on

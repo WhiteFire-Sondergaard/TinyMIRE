@@ -150,7 +150,9 @@ For `s`, a room's lock determines `_/sc` and `_/osc` or `_/fl` and `_/ofl`.
 The other-facing field is prefixed with the viewer's name and sent to others
 in the viewer's current location. This is observable output, not merely a
 field lookup. The program lists no obvious exits: `Obvious Exits` is in its
-TODO, not its rendering path (source lines 38-48, 759-776, 848-888).
+TODO, not its own rendering path (source lines 38-48, 759-776, 848-888).
+That does **not** mean the resulting room display lacks an exit list:
+success-message code can generate one, as described below.
 
 `show-field` uses `parseprop` and, if its evaluated result starts with `@`,
 attempts to resolve a numeric or registered program reference and call an
@@ -159,6 +161,38 @@ invalid or ineligible references differently from a successful call. This is
 legacy MUF behavior, not an available TinyMIRE script binding. The precise
 legacy server and program-library semantics need separate verification
 (source lines 169-216, 611-695).
+
+### Obvious exits through room success messages
+
+The user reports that rooms currently generate obvious-exit lists through
+custom code in `_/sc`, with several formats in use; the common formatter is
+program `#9`. The supplied `/home/wfire/Muck/tap/muf/9.m` identifies itself
+as a room success-message program. Its comments give `@suc here=@9` with
+optional text as an installation example. This is a source study and a user
+report, not a check of deployed room properties or a runtime comparison.
+
+The formatter evaluates and prints optional text first, then examines the
+trigger object's attached exits. It builds a comma-separated list and emits
+it only if at least one entry is selected. `_exitlist_start` and
+`_exitlist_end` are sought via an environment-property helper, with default
+prefix `[Obvious exits: ` and suffix ` ]`. The exact helper semantics depend
+on its library (9.m lines 87-112).
+
+For each exit, the code normally includes a room link or `HOME`, excludes
+other valid links unless the exit's `_visible?` starts with `y`, and excludes
+any candidate whose `_visible?` starts with `n`. Other negative link values
+are excluded before the visibility override is checked. A nonempty
+`_exit_name` supplies the display name; otherwise the first semicolon-separated
+exit name is used (9.m lines 19-24, 37-85). `HOME` is represented by `-3`
+in the separately inspected legacy server's `include/db.h:283`. Link and
+multi-destination behavior should be characterized against the actual
+server before promising exact compatibility.
+
+Because this is called via `_/sc`, it is part of the room's successful
+outcome output, before contents in `cmd-look`; it is not an unconditional
+command-generated list. Rooms may choose different success-message code,
+names, and formatting. The relationship between that existing customization
+and a future object method is a migration and design question.
 
 ### Contents and presence
 
@@ -273,8 +307,9 @@ claim dependencies are implemented before they exist.
   header only when something is visible, using `Carrying:` for personas and
   `Contents:` otherwise.
 - Replace the prototype's `Persona:`, `Room:`, and `Exits:` presentation
-  for explicit and automatic room looks. The legacy program does not show
-  an obvious-exit list; a future exit-list feature is a separate choice.
+  for explicit and automatic room looks. Legacy `cmd-look` does not itself
+  build an obvious-exit list, but room success-message code can; preserve
+  that workflow through the separate obvious-exits slice.
 - Extend the current room-only description boundary deliberately for each
   supported receiver and context. Retain the caller, receiver, authorization
   and ownership rechecks; do not just remove its locality check. Apply
@@ -389,6 +424,37 @@ claim dependencies are implemented before they exist.
   Preserve or report unsupported MUF references and ambiguous details;
   do not silently change their behavior. The importer is not implemented.
 
+### Slice 9: Room-defined obvious exits
+
+- Investigate an object method that lets the room determine which exits are
+  presented and their display names. Preserve room-specific presentation
+  choices, including the ability to vary the overall format, rather than
+  requiring every room to use a single hard-coded list. Method naming,
+  binding, result shape, and whether formatting is returned by the room or
+  delegated to a separate presentation operation are open.
+- Use `#9` as a compatibility input, including its link selection,
+  `_visible?`, `_exit_name`, environment-derived prefix/suffix, optional
+  success text, and empty-list behavior. Other success-message implementations
+  may differ; inventory representative synthetic or otherwise authorized
+  examples before deciding migration rules. Do not equate an exit's
+  advertised name with permission to invoke it or reveal its destination.
+- Coordinate with the basic-lock/outcome slice: legacy listing commonly
+  occurs as successful `_/sc` output, whereas a dedicated method is a
+  possible redesign. Decide when it runs, how its output is ordered with
+  success/failure messages and contents, whether transparent previews invoke
+  it, and how to avoid duplicate lists when migrated success messages already
+  generate one. Preserve custom outcome text and report unsupported
+  executable content rather than silently dropping it.
+- Keep method calling, receiver execution, and each visibility decision
+  separately authorized; do not grant WIZARD-derived authority or expose
+  hidden exit identities or destinations just because a room requests a list.
+  Make the eventual operation available through the same shared boundary
+  for built-in and script commands.
+- Acceptance: room- and HOME-linked exits, other and unlinked exits,
+  visibility overrides, custom names and formats, empty lists, inherited
+  formatting, outcome ordering, custom success output, duplicate suppression,
+  denied visibility, and transparent-preview behavior.
+
 ## Design questions to resolve per slice
 
 - How should TinyMIRE match local targets and detail aliases, especially
@@ -402,6 +468,9 @@ claim dependencies are implemented before they exist.
 - Which remote and transparent-preview requests can invoke descriptions,
   see contents, or send outcome messages? What happens on a mid-look policy
   or ownership change?
+- How should room-defined obvious exits interact with success messages,
+  alternate display formats, link visibility, and existing `#9`-style
+  content without producing duplicate output?
 - How are event handlers selected and authorized; what is delivered if
   rendering, queueing, or an asynchronous handler fails; and what may each
   recipient learn about the viewer?
