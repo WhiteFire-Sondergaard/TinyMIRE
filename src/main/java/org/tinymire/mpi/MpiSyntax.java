@@ -58,6 +58,10 @@ final class MpiSyntax {
 
     /** Port of msg_unparse_macro: {:1} to {:9} become the raw argument text. */
     static String substituteMacroArgs(String macro, List<String> args) {
+        return substituteMacroArgs(macro, args, Integer.MAX_VALUE);
+    }
+
+    static String substituteMacroArgs(String macro, List<String> args, int maxLength) {
         StringBuilder out = new StringBuilder();
         int pos = 0;
         while (pos < macro.length()) {
@@ -76,6 +80,7 @@ final class MpiSyntax {
                 out.append(ch);
                 pos++;
             }
+            if (out.length() > maxLength) throw new IllegalArgumentException("Macro expansion limit exceeded.");
         }
         return out.toString();
     }

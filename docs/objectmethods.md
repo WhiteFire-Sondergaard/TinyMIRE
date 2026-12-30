@@ -167,22 +167,82 @@ follows:
    current-room restriction prevents it from authorizing remote descriptions.
 3. The implementation snapshots the description and its receiver owner's
    identity, then runs the bounded evaluator. It rechecks call authorization,
-   requester-name access if used, and the receiver's ownership generation
-   before returning. In-game changes coordinate with those checks. A transfer
-   away and back still invalidates the call.
+   requester-name access if used, property-read permissions, and the receiver's
+   ownership generation before returning. In-game changes coordinate with
+   those checks. A transfer away and back still invalidates the call.
 4. `look` renders the result using its existing output handling. Missing means
    no description, and an empty string remains present. Errors and limit
    failures discard buffered output and do not fall back to raw text.
 
 The evaluator permits `{print}`, `{name:me}`, `{name:this}`, `{ref:me}`,
-`{ref:this}`, and these pure functions: `add`, `subt`, `mult`, `div`, `mod`,
-`abs`, `sign`, `eq`, `ne`, `gt`, `lt`, `ge`, `le`, `not`, `and`, `or`, `xor`,
-`if`, `lit`, and `nl`. Only `me` and `this` are accepted identity targets.
+`{ref:this}`, and the implemented internal arithmetic, comparisons, text,
+list, variable, local-function, control-flow, random, and clock functions.
+Only `me` and `this` are accepted identity targets.
+The available internal names are:
+
+| Category | Functions |
+|---|---|
+| Arithmetic and random | `add`, `subt`, `mult`, `div`, `mod`, `abs`, `sign`, `min`, `max`, `isnum`, `dist`, `dice`, `lrand` |
+| Logic and control | `eq`, `ne`, `gt`, `lt`, `ge`, `le`, `not`, `and`, `or`, `xor`, `if`, `default`, `lit`, `eval`, `null` |
+| Variables and iteration | `v`, `with`, `set`, `inc`, `dec`, `func`, `while`, `for`, `foreach`, `filter`, `parse` |
+| Text and lists | `strlen`, `midstr`, `instr`, `subst`, `strip`, `tolower`, `toupper`, `right`, `left`, `center`, `mklist`, `count`, `sublist`, `lmember`, `nl` |
+| Clock | `secs`, `time`, `date` |
+
 `{print}` accumulates output in order and prefixes the final result:
 `A{print:B}C{print:D}E` produces `BDACE`. Source and combined output are
-limited to 4095 UTF-8 bytes, recursion to 26 levels, and calls to 2048.
-Limits fail explicitly; this synchronous slice has no separate wall-clock
-timeout or cancellation API.
+limited to 4095 UTF-8 bytes, recursion to 26 levels, function and local-function
+calls to 2048, and property probes to 2048. Property inheritance is limited
+to 256 objects and lists to 512 entries. Limits fail explicitly; this
+synchronous slice has no separate wall-clock timeout or cancellation API.
+Limits apply together, so a list requiring many inherited probes can exhaust
+the property budget before reaching 512 entries.
+
+Property reads use `{prop:path[,object]}` (inherited) or
+`{prop!:path[,object]}` (strict). The default object is the receiver;
+explicit targets support `this`, `me`, `here`, dbrefs, and the existing
+object matcher. The receiver owner's ordinary permissions and grants to
+either that principal or the receiver apply, without WIZARD authority or an
+invoker-specific script grant. USER accounts are not targets. Every attempted
+property read is authorized, including missing paths and inherited holders.
+Denial on the starting object aborts; inaccessible ancestors are skipped
+without inspecting whether the property exists. Empty inherited values are
+skipped, while strict reads return an empty string for a missing value.
+Authorization is checked again before returning; property values themselves
+are not snapshotted across reads.
+
+`{list:path[,object]}` joins lines with carriage returns, and `{concat:...}`
+joins them as prose. A native ARRAY at the inherited root takes precedence,
+including an empty ARRAY. Otherwise counts are tried as `path#`, then `path/#`;
+for each position, `path#/N`, `path/N`, and `pathN` are tried in that order.
+Counted gaps become empty lines; an uncounted list stops at its first empty or
+missing item. Mixed formats are resolved per position. A missing list returns
+empty text. This precedence differs from the Lua editor's format detection.
+Descriptions render carriage-return-separated lines separately over Telnet.
+
+Reads convert strings, integers, floats, booleans (`1`/`0`), and references
+(current non-USER dbrefs) to text. Unlike legacy scalar conversion, numeric
+zero remains `0`. ARRAY elements may be strings, numbers, booleans, or
+reserved `#UUID` references, joined with carriage returns. Nested structures,
+null elements, dictionaries, and unavailable references fail. A list or
+ordinary property read returns data without parsing it. `{eval:{list:...}}`
+explicitly parses the selected content under the same authority and limits;
+`{index:path}` and `{index!:path}` read a property naming another property
+and, matching legacy semantics, automatically parse the second value.
+Only evaluate content whose writers are trusted with that authority.
+
+For example, in a room you control:
+
+```text
+@set here=/_wearing:coat
+@set here=/_descs/clothing/coat/1:A warm coat.
+@set here=/_descs/clothing/coat/2:It has {add:2,3} buttons.
+@set here=/_/de:{eval:{list:_descs/clothing/{prop:_wearing}/}}
+look
+```
+
+The same expression can read a native ARRAY at `/_descs/clothing/coat`
+instead. The current method only describes the room; these commands do not
+enable descriptions of personas or things.
 
 The server retains the initiator, requester, receiver, and pinned room-owner
 principal; it never grants WIZARD-derived authority. Requester-name access
@@ -192,8 +252,8 @@ An opt-out removes only the relationship permission, not independently
 authorized identity access. In this room-only slice the requester is local
 to the receiver, so ordinary local identity access may still permit the name.
 
-Property macros, general property operations, notifications, nested methods,
-guest-language method calls, and general script execution are unavailable.
+Property macros, property writes, other property operations, notifications,
+nested methods, guest-language method calls, and general script execution are unavailable.
 Unsupported functions fail without evaluating their arguments or invoking the
 legacy test-world permissions. No Lua `object:describe()` entry point exists.
 

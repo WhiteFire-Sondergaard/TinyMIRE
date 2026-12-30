@@ -75,7 +75,7 @@ final class ControlFunctions {
         for (int index = 1; index < args.size() - 1; index++) {
             String parameter = mpi.parseArg(ctx, args.get(index), "FUNC", "variable name argument");
             String shortened = parameter.substring(0, Math.min(parameter.length(), Invocation.MAX_NAME_LENGTH));
-            body = truncate("{with:" + shortened + ",{:" + index + "}," + body + "}");
+            body = mpi.boundedResult("{with:" + shortened + ",{:" + index + "}," + body + "}", ctx);
         }
         mpi.defineFunction(ctx, name, body);
         return "";
@@ -174,6 +174,17 @@ final class ControlFunctions {
             checkIterations(mpi, ctx, "FILTER", done);
         }
         mpi.popVariable();
+        if (mpi.isDescription()) {
+            StringBuilder output = new StringBuilder();
+            boolean first = true;
+            for (String item : kept) {
+                if (!first) output.append(outputSeparator);
+                output.append(item);
+                mpi.boundedResult(output.toString(), ctx);
+                first = false;
+            }
+            return output.toString();
+        }
         return truncate(String.join(outputSeparator, kept));
     }
 
@@ -185,13 +196,14 @@ final class ControlFunctions {
         for (String item : loop.items()) {
             mpi.trySetVariable(loop.variable(), item);
             String value = mpi.parseArg(ctx, args.get(2), "PARSE", "arg 3");
-            if (out.length() + value.length() + outputSeparator.length() > BUFFER_LEN - 3) {
+            if (!mpi.isDescription() && out.length() + value.length() + outputSeparator.length() > BUFFER_LEN - 3) {
                 break;
             }
             if (!out.isEmpty()) {
                 out.append(outputSeparator);
             }
             out.append(value);
+            if (mpi.isDescription()) mpi.boundedResult(out.toString(), ctx);
             done++;
             checkIterations(mpi, ctx, "PARSE", done);
         }

@@ -45,11 +45,22 @@ final class ObjectMethods {
         });
         Frame frame = start.frame();
         NameUse nameUse = new NameUse();
+        DescriptionProperties properties = new DescriptionProperties(connection, authorization,
+                frame.principal(), frame.requester(), frame.receiver());
         Optional<String> result;
         try {
             result = start.source().map(source -> DescriptionMpi.evaluate(source, (operation, target) -> {
                 try {
                     return coordinated(() -> identity(frame, operation, target, nameUse));
+                } catch (SQLException e) {
+                    throw new DatabaseFailure(e);
+                }
+            }, (operation, path, target) -> {
+                try {
+                    return coordinated(() -> {
+                        authorize(frame.requester(), frame.receiver(), frame);
+                        return properties.read(operation, path, target);
+                    });
                 } catch (SQLException e) {
                     throw new DatabaseFailure(e);
                 }
@@ -62,6 +73,7 @@ final class ObjectMethods {
             if (nameUse.requester && !canReadRequesterName(frame)) {
                 throw new IllegalArgumentException("Requester name access was revoked.");
             }
+            properties.recheck();
             return null;
         });
         return result;

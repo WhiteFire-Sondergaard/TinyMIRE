@@ -30,8 +30,14 @@ final class Invocation {
     private static final String VARIABLE_FUNCTION = "SUBLIST";
     private static final Set<String> DESCRIPTION_FUNCTIONS = Set.of(
             "ADD", "SUBT", "MULT", "DIV", "MOD", "ABS", "SIGN",
+            "MIN", "MAX", "ISNUM", "DIST", "DICE",
             "EQ", "NE", "GT", "LT", "GE", "LE", "NOT", "AND", "OR", "XOR",
-            "IF", "LIT", "NL", "NAME", "REF", "PRINT");
+            "IF", "DEFAULT", "LIT", "EVAL", "NL", "NULL",
+            "V", "WITH", "SET", "INC", "DEC", "FUNC", "WHILE", "FOR", "FOREACH", "FILTER", "PARSE",
+            "STRLEN", "MIDSTR", "INSTR", "SUBST", "STRIP", "TOLOWER", "TOUPPER",
+            "RIGHT", "LEFT", "CENTER", "MKLIST", "COUNT", "SUBLIST", "LRAND", "LMEMBER",
+            "SECS", "TIME", "DATE",
+            "PROP", "PROP!", "INDEX", "INDEX!", "LIST", "CONCAT", "NAME", "REF", "PRINT");
 
     private static final class Variable {
         final String name;
@@ -60,17 +66,20 @@ final class Invocation {
     private final List<UserFunction> userFunctions = new ArrayList<>();
     private final List<Notification> notifications = new ArrayList<>();
     private final DescriptionMpi.Identity descriptionIdentity;
+    private final DescriptionMpi.Property descriptionProperty;
     private final StringBuilder printed = new StringBuilder();
     private int recursion;
     private int instructions;
 
     Invocation(MpiEngine engine, MpiRequest request) {
-        this(engine, request, null);
+        this(engine, request, null, null);
     }
 
-    Invocation(MpiEngine engine, MpiRequest request, DescriptionMpi.Identity descriptionIdentity) {
+    Invocation(MpiEngine engine, MpiRequest request, DescriptionMpi.Identity descriptionIdentity,
+            DescriptionMpi.Property descriptionProperty) {
         this.engine = engine;
         this.descriptionIdentity = descriptionIdentity;
+        this.descriptionProperty = descriptionProperty;
         defineVariable("how", request.how());
         defineVariable("cmd", request.cmd());
         defineVariable("arg", request.arg());
@@ -135,6 +144,14 @@ final class Invocation {
     /** C RANDOM(): a non-negative 31-bit integer. */
     int randomNumber() {
         return engine.random().nextInt() >>> 1;
+    }
+
+    boolean isDescription() {
+        return descriptionIdentity != null;
+    }
+
+    String boundedResult(String text, Context ctx) {
+        return truncate(checked(text, ctx));
     }
 
     /** The current time in the clock's zone, which is the server's local time. */
@@ -270,8 +287,7 @@ final class Invocation {
             out.append(callBuiltin(name, cursor, nameEnd, ctx));
             return;
         }
-        Optional<String> macro = name.isEmpty() || descriptionIdentity != null
-                ? Optional.empty() : findMacro(name, ctx);
+        Optional<String> macro = name.isEmpty() ? Optional.empty() : findMacro(name, ctx);
         if (macro.isEmpty()) {
             throw abort(ctx, name, "Unrecognized function.");
         }
@@ -317,6 +333,12 @@ final class Invocation {
         } else if (descriptionIdentity != null && (key.equals("NAME") || key.equals("REF"))) {
             spec = new FunctionSpec(key, (mpi, context, args) ->
                     descriptionIdentity.resolve(key, args.getFirst()), true, false, true, 1, 1);
+        } else if (descriptionIdentity != null
+                && (key.equals("PROP") || key.equals("PROP!") || key.equals("INDEX") || key.equals("INDEX!")
+                    || key.equals("LIST") || key.equals("CONCAT"))) {
+            spec = new FunctionSpec(key, (mpi, context, args) ->
+                    descriptionProperty.read(key, args.getFirst(), args.size() > 1 ? args.get(1) : "this"),
+                    true, key.equals("INDEX") || key.equals("INDEX!"), true, 1, 2);
         } else {
             spec = functions().get(key);
         }
@@ -378,6 +400,7 @@ final class Invocation {
                 return Optional.of(function.body());
             }
         }
+        if (descriptionIdentity != null) return Optional.empty();
         String property = "_msgmacs/" + name;
         for (int holder : List.of(objects().owner(ctx.trigger()), ctx.trigger(), 0)) {
             if (objects().exists(holder)) {
@@ -392,6 +415,9 @@ final class Invocation {
 
     /** Splices the expanded macro in place of the call; parsing resumes at its start. */
     private void expandMacro(String macro, Cursor cursor, int nameEnd, Context ctx, String name) {
+        if (descriptionIdentity != null && ++instructions > engine.maxCommands()) {
+            throw abort(ctx, name, "Instruction limit exceeded.");
+        }
         String buf = cursor.buf;
         List<String> args;
         int restStart;
@@ -405,8 +431,14 @@ final class Invocation {
             restStart = split.closingBrace() + 1;
         }
         int resume = nameEnd + 1;
-        String expansion = MpiSyntax.substituteMacroArgs(macro, args);
-        cursor.buf = truncate(buf.substring(0, resume) + expansion + buf.substring(restStart));
+        String expansion;
+        try {
+            expansion = MpiSyntax.substituteMacroArgs(macro, args,
+                    descriptionIdentity == null ? Integer.MAX_VALUE : BUFFER_LEN - 1);
+        } catch (IllegalArgumentException e) {
+            throw abort(ctx, name, "Output limit exceeded.");
+        }
+        cursor.buf = boundedResult(buf.substring(0, resume) + expansion + buf.substring(restStart), ctx);
         cursor.pos = resume - 1;
     }
 

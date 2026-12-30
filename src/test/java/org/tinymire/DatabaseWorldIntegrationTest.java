@@ -163,6 +163,187 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
+    public void descriptionReadsAndEvaluatesLegacyAndNativePropertyLists() throws Exception {
+        loadFixture();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                UPDATE object_properties SET prop_text=
+                    '{eval:{list:_descs/clothing/{prop:_wearing}/}}|{list:_descs/accessory/ring/}|{list:_flat}|{eval:{list:_native}}'
+                WHERE object_id='%s' AND lower(prop_path)='/_/de';
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ('%s', '/_wearing', 'STRING', 'coat'),
+                    ('%s', '/_descs/clothing/coat/1', 'STRING', '{toupper:blue}'),
+                    ('%s', '/_descs/clothing/coat/2', 'STRING', 'A coat.'),
+                    ('%s', '/_descs/clothing/coat/#', 'STRING', '2'),
+                    ('%s', '/_descs/accessory/ring#/1', 'STRING', 'silver'),
+                    ('%s', '/_descs/accessory/ring#/3', 'STRING', 'ring'),
+                    ('%s', '/_descs/accessory/ring#', 'STRING', '3'),
+                    ('%s', '/_flat1', 'STRING', 'flat one'),
+                    ('%s', '/_flat2', 'STRING', 'flat two'),
+                    ('%s', '/_pointer', 'STRING', '_fragment'),
+                    ('%s', '/_fragment', 'STRING', '{add:3,4}');
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
+                    VALUES ('%s', '/_native', 'ARRAY', '["native", "{add:2,3}", ""]');
+                """.formatted(room, room, room, room, room, room, room, room, room, room, room, room, room));
+        assertEquals("BLUE\rA coat.|silver\r\rring|flat one\rflat two|native\r5\r",
+                world.look(actor()).description());
+        execute(admin, "UPDATE object_properties SET prop_text='{index!:_pointer}' WHERE object_id='"
+                + room + "' AND lower(prop_path)='/_/de'");
+        assertEquals("7", world.look(actor()).description());
+        execute(admin, "UPDATE object_properties SET prop_text='{concat:_flat}' WHERE object_id='"
+                + room + "' AND lower(prop_path)='/_/de'");
+        assertEquals("flat one flat two", world.look(actor()).description());
+    }
+
+    @Test
+    public void descriptionPropertyReadsUseMatchingInheritanceAndNonWizardAuthority() throws Exception {
+        loadFixture();
+        UUID room = objectId("Start/Limbo");
+        UUID explorer = actor();
+        UUID wizard = objectId("Wizard");
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ((SELECT id FROM objects WHERE dbref=0), '/weather', 'STRING', 'rain'),
+                    ('%s', '/public', 'STRING', 'available'),
+                    ('%s', '/_secret', 'STRING', 'private'),
+                    ('%s', '/@hidden', 'STRING', 'hidden');
+                UPDATE object_properties SET prop_text='{prop:weather}|{prop!:weather}|{prop!:public,me}|{prop!:public,#%d}'
+                WHERE object_id='%s' AND lower(prop_path)='/_/de';
+                """.formatted(explorer, explorer, room, dbref(explorer), room));
+        assertEquals("rain||available|available", world.look(explorer).description());
+        execute(admin, "UPDATE object_properties SET prop_text='{prop!:_secret,me}' WHERE object_id='"
+                + room + "' AND lower(prop_path)='/_/de'");
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer))
+                .getMessage().contains("denied"));
+        execute(admin, """
+                INSERT INTO property_access_grants (target_id, recipient_id, operation, prop_path, subtree,
+                    restricted, granted_by) VALUES ('%s', '%s', 'READ', '/_secret', false, false, '%s')
+                """.formatted(explorer, room, wizard));
+        assertEquals("private", world.look(explorer).description());
+        execute(admin, "UPDATE object_properties SET prop_text='{prop!:@hidden,this}' WHERE object_id='"
+                + room + "' AND lower(prop_path)='/_/de'");
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer))
+                .getMessage().contains("denied"));
+        execute(admin, """
+                INSERT INTO property_access_grants (target_id, recipient_id, operation, prop_path, subtree,
+                    restricted, granted_by) VALUES ('%s', '%s', 'READ', '/@hidden', false, true, '%s')
+                """.formatted(room, room, wizard));
+        assertEquals("hidden", world.look(explorer).description());
+        execute(admin, "UPDATE object_properties SET prop_text='{prop!:public,#999999999999}' WHERE object_id='"
+                + room + "' AND lower(prop_path)='/_/de'");
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer))
+                .getMessage().contains("matched"));
+    }
+
+    @Test
+    public void descriptionRechecksPropertyAccessBeforeReturning() throws Exception {
+        loadFixture();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                    VALUES ('%s', '/public', 'STRING', 'visible');
+                UPDATE object_properties SET prop_text='{prop!:public}' WHERE object_id='%s'
+                    AND lower(prop_path)='/_/de'
+                """.formatted(room, room));
+        DatabaseAuthorization delegate = new DatabaseAuthorization();
+        AtomicInteger checks = new AtomicInteger();
+        WorldAuthorization policy = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID actor, UUID target, String action) {
+                return delegate.allows(actor, target, action);
+            }
+
+            @Override
+            public boolean allows(Connection connection, UUID actor, UUID target, String action) throws SQLException {
+                return delegate.allows(connection, actor, target, action);
+            }
+
+            @Override
+            public WorldAuthorization forScript(boolean wizardAuthority) {
+                assertFalse(wizardAuthority);
+                return new WorldAuthorization() {
+                    @Override
+                    public boolean allows(UUID actor, UUID target, String action) {
+                        return false;
+                    }
+
+                    @Override
+                    public boolean allowsProperty(Connection connection, UUID actor, UUID target, String path,
+                            String action) throws SQLException {
+                        return checks.incrementAndGet() == 1
+                                && delegate.forScript(false).allowsProperty(connection, actor, target, path, action);
+                    }
+                };
+            }
+        };
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> new ObjectMethods(admin, policy).describe(actor(), room)).getMessage().contains("revoked"));
+        assertEquals(2, checks.get());
+    }
+
+    @Test
+    public void descriptionListSkipsUnauthorizedAncestorProperties() throws Exception {
+        loadFixture();
+        UUID room = objectId("Start/Limbo");
+        UUID explorer = actor();
+        execute(admin, """
+                UPDATE objects SET owner_id='%s' WHERE id='%s';
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ('%s', '/_ownedlist/1', 'STRING', 'own'),
+                    ((SELECT id FROM objects WHERE dbref=0), '/_other', 'STRING', 'private');
+                UPDATE object_properties SET prop_text='{list:_ownedlist}|{prop:_other}|{prop:_missing}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(explorer, room, room, room));
+        assertEquals("own||", world.look(explorer).description());
+    }
+
+    @Test
+    public void descriptionPropertyValuesConvertSafelyAndEnforceListLimits() throws Exception {
+        loadFixture();
+        UUID room = objectId("Start/Limbo");
+        UUID explorer = actor();
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_integer)
+                    VALUES ('%s', '/number', 'INTEGER', 0);
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_boolean)
+                    VALUES ('%s', '/bool', 'BOOLEAN', false);
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_reference_id)
+                    VALUES ('%s', '/reference', 'REFERENCE', '%s');
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
+                    VALUES ('%s', '/native', 'ARRAY', jsonb_build_array('hello', 0, true, false, '#%s'));
+                UPDATE object_properties SET prop_text='{prop!:number}|{prop!:bool}|{prop!:reference}|{list:native}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room, room, room, explorer, room, explorer, room));
+        String ref = "#" + dbref(explorer);
+        assertEquals("0|0|" + ref + "|hello\r0\r1\r0\r" + ref, world.look(explorer).description());
+
+        execute(admin, """
+                UPDATE object_properties SET prop_json='["okay", null]'::jsonb
+                WHERE object_id='%s' AND prop_path='/native'
+                """.formatted(room));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer))
+                .getMessage().contains("nested or null"));
+        execute(admin, """
+                UPDATE object_properties SET prop_json=(SELECT jsonb_agg('x'::text) FROM generate_series(1, 512))
+                WHERE object_id='%s' AND prop_path='/native';
+                UPDATE object_properties SET prop_text='{list:native}'
+                WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room, room));
+        assertEquals("x\r".repeat(511) + "x", world.look(explorer).description());
+        execute(admin, """
+                UPDATE object_properties SET prop_json=(SELECT jsonb_agg('x'::text) FROM generate_series(1, 513))
+                WHERE object_id='%s' AND prop_path='/native'
+                """.formatted(room));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer))
+                .getMessage().contains("list limit"));
+        execute(admin, """
+                UPDATE object_properties SET prop_json='[]'::jsonb WHERE object_id='%s' AND prop_path='/native';
+                UPDATE object_properties SET prop_text='{list:native}' WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room, room));
+        assertEquals("", world.look(explorer).description());
+    }
+
+    @Test
     public void descriptionIdentityNeverRequestsWizardAuthority() throws Exception {
         loadFixture();
         UUID explorer = actor();
@@ -4650,6 +4831,10 @@ public class DatabaseWorldIntegrationTest {
             assertTrue(command(client, "@capability #objectlist #5").contains("link.destination"));
             assertTrue(command(client, "@capability #objectrevoke #5=link.destination Explorer")
                     .contains("Object policy revoked."));
+            assertTrue(command(client, "@set here=/desc/1:First").contains("Property set."));
+            assertTrue(command(client, "@set here=/desc/2:Second").contains("Property set."));
+            assertTrue(command(client, "@set here=/_/de:{eval:{list:desc/}}").contains("Property set."));
+            assertTrue(command(client, "look").contains("First\r\nSecond\r\n"));
         } finally {
             server.close();
             serverThread.join(3000);

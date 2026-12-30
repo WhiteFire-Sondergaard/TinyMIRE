@@ -21,6 +21,31 @@ public class DescriptionMpiTest {
     }
 
     @Test
+    public void evaluatesInternalFunctionsAndExplicitlyEvaluatesPropertyText() {
+        DescriptionMpi.Property properties = (operation, path, target) -> switch (path) {
+            case "_wearing" -> "coat";
+            case "_descs/coat/" -> "{toupper:warm}\r{add:2,3}";
+            default -> throw new AssertionError(path);
+        };
+        assertEquals("{toupper:warm}\r{add:2,3}",
+                DescriptionMpi.evaluate("{list:_descs/{prop:_wearing}/}", DescriptionMpiTest::identity, properties));
+        assertEquals("WARM\r5",
+                DescriptionMpi.evaluate("{eval:{list:_descs/{prop:_wearing}/}}",
+                        DescriptionMpiTest::identity, properties));
+        assertEquals("GREEN 3",
+                DescriptionMpi.evaluate("{with:x,green,{toupper:{&x}} {max:2,3}}", DescriptionMpiTest::identity));
+        assertEquals("hello ADA",
+                DescriptionMpi.evaluate("{func:greet,n,hello {toupper:{&n}}}{greet:Ada}",
+                        DescriptionMpiTest::identity));
+        assertEquals("3", DescriptionMpi.evaluate("{for:i,1,3,1,{&i}}", DescriptionMpiTest::identity));
+        assertThrows(IllegalArgumentException.class,
+                () -> DescriptionMpi.evaluate("{func:again,{again}}{again}", DescriptionMpiTest::identity));
+        assertThrows(IllegalArgumentException.class,
+                () -> DescriptionMpi.evaluate("{eval:{list:_descs/{prop:_wearing}/}}",
+                        DescriptionMpiTest::identity, (op, path, target) -> "{store:x,y}"));
+    }
+
+    @Test
     public void rejectsUnavailableFunctionsWithoutEvaluatingArguments() {
         int[] calls = {0};
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,

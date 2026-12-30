@@ -162,8 +162,8 @@ other languages; an opt-in Lua runtime is available for experiments. MPI
 remains relevant for existing descriptions and related content; JavaScript and MPI
 are intended to share server-managed execution contexts and may call each
 other. Experimental JavaScript and Lua runtimes are available through
-single-script exits; MPI world access is not
-connected to the live world. The schema's MUF language tag is only a
+single-script exits; restricted description MPI has authorized property reads,
+but no general live-world adapter. The schema's MUF language tag is only a
 representation, not an undertaking to execute legacy MUF.
 
 ### Legacy property lists
@@ -198,8 +198,8 @@ properties are not atomic.
 
 The experimental [Lua property-list library](user/lua.md#property-lists)
 reads several formats and writes ARRAYs by default, with important limitations.
-MPI property-list functions will also need legacy support during migration;
-see [MPI research](mpi.md#properties-and-property-lists). Neither the importer
+Description MPI reads these formats and native ARRAYs; see
+[MPI research](mpi.md#properties-and-property-lists). Neither the importer
 nor general live-world MPI property-list execution is implemented.
 
 ## Descriptions and MPI migration

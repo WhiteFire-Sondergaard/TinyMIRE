@@ -52,7 +52,17 @@ final class TextFunctions {
 
     private static String subst(Invocation mpi, Context ctx, List<String> args) {
         String old = args.get(1);
-        return old.isEmpty() ? args.get(0) : args.get(0).replace(old, args.get(2));
+        if (old.isEmpty()) return args.get(0);
+        if (mpi.isDescription() && args.get(2).length() > old.length()) {
+            long length = args.get(0).length();
+            int position = 0;
+            while ((position = args.get(0).indexOf(old, position)) >= 0) {
+                length += args.get(2).length() - old.length();
+                if (length >= BUFFER_LEN) throw mpi.abort(ctx, "SUBST", "Output limit exceeded.");
+                position += old.length();
+            }
+        }
+        return args.get(0).replace(old, args.get(2));
     }
 
     /** The arguments shared by {left}, {right} and {center}: text, width and fill. */

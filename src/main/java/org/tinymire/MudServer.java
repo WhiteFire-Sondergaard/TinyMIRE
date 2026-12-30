@@ -718,7 +718,9 @@ final class MudServer implements Closeable {
             player.sendLine("Persona: " + safeText(room.persona()));
             player.sendLine("Room: " + safeText(room.name()));
             if (room.description() != null) {
-                player.sendLine(safeText(room.description()));
+                for (String line : room.description().split("\\r\\n|\\r|\\n", -1)) {
+                    player.sendLine(safeText(line));
+                }
             }
             List<String> exits = new ArrayList<>();
             for (String exit : room.exits()) {

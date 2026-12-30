@@ -728,8 +728,10 @@ to active personas; nested delegation is not implemented. See
 receiver to that persona's current room, and checks the existing `look` policy
 before reading `/_/de`. This intentional disclosure does not grant direct
 property access. A restricted MPI evaluator uses the receiver owner's
-ordinary identity without wizard-derived authority; it exposes only selected
-pure functions, buffered output, and requester/receiver identity. The `look`
+ordinary identity without wizard-derived authority; it exposes selected
+internal functions, buffered output, requester/receiver identity, and
+authorized property reads. Property decisions include grants to the receiver,
+and are rechecked before output is returned. The `look`
 policy remains permissive; there is no general method-call grant model yet.
 See [object methods](objectmethods.md#implemented-first-slice-room-describe)
 for the contract and next steps.

@@ -20,8 +20,9 @@ The upstream MIT notice is preserved in
 The `org.tinymire.mpi` package includes the parser, function registry, common
 legacy functions, request/result types, dbref-facing interfaces, and an
 in-memory legacy emulator for tests. A separate restricted invocation evaluates
-current-room `/_/de` with pure functions, buffered `{print}`, and `me`/`this`
-identity access. It does not use the emulator's world or permissions. See
+current-room `/_/de` with internal functions, buffered `{print}`, `me`/`this`
+identity access, and authorized read-only property access. It does not use
+the emulator's world or permissions. See
 [room describe](objectmethods.md#implemented-first-slice-room-describe) for
 the allowlist and limits. General MPI world adapters are not implemented.
 
@@ -273,13 +274,11 @@ Counted lists may have gaps. See
 [legacy property lists](design.md#legacy-property-lists) for examples and
 concurrency considerations.
 
-**Migration direction:** when MPI is implemented, property-list functions
-should support these legacy representations as well as native ARRAY lists
-during the transition. No live-world MPI runtime or shared property-list reader
-exists yet. Exact precedence for mixed formats, conflicting counts, missing lines,
-permissions, inheritance, and each function's joining and evaluation semantics
-need explicit decisions and compatibility fixtures; do not assume the Lua
-library's choices define MPI behavior.
+**Current description slice:** `list` and `concat` read native ARRAYs or the
+legacy numbered formats, with authorized inheritance. `prop`, `prop!`, `index`
+and `index!` are available as well. See the [description contract](objectmethods.md#implemented-first-slice-room-describe)
+for exact precedence, conversion, limits, and evaluation behavior. This is
+not a general MPI world adapter or a shared property-list reader.
 
 ### World objects, identity, and permissions
 

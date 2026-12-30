@@ -161,6 +161,12 @@ final class DatabaseAuthorization implements WorldAuthorization {
         return allowsProperty(connection, actor, script, invoker, target, path, action);
     }
 
+    @Override
+    public boolean allowsMethodProperty(Connection connection, UUID actor, UUID receiver, UUID target,
+            String path, String action) throws SQLException {
+        return allowsProperty(connection, actor, receiver, null, target, path, action);
+    }
+
     private boolean allowsProperty(Connection connection, UUID actor, UUID script, UUID invoker, UUID target,
             String path, String action) throws SQLException {
         Facts facts = facts(connection, actor, target, "");

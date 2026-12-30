@@ -29,6 +29,11 @@ interface WorldAuthorization {
         return allowsProperty(connection, actor, target, path, action);
     }
 
+    default boolean allowsMethodProperty(Connection connection, UUID actor, UUID receiver, UUID target,
+            String path, String action) throws SQLException {
+        return allowsProperty(connection, actor, target, path, action);
+    }
+
     default boolean allowsBaseProperty(Connection connection, UUID actor, UUID target, String path, String action)
             throws SQLException {
         return allowsProperty(connection, actor, target, path, action);
