@@ -122,6 +122,10 @@ To select a different persona, disconnect and reconnect.
 look
 look [at] <local-object>
 look [at] <room-detail>
+look [at] <detail> on <container>
+look [at] <detail> in <container>
+look [at] <detail>=<container>
+look [at] <persona>'s <detail>
 look here
 look me
 lookat <local-object>
@@ -159,6 +163,31 @@ Only direct entries are details; slashes in detail names and reference,
 registration, or `*player` syntax do not select a detail. A detail displays
 its description without the room name or contents.
 
+Details can also be selected on a local persona or thing, including one
+carried by the viewer, or explicitly on `here`. For example:
+
+```text
+@set me=/_details/eyes;gaze:Bright green eyes.
+look at Explorer's eyes
+look eyes on Explorer
+```
+
+The whole argument is matched as a local object or room detail first. Only
+if neither matches are `on`, `in`, `=`, and persona possessives interpreted
+as separators; multiple valid parses are ambiguous. A maximum of 64
+separators is accepted. Unmarked `look at <persona> <detail>` is not yet
+supported. A detail on an explicit container does not search that container's
+contents.
+
+The [remote-look policy](user/capabilities.md#remote-look-policy-prototype)
+applies to details on local personas and things. With no applicable rule or
+type default, **their details are visible by default** to an otherwise
+authorized local viewer. A controller can set
+`@capability #remotelook me=deny` to deny such looks on their persona;
+controllers and unquelled wizards bypass the denial. This setting covers
+all details on the object, not individual names. Current-room details,
+including `on here`, use ordinary room-look authorization instead.
+
 The room display contains its name, description, and visible contents.
 Ordinary objects show their description without a name prefix; if no
 description is present, they show `You see nothing special.` An explicitly
@@ -172,11 +201,12 @@ Connection and movement use the same room presentation.
 The internal
 [`describe` method](objectmethods.md#implemented-first-slice-local-describe)
 checks the local request and evaluates the `STRING` property `/_/de`, or the
-matched room detail, using restricted MPI. This does not grant direct property
+matched detail, using restricted MPI. This does not grant direct property
 access. A missing description is omitted by the method; a non-`STRING`
 description or MPI failure is an error. Empty detail strings display as empty
-text. General MPI world operations and scripts are not executed. Details on
-other objects, looking inside containers, and look events are not implemented.
+text. General MPI world operations and scripts are not executed. Looking at
+objects inside containers, remote descriptions, and look events are not
+implemented.
 
 ## `home`
 
@@ -974,8 +1004,9 @@ group). Each capability supports only its catalogued scopes. Zone scopes
 are not supported.
 
 `#remotelook` manages the separate
-[remote-look policy prototype](user/capabilities.md#remote-look-policy-prototype);
-it does not yet enable looking at objects.
+[remote-look policy](user/capabilities.md#remote-look-policy-prototype),
+currently used for details on local containers. It does not yet enable
+looking at contained objects.
 
 `#inspect` gives object controllers and grant managers a paginated,
 visibility-aware listing of direct and potentially relevant indirect

@@ -142,7 +142,8 @@ configurable container and target defaults.
 The existing local-container, direct-target, active-persona checks and
 controller/unquelled-wizard bypass remain prerequisites and exceptions.
 The gate is only one decision: it grants no property, relationship, identity
-or method access. There is no remote-look command or script API yet.
+or method access. `look` uses it for details on local personas and things;
+contained-object look and a script API are not implemented.
 The built-in fallback is a neutral setting, not a stored `inherit` row.
 
 ## Management and audit
@@ -313,8 +314,9 @@ capabilities may edit each side remain open.
 Each operation must coordinate policy, ownership, activity, relationship and
 location checks with concurrent changes and recheck when necessary before
 disclosure or side effects. Do not hold database locks across arbitrary guest
-code or interactive waits. The current remote-look policy decision has no
-consumer yet and is not by itself a complete invocation boundary.
+code or interactive waits. The current detail lookup rechecks remote-look
+policy before returning and does not treat the decision as a complete
+invocation boundary.
 
 Questions for later slices:
 

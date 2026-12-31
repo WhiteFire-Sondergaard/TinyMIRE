@@ -23,27 +23,27 @@ final class DetailLookup {
                 && path.length() > prefix.length() && path.indexOf('/', prefix.length()) < 0;
     }
 
-    static Optional<String> find(Connection connection, UUID room, String name) throws SQLException {
+    static Optional<String> find(Connection connection, UUID container, String name) throws SQLException {
         if (name.isEmpty() || name.indexOf('/') >= 0
                 || "#$*".indexOf(name.charAt(0)) >= 0) return Optional.empty();
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT prop_path FROM object_properties
                 WHERE object_id=? AND lower(prop_path)=lower(?)
                 """)) {
-            query.setObject(1, room);
+            query.setObject(1, container);
             query.setString(2, THING + name);
             try (ResultSet rows = query.executeQuery()) {
                 if (rows.next()) return Optional.of(rows.getString(1));
             }
         }
         for (String prefix : ALIAS_NAMESPACES) {
-            Optional<String> match = aliases(connection, room, prefix, name);
+            Optional<String> match = aliases(connection, container, prefix, name);
             if (match.isPresent()) return match;
         }
         return Optional.empty();
     }
 
-    private static Optional<String> aliases(Connection connection, UUID room, String prefix, String name)
+    private static Optional<String> aliases(Connection connection, UUID container, String prefix, String name)
             throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
                 WITH candidates AS (
@@ -67,7 +67,7 @@ final class DetailLookup {
                 """)) {
             int start = prefix.length() + 1;
             query.setInt(1, start);
-            query.setObject(2, room);
+            query.setObject(2, container);
             query.setString(3, prefix);
             query.setInt(4, start);
             for (int i = 5; i <= 9; i++) query.setString(i, name);

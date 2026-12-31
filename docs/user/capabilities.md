@@ -68,8 +68,8 @@ are separate from additive capability grants and their audit history.
 
 ## Remote-look policy prototype
 
-The following setting is a permission-policy prototype. No command or Lua
-API currently looks at remote objects or uses this check:
+The `look` command uses this policy for details on a local persona or thing.
+Looking at contained objects and a Lua API for remote look are not implemented.
 
 ```text
 @capability #remotelook <object>
@@ -91,13 +91,20 @@ container and target roles and are not environment inheritance.
 
 The policy applies to in-world objects other than groups. For a container
 directly in the viewer's room or carried by the viewer, `deny` rejects
-remote inspection even if another object has `allow` or the viewer has a
+detail inspection even if another object has `allow` or the viewer has a
 relationship-read grant. A container controller or unquelled wizard bypasses
 that restriction. Otherwise `inherit` permits details but requires `allow`
 on the container or directly contained target object; `allow` permits both.
 A target object's `deny` does not veto an allowing container: its setting
 applies when it is itself the container. These rules use the effective
 object setting after resolving the type default.
+
+For example, `@capability #remotelook me=deny` blocks other ordinary viewers
+from looking at details on your persona. With no object rule or type default,
+local viewers may look at those details by default. This is separate from
+their ability to read the underlying properties; a controller or unquelled
+wizard still bypasses the remote-look denial. There is no per-detail setting.
+Looking at a detail on the current room does not use this gate.
 
 The check requires an active persona and, for an object target, verifies
 that the target is directly in the container. It does not grant description,

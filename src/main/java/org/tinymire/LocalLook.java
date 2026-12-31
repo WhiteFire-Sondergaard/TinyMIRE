@@ -11,7 +11,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 final class LocalLook {
-    private record Selection(ObjectMethods.Frame frame, String detail) { }
+    private record Selection(ObjectMethods.Frame frame, String detail, boolean remote) { }
 
     private LocalLook() { }
 
@@ -22,17 +22,27 @@ final class LocalLook {
             DatabaseWorld.requirePersona(connection, actor, false);
             ObjectExamination.Target found = ObjectExamination.resolveLocal(connection, actor, target);
             if (found.error() != null) {
-                if (!found.error().equals("I don't see that here.")) {
+                if (found.error().equals("I don't know which one you mean.")) {
                     throw new IllegalArgumentException(found.error());
                 }
-                ObjectExamination.Target room = ObjectExamination.resolveLocal(connection, actor, "");
-                if (room.error() != null) throw new IllegalArgumentException(room.error());
-                ObjectMethods.Frame authorized = methods.authorize(actor, room.id(), null);
-                ObjectInformation information = new ObjectInformation(connection, authorization, actor, actor);
-                if (!information.canIdentity(room.id())) throw new IllegalArgumentException(found.error());
-                String detail = DetailLookup.find(connection, room.id(), target)
-                        .orElseThrow(() -> new IllegalArgumentException(found.error()));
-                return new Selection(authorized, detail);
+                if (found.error().equals("I don't see that here.")) {
+                    ObjectExamination.Target room = ObjectExamination.resolveLocal(connection, actor, "");
+                    if (room.error() != null) throw new IllegalArgumentException(room.error());
+                    if (!ExplicitDetails.hasSyntax(target) || authorization.allows(connection, actor, room.id(), "look")) {
+                        ObjectMethods.Frame authorized = methods.authorize(actor, room.id(), null);
+                        ObjectInformation information = new ObjectInformation(connection, authorization, actor, actor);
+                        if (!information.canIdentity(room.id())) throw new IllegalArgumentException(found.error());
+                        Optional<String> detail = DetailLookup.find(connection, room.id(), target);
+                        if (detail.isPresent()) return new Selection(authorized, detail.get(), false);
+                    }
+                }
+                Optional<ExplicitDetails.Match> explicit = ExplicitDetails.find(
+                        connection, authorization, methods, actor, target);
+                if (explicit.isPresent()) {
+                    ExplicitDetails.Match match = explicit.get();
+                    return new Selection(match.frame(), match.path(), match.remote());
+                }
+                throw new IllegalArgumentException(found.error());
             }
             if (!local(connection, actor, found.id())) {
                 throw new IllegalArgumentException("I don't see that here.");
@@ -42,20 +52,18 @@ final class LocalLook {
             if (!information.canIdentity(found.id())) {
                 throw new IllegalArgumentException("I don't see that here.");
             }
-            return new Selection(authorized, null);
+            return new Selection(authorized, null, false);
         });
         ObjectMethods.Frame frame = selection.frame();
         Optional<String> description = selection.detail() == null
                 ? methods.describe(actor, frame.receiver())
-                : Optional.of(methods.describeDetail(actor, frame.receiver(), selection.detail()));
+                : Optional.of(methods.describeDetail(actor, frame.receiver(), selection.detail(), selection.remote()));
         return methods.coordinated(() -> {
-            methods.authorize(actor, frame.receiver(), frame);
+            if (selection.detail() == null) methods.authorize(actor, frame.receiver(), frame);
+            else methods.authorizeDetail(actor, frame.receiver(), frame, selection.remote());
             ObjectInformation information = new ObjectInformation(connection, authorization, actor, actor);
             if (!information.canIdentity(frame.receiver())) {
                 throw new IllegalArgumentException("Look target is no longer visible.");
-            }
-            if (selection.detail() != null) {
-                return new World.Look("", World.ObjectType.ROOM, description.orElseThrow(), List.of(), true);
             }
             String name;
             World.ObjectType type;
@@ -67,6 +75,9 @@ final class LocalLook {
                     name = rows.getString(1);
                     type = World.ObjectType.valueOf(rows.getString(2));
                 }
+            }
+            if (selection.detail() != null) {
+                return new World.Look(name, type, description.orElseThrow(), List.of(), true);
             }
             List<String> contents = new ArrayList<>();
             int bytes = 0;
@@ -110,6 +121,21 @@ final class LocalLook {
                 """)) {
             query.setObject(1, target);
             query.setObject(2, actor);
+            try (ResultSet rows = query.executeQuery()) {
+                rows.next();
+                return rows.getBoolean(1);
+            }
+        }
+    }
+
+    static boolean currentRoom(Connection connection, UUID actor, UUID target) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT EXISTS (
+                  SELECT 1 FROM objects actor JOIN objects room ON room.id=actor.location_id
+                  WHERE actor.id=? AND room.id=? AND room.object_type='ROOM')
+                """)) {
+            query.setObject(1, actor);
+            query.setObject(2, target);
             try (ResultSet rows = query.executeQuery()) {
                 rows.next();
                 return rows.getBoolean(1);

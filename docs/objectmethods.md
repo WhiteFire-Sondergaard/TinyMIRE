@@ -151,29 +151,31 @@ service, not automatically to a formatting method.
 `STRING` property `/_/de` and visible contents. The internal built-in
 `ObjectMethods.describe(requester, receiver)` checks the current `look`
 policy rather than granting direct property access, then evaluates the
-description with restricted MPI. For a selected current-room detail, the
-internal detail variant evaluates the matched direct property from an approved
-detail namespace under the room's authority and the same checks. A missing
-ordinary description has no method result;
-the command supplies a fallback for non-rooms. A non-`STRING` description
-is an error.
+description with restricted MPI. For a selected detail, the internal detail
+variant evaluates the matched direct property from an approved namespace
+under its local receiver's authority and the same checks. Details on local
+personas and things also require the remote-look policy; details on the
+current room do not. A missing ordinary description has no method result;
+the command supplies a fallback for non-rooms. A non-`STRING` description is
+an error.
 See [built-in commands](builtin-commands.md#look),
 [property security](security.md#property-access), and
 [design](design.md#descriptions-and-mpi-migration).
 
 The server-defined `describe` contract has no explicit arguments beyond the
 requester and receiver UUIDs. Its Java result is `Optional<String>`; the
-internal detail variant also takes the selected property path and requires
-the current room. Neither has a response stream or guest-language return
-convention yet. The call proceeds as follows:
+internal detail variant also takes the selected property path and whether
+the remote-look gate applies. Neither has a response stream or guest-language
+return convention yet. The call proceeds as follows:
 
 1. `look` selects the current room, requester, or an object directly in the
    room or carried by the requester, and submits the server-identified
    persona and selected receiver.
 2. The method-invocation boundary validates an active persona and account,
    requires the receiver to remain local, and checks
-   the existing `look` policy using the database connection. This does not
-   introduce a general method grant model. All paths to this first method
+   the existing `look` policy using the database connection. For details on
+   another local container, it also checks and rechecks the remote-look gate.
+   This does not introduce a general method grant model. All paths to this first method
    go through the check; authorization to read the underlying property is
    not implied. The default `look` policy remains permissive; the explicit
    local restriction prevents it from authorizing remote descriptions.

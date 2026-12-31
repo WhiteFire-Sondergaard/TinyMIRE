@@ -746,8 +746,10 @@ to active personas; nested delegation is not implemented. See
 `describe` method. It validates an active persona and account, restricts the
 receiver to that persona, the current room, or an object directly in the room
 or carried by the persona, and checks the existing `look` policy
-before reading `/_/de` or a selected current-room detail in an approved
-namespace. This intentional disclosure does not grant direct property access
+before reading `/_/de` or a selected detail in an approved namespace. For
+details on local personas and things, it also checks and rechecks the
+remote-look gate; current-room details do not use that gate. This intentional
+disclosure does not grant direct property access
 or permit arbitrary property paths. A restricted MPI evaluator uses the
 receiver's persona or group owner, or the persona receiver itself, without
 wizard-derived authority; it exposes selected internal functions, buffered

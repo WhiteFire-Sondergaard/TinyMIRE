@@ -1,9 +1,9 @@
 # Look command: legacy behavior and implementation slices
 
-**Status:** Legacy source study and implementation plan. Slices 1 and 2
-(local room details) are implemented; later slices remain proposals, not a
-settled security or event API. Slices are reviewable increments, not a
-commitment to reproduce every legacy detail.
+**Status:** Legacy source study and implementation plan. Slices 1 and 2 and
+the explicit-container details portion of slice 3 are implemented; remaining
+features are proposals, not a settled security or event API. Slices are
+reviewable increments, not a commitment to reproduce every legacy detail.
 
 ## Evidence and scope
 
@@ -336,19 +336,22 @@ claim dependencies are implemented before they exist.
   `[.@]*` paths. The room's existing `describe` authority, restricted MPI,
   permissions, and rechecks apply; displaying a detail does not grant direct
   property access. Rendering omits the room name and contents.
-- Details on explicit containers remain for the container syntax in slice 3.
+- Details on explicit local containers are also implemented in slice 3.
 - Tests cover precedence, mixed-case and ambiguous matches, protected paths,
   evaluation and policy failures, gate use, and room rechecks.
 
 ### Slice 3: Containers and remote descriptions
 
-- **Partial policy prototype implemented:** The authorization boundary
-  supports native per-object remote-look settings for local containers, but
-  the command, description access, and legacy-property mapping below are not
-  implemented. See [remote-look policy](user/capabilities.md#remote-look-policy-prototype).
-- Add `in`, `on`, `=`, and the documented `look at <persona>['s] <object>`
-  forms. Decide how names containing separators are disambiguated rather
-  than accidentally inheriting parser quirks.
+- **Partially implemented:** `look` supports details on local personas and
+  things using `<detail> in|on <container>`, `<detail>=<container>`, and
+  `<persona>'s <detail>`. Whole-argument object and room-detail matches win;
+  competing valid container parses are ambiguous. The native remote-look
+  policy is checked and rechecked for these details. Explicit `here` uses
+  ordinary room-detail authorization. See
+  [remote-look policy](user/capabilities.md#remote-look-policy-prototype).
+- Add contained-object matching and the unmarked
+  `look at <persona> <object>` form. Extend and revisit parsing only as
+  needed for those forms.
 - Preserve the useful `_remote_look?` and `_remote_desc` workflows where
   they fit explicit access policies. Define local-container, child, detail,
   remote-reference, and owner/control checks separately. A remote

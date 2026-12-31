@@ -39,32 +39,27 @@ final class ObjectMethods {
     }
 
     Optional<String> describe(UUID requester, UUID receiver) throws SQLException {
-        return describe(requester, receiver, "/_/de");
+        return describe(requester, receiver, "/_/de", false, false);
     }
 
     String describeDetail(UUID requester, UUID receiver, String path) throws SQLException {
+        return describeDetail(requester, receiver, path, false);
+    }
+
+    String describeDetail(UUID requester, UUID receiver, String path, boolean remote) throws SQLException {
         if (!DetailLookup.approvedPath(path)) throw new IllegalArgumentException("Invalid detail path.");
         coordinated(() -> {
-            authorize(requester, receiver, null);
-            try (PreparedStatement query = connection.prepareStatement("""
-                    SELECT 1 FROM objects actor JOIN objects room ON room.id=actor.location_id
-                    WHERE actor.id=? AND room.id=? AND room.object_type='ROOM'
-                    """)) {
-                query.setObject(1, requester);
-                query.setObject(2, receiver);
-                try (ResultSet rows = query.executeQuery()) {
-                    if (!rows.next()) throw new IllegalArgumentException("Detail requires the current room.");
-                }
-            }
+            authorizeDetail(requester, receiver, null, remote);
             return null;
         });
-        return describe(requester, receiver, path)
+        return describe(requester, receiver, path, true, remote)
                 .orElseThrow(() -> new IllegalArgumentException("Detail is no longer available."));
     }
 
-    private Optional<String> describe(UUID requester, UUID receiver, String sourcePath) throws SQLException {
+    private Optional<String> describe(UUID requester, UUID receiver, String sourcePath, boolean detail, boolean remote)
+            throws SQLException {
         Start start = coordinated(() -> {
-            Frame frame = authorize(requester, receiver, null);
+            Frame frame = authorizeDescription(requester, receiver, null, detail, remote);
             return new Start(frame, staticDescription(receiver, sourcePath));
         });
         Frame frame = start.frame();
@@ -75,14 +70,14 @@ final class ObjectMethods {
         try {
             result = start.source().map(source -> DescriptionMpi.evaluate(source, (operation, target) -> {
                 try {
-                    return coordinated(() -> identity(frame, operation, target, nameUse));
+                    return coordinated(() -> identity(frame, operation, target, nameUse, detail, remote));
                 } catch (SQLException e) {
                     throw new DatabaseFailure(e);
                 }
             }, (operation, path, target) -> {
                 try {
                     return coordinated(() -> {
-                        authorize(frame.requester(), frame.receiver(), frame);
+                        authorizeDescription(frame.requester(), frame.receiver(), frame, detail, remote);
                         return properties.read(operation, path, target);
                     });
                 } catch (SQLException e) {
@@ -93,7 +88,7 @@ final class ObjectMethods {
             throw e.failure;
         }
         coordinated(() -> {
-            authorize(requester, receiver, frame);
+            authorizeDescription(requester, receiver, frame, detail, remote);
             if (nameUse.requester && !canReadRequesterName(frame)) {
                 throw new IllegalArgumentException("Requester name access was revoked.");
             }
@@ -101,6 +96,24 @@ final class ObjectMethods {
             return null;
         });
         return result;
+    }
+
+    private Frame authorizeDescription(UUID requester, UUID receiver, Frame expected, boolean detail, boolean remote)
+            throws SQLException {
+        return detail ? authorizeDetail(requester, receiver, expected, remote)
+                : authorize(requester, receiver, expected);
+    }
+
+    Frame authorizeDetail(UUID requester, UUID receiver, Frame expected, boolean remote) throws SQLException {
+        Frame frame = authorize(requester, receiver, expected);
+        if (remote) {
+            if (!authorization.allowsRemoteLook(connection, requester, receiver, null)) {
+                throw new IllegalArgumentException("Remote detail access denied.");
+            }
+        } else if (!LocalLook.currentRoom(connection, requester, receiver)) {
+            throw new IllegalArgumentException("Detail requires the current room.");
+        }
+        return frame;
     }
 
     Frame authorize(UUID requester, UUID receiver, Frame expected) throws SQLException {
@@ -137,9 +150,9 @@ final class ObjectMethods {
         return frame;
     }
 
-    private String identity(Frame frame, String operation, String target, NameUse nameUse)
+    private String identity(Frame frame, String operation, String target, NameUse nameUse, boolean detail, boolean remote)
             throws SQLException {
-        authorize(frame.requester(), frame.receiver(), frame);
+        authorizeDescription(frame.requester(), frame.receiver(), frame, detail, remote);
         target = target.strip();
         boolean requester = target.equalsIgnoreCase("me");
         if (!requester && !target.equalsIgnoreCase("this")) {

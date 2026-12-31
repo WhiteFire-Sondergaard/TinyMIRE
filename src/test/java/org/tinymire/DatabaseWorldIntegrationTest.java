@@ -719,6 +719,152 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
+    public void explicitDetailsUseLocalContainersAndRemoteLookPolicy() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID wizard = objectId("Wizard");
+        UUID room = objectId("Start/Limbo");
+        UUID garden = objectId("Garden");
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id, location_id) VALUES
+                  (60, 'THING', 'Box', '%2$s', '%1$s'),
+                  (61, 'THING', 'Box on Wizard', '%2$s', '%1$s'),
+                  (62, 'THING', 'Far box', '%2$s', '%3$s'),
+                  (63, 'THING', 'Treasure', '%2$s', '%2$s');
+                INSERT INTO things (object_id, home_id)
+                SELECT id, '%1$s' FROM objects WHERE dbref IN (60, 61, 62, 63);
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                  ('%2$s', '/_details/Blue Hair;locks', 'STRING', '{name:this} has blue hair.'),
+                  ('%2$s', '/_details/hair on Box', 'STRING', 'wizard match'),
+                  ('%2$s', '/_details/private', 'STRING', '{prop!:/@secret,this}'),
+                  ('%2$s', '/@secret', 'STRING', 'not visible'),
+                  ('%1$s', '/_details/mural on Box', 'STRING', 'room match'),
+                  ('%3$s', '/_details/secret', 'STRING', 'far room'),
+                  ((SELECT id FROM objects WHERE dbref=60), '/_details/mural', 'STRING', 'box match'),
+                  ((SELECT id FROM objects WHERE dbref=60), '/_details/label', 'STRING', 'box label'),
+                  ((SELECT id FROM objects WHERE dbref=61), '/_details/hair', 'STRING', 'other match'),
+                  ((SELECT id FROM objects WHERE dbref=62), '/_details/secret', 'STRING', 'far box');
+                """.formatted(room, wizard, garden));
+
+        for (String expression : List.of("locks on Wizard", "LOCKS in Wizard", "locks=Wizard",
+                "Wizard's locks", "#" + wizard + "'s locks")) {
+            World.Look detail = world.look(explorer, expression);
+            assertTrue(detail.detail());
+            assertEquals(World.ObjectType.PERSONA, detail.type());
+            assertEquals("Wizard has blue hair.", detail.description());
+            assertTrue(detail.contents().isEmpty());
+        }
+        assertEquals("box label", world.look(explorer, "label on Box").description());
+        assertEquals("room match", world.look(explorer, "mural on Box").description());
+        assertEquals("room match", world.look(explorer, "mural on Box on here").description());
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> world.look(explorer, "hair on Box on Wizard")).getMessage().contains("which one"));
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> world.look(explorer, "secret on Far box")).getMessage().contains("don't see"));
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> world.look(explorer, "Treasure on Wizard")).getMessage().contains("don't see"));
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> world.look(explorer, "private on Wizard")).getMessage().contains("access denied"));
+
+        world.capabilityCommand(wizard, "remotelook", "#" + wizard, "deny");
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> world.look(explorer, "locks on Wizard")).getMessage().contains("denied"));
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> world.look(explorer, "missing on Wizard")).getMessage().contains("denied"));
+        assertFalse(world.look(explorer, "Wizard").detail());
+        assertEquals("Wizard has blue hair.", world.look(wizard, "locks on me").description());
+        world.capabilityCommand(wizard, "remotelook", "#" + wizard, "allow");
+        assertEquals("Wizard has blue hair.", world.look(explorer, "locks on Wizard").description());
+        world.capabilityCommand(wizard, "remotelook", "#" + wizard, "inherit");
+        world.capabilityCommand(wizard, "policydefault", "PERSONA", "look.remote deny");
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> world.look(explorer, "locks on Wizard")).getMessage().contains("denied"));
+        world.capabilityCommand(wizard, "remotelook", "#" + wizard, "allow");
+        assertEquals("Wizard has blue hair.", world.look(explorer, "locks on Wizard").description());
+        assertFalse(new DatabaseAuthorization().allowsProperty(admin, explorer, wizard,
+                "/_details/Blue Hair;locks", "read_property"));
+
+        DatabaseAuthorization delegate = new DatabaseAuthorization();
+        WorldAuthorization roomDenied = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID actor, UUID target, String action) {
+                return delegate.allows(actor, target, action);
+            }
+
+            @Override
+            public boolean allows(Connection connection, UUID actor, UUID target, String action) throws SQLException {
+                return !(target.equals(room) && action.equals("look"))
+                        && delegate.allows(connection, actor, target, action);
+            }
+
+            @Override
+            public boolean allowsRemoteLook(Connection connection, UUID actor, UUID container, UUID target)
+                    throws SQLException {
+                return delegate.allowsRemoteLook(connection, actor, container, target);
+            }
+
+            @Override
+            public boolean hasCapability(Connection connection, UUID principal, String capability, UUID target)
+                    throws SQLException {
+                return delegate.hasCapability(connection, principal, capability, target);
+            }
+
+            @Override
+            public WorldAuthorization forScript(boolean wizardAuthority) {
+                return delegate.forScript(wizardAuthority);
+            }
+        };
+        assertEquals("Wizard has blue hair.",
+                new DatabaseWorld(database, roomDenied).look(explorer, "locks on Wizard").description());
+    }
+
+    @Test
+    public void explicitDetailsRecheckRemoteLookPolicyBeforeReturning() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID wizard = objectId("Wizard");
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                VALUES ('%s', '/_details/hair', 'STRING', '{name:this}');
+                """.formatted(wizard));
+        DatabaseAuthorization delegate = new DatabaseAuthorization();
+        AtomicInteger checks = new AtomicInteger();
+        WorldAuthorization changing = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID actor, UUID target, String action) {
+                return delegate.allows(actor, target, action);
+            }
+
+            @Override
+            public boolean allows(Connection connection, UUID actor, UUID target, String action) throws SQLException {
+                return delegate.allows(connection, actor, target, action);
+            }
+
+            @Override
+            public boolean allowsRemoteLook(Connection connection, UUID actor, UUID container, UUID target)
+                    throws SQLException {
+                return checks.incrementAndGet() < 6
+                        && delegate.allowsRemoteLook(connection, actor, container, target);
+            }
+
+            @Override
+            public boolean hasCapability(Connection connection, UUID principal, String capability, UUID target)
+                    throws SQLException {
+                return delegate.hasCapability(connection, principal, capability, target);
+            }
+
+            @Override
+            public WorldAuthorization forScript(boolean wizardAuthority) {
+                return delegate.forScript(wizardAuthority);
+            }
+        };
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> new DatabaseWorld(database, changing).look(explorer, "hair on Wizard"))
+                .getMessage().contains("denied"));
+        assertEquals(6, checks.get());
+    }
+
+    @Test
     public void localDetailRechecksRoomBeforeReturning() throws Exception {
         loadFixture();
         UUID explorer = actor();
@@ -760,9 +906,9 @@ public class DatabaseWorldIntegrationTest {
                 return delegate.forScript(wizardAuthority);
             }
         };
-        assertTrue(assertThrows(SQLException.class,
+        assertTrue(assertThrows(IllegalArgumentException.class,
                 () -> new DatabaseWorld(database, moving).look(explorer, "window"))
-                .getMessage().contains("local receiver"));
+                .getMessage().contains("current room"));
     }
 
     @Test
@@ -6245,8 +6391,9 @@ public class DatabaseWorldIntegrationTest {
         }
         execute(admin, """
                 INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
-                VALUES ('%s', '/_details/Blue Glass;Window', 'STRING', 'A {add:1,2} pane.');
-                """.formatted(roomId));
+                VALUES ('%s', '/_details/Blue Glass;Window', 'STRING', 'A {add:1,2} pane.'),
+                  ('%s', '/_details/hair', 'STRING', 'Blue hair.');
+                """.formatted(roomId, objectId("Wizard")));
         ServerConfig config = new ServerConfig(List.of(
                 new ServerConfig.ListenerConfig("local", "127.0.0.1", 0, null)), 3);
         MudServer server = new MudServer(config, world);
@@ -6283,6 +6430,10 @@ public class DatabaseWorldIntegrationTest {
                 assertTrue(detail.startsWith("A 3 pane.\r\n"));
                 assertFalse(detail.contains("Start/Limbo"));
                 assertFalse(detail.contains("Contents:"));
+                String personaDetail = command(client, "look at Wizard's HAIR");
+                assertTrue(personaDetail.startsWith("Blue hair.\r\n"));
+                assertFalse(personaDetail.contains("Carrying:"));
+                assertFalse(personaDetail.contains("Start/Limbo"));
                 assertTrue(command(client, "look #0").contains("I don't see that here."));
                 assertTrue(command(other, "connect Explorer ignored").contains("Start/Limbo"));
                 assertTrue(command(wizard, "connect Wizard ignored").contains("Start/Limbo"));
