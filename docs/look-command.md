@@ -105,6 +105,14 @@ over a detail match. Details can be on rooms, people, or other objects; a
 successful detail is displayed as a property-backed description (source
 lines 317-408, 896-899; help lines 84-98).
 
+The alias and partial-name scans use `instr` without case normalization
+(source lines 335-346). The current legacy source implements `instr` with
+case-sensitive `strncmp` (`muck_master/src/p_strings.c:460-491`), so these
+scans can fail when the viewer's capitalization differs. The earlier direct
+property lookup is a separate path and depends on property lookup behavior;
+this is source evidence, not a deployed runtime test. TinyMIRE should treat
+the case-sensitive matching as a bug rather than reproduce it.
+
 `check-prop` also has a branch matching names against `[.@]*` that reports
 success without selecting one of the detail directories. Its comment refers
 to protected properties, but its exact implications depend on `smatch`
@@ -320,13 +328,15 @@ claim dependencies are implemented before they exist.
 - Support local room details, then details on explicit containers when
   container syntax is available. Preserve `_details/` aliases and useful
   partial matching; investigate `_thing/` and `_look/t-` compatibility and
-  precedence for migration. Define exact collision, case, and ambiguity
-  handling with fixtures.
+  precedence for migration. Match detail names and aliases case-insensitively
+  for exact and partial matches, including word-boundary matches. Define
+  collision and ambiguity handling with fixtures.
 - Resolve only approved detail namespaces, not arbitrary `[.@]*` paths.
   Describe a detail as receiver-owned behavior with explicit call and
   evaluation policy; selecting a detail must not expose unrelated properties.
-- Acceptance: object-versus-detail precedence, aliases, ambiguous partials,
-  missing details, protected-property probes, and evaluation errors.
+- Acceptance: object-versus-detail precedence; mixed-case exact, alias, and
+  partial matches; ambiguous partials; missing details; protected-property
+  probes; and evaluation errors.
 
 ### Slice 3: Containers and remote descriptions
 
