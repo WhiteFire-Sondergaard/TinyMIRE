@@ -11,7 +11,7 @@ this table when the registry, function bodies or description allowlist change.
 The columns distinguish two different execution paths:
 
 - **Description** is the live, restricted MPI evaluator used by `look` for
-  an authorized receiver's `/_/de`, `/_remote_desc`, or a local detail. `Yes` means the name
+  an authorized receiver's `/_/de`, `/_/rde`, or a local detail. `Yes` means the name
   is permitted; `Partial` highlights important restrictions or differences;
   `No` means it is not available in that evaluator. Permission checks and
   errors still apply.

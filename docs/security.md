@@ -759,7 +759,7 @@ to active personas; nested delegation is not implemented. See
 `describe` method. It validates an active persona and account, restricts the
 receiver to that persona, the current room, an object directly in the room
 or carried by the persona, or an authorized child of a local container, and
-checks the existing `look` policy before reading `/_/de`, `/_remote_desc`,
+checks the existing `look` policy before reading `/_/de`, `/_/rde`,
 or a selected detail in an approved namespace. For contained objects and
 details on local personas and things, it also checks and rechecks the
 remote-look gate; current-room details do not use that gate. This intentional

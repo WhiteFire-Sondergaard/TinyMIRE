@@ -198,7 +198,7 @@ proceeds as follows:
 
 **Remote descriptions:** The description method returns the evaluated
 string unchanged, including an empty string. It selects a
-nonempty `_remote_desc`, falling back to `_/de` when that property is absent
+nonempty `_/rde`, falling back to `_/de` when that property is absent
 or empty before evaluation; the caller need not know which source was used.
 For any description request, `look` displays its usual
 `You see nothing special.` message when the result is empty; presentation

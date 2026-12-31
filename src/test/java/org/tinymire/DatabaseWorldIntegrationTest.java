@@ -842,9 +842,10 @@ public class DatabaseWorldIntegrationTest {
                 SELECT id, '%3$s' FROM objects WHERE dbref BETWEEN 60 AND 67;
                 INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
                   ((SELECT id FROM objects WHERE dbref=60), '/_/de', 'STRING', 'ordinary'),
-                  ((SELECT id FROM objects WHERE dbref=60), '/_remote_desc', 'STRING', 'remote {add:1,2}'),
+                  ((SELECT id FROM objects WHERE dbref=60), '/_/rde', 'STRING', 'remote {add:1,2}'),
+                  ((SELECT id FROM objects WHERE dbref=60), '/_remote_desc', 'STRING', 'legacy should not run'),
                   ((SELECT id FROM objects WHERE dbref=64), '/_/de', 'STRING', 'local'),
-                  ((SELECT id FROM objects WHERE dbref=64), '/_remote_desc', 'STRING', 'wrong source'),
+                  ((SELECT id FROM objects WHERE dbref=64), '/_/rde', 'STRING', 'wrong source'),
                   ((SELECT id FROM objects WHERE dbref=65), '/_/de', 'STRING', 'coin'),
                   ('%2$s', '/_details/button', 'STRING', 'detail wins'),
                   ('%2$s', '/_details/book', 'STRING', 'object wins');
@@ -858,31 +859,33 @@ public class DatabaseWorldIntegrationTest {
                 "Wizard Book", "#60 on Wizard")) {
             assertEquals("remote 3", world.look(explorer, target).description());
         }
+        assertTrue(world.examine(wizard, "#60", "").contains("Remote description: remote {add:1,2}"));
+        assertFalse(world.examine(explorer, "#60", "").stream().anyMatch(line -> line.contains("remote {add")));
         world.capabilityCommand(wizard, "objectgrant", "#" + wizard, "object.hide_contents *");
         assertTrue(world.look(explorer, "Wizard").contents().isEmpty());
         assertEquals("remote 3", world.look(explorer, "Book on Wizard").description());
         assertEquals("local", world.look(explorer, "Local book").description());
         assertEquals("coin", world.look(explorer, "Coin on Box").description());
         assertFalse(new DatabaseAuthorization().allowsProperty(admin, explorer, objectId("Book"),
-                "/_remote_desc", "read_property"));
+                "/_/rde", "read_property"));
 
         execute(admin, "UPDATE object_properties SET prop_text='' WHERE object_id=(SELECT id FROM objects "
-                + "WHERE dbref=60) AND prop_path='/_remote_desc'");
+                + "WHERE dbref=60) AND prop_path='/_/rde'");
         assertEquals("ordinary", world.look(explorer, "Book on Wizard").description());
         execute(admin, "UPDATE object_properties SET prop_text='{null:test}' WHERE object_id=(SELECT id FROM objects "
-                + "WHERE dbref=60) AND prop_path='/_remote_desc'");
+                + "WHERE dbref=60) AND prop_path='/_/rde'");
         assertEquals("", world.look(explorer, "Book on Wizard").description());
         execute(admin, "DELETE FROM object_properties WHERE object_id=(SELECT id FROM objects "
-                + "WHERE dbref=60) AND prop_path='/_remote_desc'");
+                + "WHERE dbref=60) AND prop_path='/_/rde'");
         assertEquals("ordinary", world.look(explorer, "Book on Wizard").description());
         execute(admin, """
                 INSERT INTO object_properties (object_id, prop_path, prop_type, prop_integer)
-                SELECT id, '/_remote_desc', 'INTEGER', 1 FROM objects WHERE dbref=60
+                SELECT id, '/_/rde', 'INTEGER', 1 FROM objects WHERE dbref=60
                 """);
         assertTrue(assertThrows(SQLException.class, () -> world.look(explorer, "Book on Wizard"))
                 .getMessage().contains("STRING"));
         execute(admin, "DELETE FROM object_properties WHERE object_id=(SELECT id FROM objects "
-                + "WHERE dbref=60) AND prop_path='/_remote_desc'");
+                + "WHERE dbref=60) AND prop_path='/_/rde'");
         world.capabilityCommand(wizard, "remotelook", "#" + wizard, "deny");
         assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer, "Book on Wizard"))
                 .getMessage().contains("denied"));
@@ -896,6 +899,43 @@ public class DatabaseWorldIntegrationTest {
                 SELECT id, '%2$s' FROM objects WHERE dbref=68;
                 """.formatted(explorer, room));
         assertEquals("ordinary", world.look(explorer, "Wizard Book").description());
+    }
+
+    @Test
+    public void examineRemoteDescriptionRespectsItsOwnPropertyReadPermission() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                VALUES ('%s', '/_/rde', 'STRING', 'secret {add:1,2}');
+                """.formatted(wizard));
+        DatabaseAuthorization delegate = new DatabaseAuthorization();
+        WorldAuthorization denied = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID actor, UUID target, String action) {
+                return delegate.allows(actor, target, action);
+            }
+
+            @Override
+            public boolean allows(Connection connection, UUID actor, UUID target, String action) throws SQLException {
+                return delegate.allows(connection, actor, target, action);
+            }
+
+            @Override
+            public boolean allowsProperty(Connection connection, UUID actor, UUID target, String path, String action)
+                    throws SQLException {
+                return !path.equalsIgnoreCase("/_/rde")
+                        && delegate.allowsProperty(connection, actor, target, path, action);
+            }
+
+            @Override
+            public boolean hasCapability(Connection connection, UUID principal, String capability, UUID target)
+                    throws SQLException {
+                return delegate.hasCapability(connection, principal, capability, target);
+            }
+        };
+        assertFalse(new DatabaseWorld(database, denied).examine(wizard, "me", "").stream()
+                .anyMatch(line -> line.contains("secret") || line.contains("Remote description")));
     }
 
     @Test
@@ -962,7 +1002,7 @@ public class DatabaseWorldIntegrationTest {
                 INSERT INTO things (object_id, home_id)
                 SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects WHERE dbref=60;
                 INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
-                SELECT id, '/_remote_desc', 'STRING', '{name:this}' FROM objects WHERE dbref=60;
+                SELECT id, '/_/rde', 'STRING', '{name:this}' FROM objects WHERE dbref=60;
                 """.formatted(wizard));
         world.capabilityCommand(wizard, "remotelook", "#60", "allow");
         DatabaseAuthorization delegate = new DatabaseAuthorization();
@@ -6782,7 +6822,7 @@ public class DatabaseWorldIntegrationTest {
             command(client, "connect Explorer ignored");
             command(wizard, "connect Wizard ignored");
             String[][] setters = {
-                {"@describe", "de"}, {"@success", "sc"}, {"@osuccess", "osc"},
+                {"@describe", "de"}, {"@rdescribe", "rde"}, {"@success", "sc"}, {"@osuccess", "osc"},
                 {"@fail", "fl"}, {"@ofail", "ofl"}, {"@drop", "dr"}, {"@odrop", "odr"}
             };
             for (String[] setter : setters) {
@@ -6800,6 +6840,14 @@ public class DatabaseWorldIntegrationTest {
             assertTrue(command(client, "@s me=text").contains("Ambiguous command"));
             assertTrue(command(client, "@d me=text").contains("Ambiguous command"));
             assertTrue(command(client, "@o me=text").contains("Ambiguous command"));
+            assertTrue(command(client, "@r me=text").contains("Ambiguous command"));
+            for (String alias : List.of("@reg", "@regi", "@regis", "@regist", "@registe", "@register")) {
+                assertTrue(alias, command(wizard, alias + " #me here=room-test").contains("Property set."));
+            }
+            assertTrue(command(client, "@rdes me=remote {add:1,2}").contains("Property set."));
+            assertTrue(command(client, "ex me").contains("Remote description: remote {add:1,2}"));
+            assertTrue(command(client, "@rdescribe me=^42").contains("Property set."));
+            assertTrue(command(client, "ex me").contains("Remote description property is not a string."));
             assertTrue(command(client, "@SUCC me=^42").contains("Property set."));
             assertTrue(command(client, "ex me=/_/sc").contains("int /_/sc:42"));
             assertTrue(command(wizard, "@set here=/_/desc:Obsolete description").contains("Property set."));

@@ -66,7 +66,7 @@ final class ObjectMethods {
         Start start = coordinated(() -> {
             Frame frame = authorizeDescription(requester, receiver, null, detail, remote, container);
             Optional<String> source = container == null ? Optional.empty()
-                    : staticDescription(receiver, "/_remote_desc");
+                    : staticDescription(receiver, "/_/rde");
             if (source.isEmpty() || source.orElseThrow().isEmpty()) source = staticDescription(receiver, sourcePath);
             return new Start(frame, source);
         });

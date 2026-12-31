@@ -51,6 +51,7 @@ final class MudServer implements Closeable {
             new CommandMatcher.Command("@set", false, List.of()),
             new CommandMatcher.Command("@propset", false, List.of()),
             new CommandMatcher.Command("@describe", false, List.of()),
+            new CommandMatcher.Command("@rdescribe", false, List.of()),
             new CommandMatcher.Command("@success", false, List.of()),
             new CommandMatcher.Command("@osuccess", false, List.of()),
             new CommandMatcher.Command("@fail", false, List.of()),
@@ -343,7 +344,7 @@ final class MudServer implements Closeable {
                         : "Commands: help, look, go, home, say, pose, examine, inventory, @exits, @name, @chown, "
                                 + "@find, @owned, @contents, @entrances, @set, @propset, @action, @create, @dig, "
                                 + "@open, @link, @unlink, @teleport, @attach, @program, @capability, @register, "
-                                + "@describe, @success, @osuccess, @fail, @ofail, @drop, @odrop, quit");
+                                + "@describe, @rdescribe, @success, @osuccess, @fail, @ofail, @drop, @odrop, quit");
                 break;
             case "connect":
                 connect(player, argument);
@@ -385,6 +386,9 @@ final class MudServer implements Closeable {
                 break;
             case "@describe":
                 changeProperty(player, rawArgument, false, "/_/de");
+                break;
+            case "@rdescribe":
+                changeProperty(player, rawArgument, false, "/_/rde");
                 break;
             case "@success":
                 changeProperty(player, rawArgument, false, "/_/sc");

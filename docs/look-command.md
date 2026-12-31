@@ -378,10 +378,10 @@ claim dependencies are implemented before they exist.
 - Description selection uses the ordinary description when the
   target is directly in the viewer's inventory or current room. When the
   target is in any other container the viewer is authorized to look into,
-  try `_remote_desc`, regardless of whether that container is a persona or
+  try `_/rde`, regardless of whether that container is a persona or
   thing and regardless of the command's `at` spelling.
 - The remote-description method selects and evaluates a nonempty
-  `_remote_desc`, or falls back to evaluating `_/de` when that property is
+  `_/rde`, or falls back to evaluating `_/de` when that property is
   absent or empty before evaluation. Authorized invocation does not require
   the caller to read either property directly, and the caller need not know
   which source was used. The method returns its evaluated string unchanged;

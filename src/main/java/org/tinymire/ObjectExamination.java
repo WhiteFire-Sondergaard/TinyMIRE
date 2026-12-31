@@ -433,11 +433,12 @@ final class ObjectExamination {
                        dropto.name, dropto.dbref, dropto.object_type, location.object_type,
                        array_to_string(location.flags, ' '),
                        array_to_string(home.flags, ' '), array_to_string(dropto.flags, ' '),
-                       location.id, home.id, dropto.id
+                       location.id, home.id, dropto.id, remote.prop_type, remote.prop_text
                 FROM objects o
                 LEFT JOIN objects owner ON owner.id=o.owner_id
                 LEFT JOIN objects location ON location.id=o.location_id
                 LEFT JOIN object_properties d ON d.object_id=o.id AND lower(d.prop_path)='/_/de'
+                LEFT JOIN object_properties remote ON remote.object_id=o.id AND lower(remote.prop_path)='/_/rde'
                 LEFT JOIN personas p ON p.object_id=o.id
                 LEFT JOIN things t ON t.object_id=o.id
                 LEFT JOIN rooms r ON r.object_id=o.id
@@ -474,6 +475,13 @@ final class ObjectExamination {
                     output.add(rows.getString(14));
                 } else if (canReadDescription && rows.getString(13) != null) {
                     output.add("Description property is not a string.");
+                }
+                boolean canReadRemoteDescription = authorization.allowsProperty(
+                        connection, actor, object, "/_/rde", "read_property");
+                if (canReadRemoteDescription && "STRING".equals(rows.getString(28))) {
+                    output.add("Remote description: " + rows.getString(29));
+                } else if (canReadRemoteDescription && rows.getString(28) != null) {
+                    output.add("Remote description property is not a string.");
                 }
                 output.add("Created:  " + time(rows, 9));
                 output.add("Modified: " + time(rows, 10));

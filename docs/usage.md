@@ -193,6 +193,20 @@ The old `experimentalWorld` server setting is no longer used and must be
 removed from existing configuration files; the database-backed world is now
 the only mode. `maxClients` can be greater than one.
 
+### Migrating remote descriptions
+
+For an existing disposable TinyMIRE world with legacy `/_remote_desc` values,
+stop the server and run:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/migrate-remote-descriptions.sql YOUR_DISPOSABLE_DATABASE
+```
+
+The operation retains the legacy values, copies them to `/_/rde`, and aborts
+on conflicting destination values. Review its
+[details and limitations](database.md#remote-description-data-migration)
+before running it. It is not performed automatically.
+
 ### Installing pronoun defaults
 
 To install the current pronoun defaults on an existing disposable world:

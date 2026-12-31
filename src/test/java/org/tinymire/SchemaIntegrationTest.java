@@ -716,6 +716,64 @@ public class SchemaIntegrationTest {
             """));
     }
 
+    @Test
+    public void remoteDescriptionMigrationPreservesValuesAndRejectsConflictsAtomically() throws Exception {
+        execute(resource("/db/seed-new-world.sql"));
+        execute("""
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+            SELECT id, '/_REMOTE_DESC', 'STRING'::property_type_enum, 'remote text' FROM objects WHERE dbref=0
+            UNION ALL
+            SELECT id, '/_remote_desc/child', 'STRING', 'child' FROM objects WHERE dbref=0
+            UNION ALL
+            SELECT id, '/_remote_desc', 'STRING', 'same' FROM objects WHERE dbref=2
+            UNION ALL
+            SELECT id, '/_/RDE', 'STRING', 'same' FROM objects WHERE dbref=2;
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_integer)
+            SELECT id, '/_remote_desc', 'INTEGER', 42 FROM objects WHERE dbref=1;
+            """);
+        String migration = resource("/db/migrate-remote-descriptions.sql");
+        execute(migration);
+        execute(migration);
+        assertEquals(1, scalar("""
+            SELECT count(*) FROM object_properties p JOIN objects o ON o.id=p.object_id
+            WHERE o.dbref=0 AND p.prop_path='/_/rde' AND p.prop_type='STRING' AND p.prop_text='remote text'
+            """));
+        assertEquals(2, scalar("""
+            SELECT count(*) FROM object_properties p JOIN objects o ON o.id=p.object_id
+            WHERE o.dbref=0 AND lower(p.prop_path) IN ('/_remote_desc', '/_remote_desc/child')
+            """));
+        assertEquals(1, scalar("""
+            SELECT count(*) FROM object_properties p JOIN objects o ON o.id=p.object_id
+            WHERE o.dbref=1 AND p.prop_path='/_/rde' AND p.prop_type='INTEGER' AND p.prop_integer=42
+            """));
+        assertEquals(1, scalar("""
+            SELECT count(*) FROM object_properties p JOIN objects o ON o.id=p.object_id
+            WHERE o.dbref=2 AND p.prop_path='/_/RDE' AND p.prop_text='same'
+            """));
+
+        execute("""
+            UPDATE object_properties SET prop_integer=99
+            WHERE object_id=(SELECT id FROM objects WHERE dbref=1) AND prop_path='/_/rde';
+            INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+            SELECT id, '/_remote_desc', 'STRING', 'not copied' FROM objects WHERE dbref=3;
+            """);
+        try {
+            execute(migration);
+            fail("Conflicting destination must abort the whole migration");
+        } catch (SQLException expected) {
+            assertTrue(expected.getMessage().contains("Conflicting remote descriptions on object #1"));
+            execute("ROLLBACK");
+        }
+        assertEquals(0, scalar("""
+            SELECT count(*) FROM object_properties p JOIN objects o ON o.id=p.object_id
+            WHERE o.dbref=3 AND lower(p.prop_path)='/_/rde'
+            """));
+        assertEquals(1, scalar("""
+            SELECT count(*) FROM object_properties p JOIN objects o ON o.id=p.object_id
+            WHERE o.dbref=1 AND p.prop_path='/_/rde' AND p.prop_integer=99
+            """));
+    }
+
     private List<String> globalPronounDefaults() throws SQLException {
         List<String> result = new ArrayList<>();
         try (Statement statement = connection.createStatement();

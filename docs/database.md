@@ -94,6 +94,29 @@ must not use operations that cannot be completed in that transaction. Update
 `schema.sql`, its initial version, and the server's expected version whenever
 adding a migration. No migration runner is implemented.
 
+### Remote-description data migration
+
+The optional [`migrate-remote-descriptions.sql`](../src/main/resources/db/migrate-remote-descriptions.sql)
+is an explicit data operation for an existing TinyMIRE world, not a schema
+version change. Stop the server before running it:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f src/main/resources/db/migrate-remote-descriptions.sql YOUR_DISPOSABLE_DATABASE
+```
+
+In one transaction, it locks `object_properties`, case-insensitively finds
+each exact `/_remote_desc` root value, and copies its type and value to
+`/_/rde`. It retains the old property and all descendants. A matching
+destination value is accepted; a different value aborts the entire operation
+and identifies a conflicting object. Resolve conflicts explicitly before
+retrying. The operation can be repeated, but doing so after intentionally
+removing a destination will recreate it from the retained legacy value.
+Invalid references or other database constraint failures also abort it.
+
+The script does not copy descendants, path-scoped grants or delegations, or
+rewrite MPI and script references. Review those separately. It is not a
+legacy importer; that remains unimplemented.
+
 ## Base objects and relationships
 
 `objects` contains a UUID primary key defaulting to PostgreSQL `uuidv7()`, a

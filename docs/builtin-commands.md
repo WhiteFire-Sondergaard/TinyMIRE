@@ -36,7 +36,7 @@ aliases, and prefixes, even when a prefix is ambiguous.
 The current overridable built-ins are `help`, `look`, `go`, `say`, `pose`,
 `examine`, and `inventory`. The protected built-ins are `connect`, `home`, `@exits`,
 `@name`, `@chown`, `@find`, `@owned`, `@contents`, `@entrances`, `@set`, `@propset`,
-`@describe`, `@success`, `@osuccess`, `@fail`, `@ofail`, `@drop`, `@odrop`,
+`@describe`, `@rdescribe`, `@success`, `@osuccess`, `@fail`, `@ofail`, `@drop`, `@odrop`,
 `@action`, `@create`, `@dig`, `@open`, `@link`, `@unlink`, `@teleport`,
 `@attach`, `@program`, `@capability`, `@register`, and `quit`. For maintainers, this policy
 is declared by the `overridable` value in the command table in
@@ -69,6 +69,7 @@ multiword exit names. `go <exit>` remains available without an override grant.
 | `@set <object>=<property>:<value>` | After connecting |
 | `@propset <object>=<type>:<property>:<value>` | After connecting |
 | `@describe <object>=<message>` | After connecting |
+| `@rdescribe <object>=<message>` | After connecting |
 | `@success <object>=<message>` | After connecting |
 | `@osuccess <object>=<message>` | After connecting |
 | `@fail <object>=<message>` | After connecting |
@@ -214,7 +215,7 @@ The internal
 [`describe` method](objectmethods.md#implemented-first-slice-local-describe)
 checks the request and evaluates the `STRING` property `/_/de`, or the
 matched detail, using restricted MPI. For an object inside another local
-container, it instead selects a nonempty `/_remote_desc`, falling back to
+container, it instead selects a nonempty `/_/rde`, falling back to
 `/_/de` if the remote source is missing or empty before evaluation.
 This does not grant direct property
 access. A missing description is omitted by the method; a non-`STRING`
@@ -621,6 +622,7 @@ migrations, see [server properties](server-properties.md).
 
 ```text
 @describe here=A quiet room.
+@rdescribe me=A distant view.
 @success north=You head north.
 @osuccess north=heads north.
 @fail north=You cannot go that way.
@@ -634,6 +636,7 @@ These are shortcuts for `@set <object>=<property>:<message>`:
 | Command | Property |
 | --- | --- |
 | `@describe` | `/_/de` |
+| `@rdescribe` | `/_/rde` |
 | `@success` | `/_/sc` |
 | `@osuccess` | `/_/osc` |
 | `@fail` | `/_/fl` |
@@ -647,7 +650,9 @@ additional equals signs. An empty message deletes the property and its
 descendants; `^42` stores an integer, just as with `@set`.
 Only descriptions are currently displayed; the other messages are stored
 but not evaluated during movement. Descriptions use restricted MPI, not
-scripts.
+scripts. Controlled-object `examine` displays the raw remote description
+when the viewer may read `/_/rde`. `@r` is ambiguous between `@rdescribe`
+and `@register`; use an unambiguous prefix such as `@rdes` or `@reg`.
 
 Descriptions use `/_/de`, not the former `/_/desc`. Existing disposable
 worlds must move descriptions to the corrected property explicitly; there is
