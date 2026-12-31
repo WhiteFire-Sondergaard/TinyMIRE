@@ -61,6 +61,33 @@ final class LegacyText {
         return Integer.signum(lower(first).compareTo(lower(second)));
     }
 
+    /** Legacy list sorting compares digit runs numerically with its historical zero rules. */
+    static int alphanumericCompare(String first, String second) {
+        int pos = 0;
+        int common = Math.min(first.length(), second.length());
+        while (pos < common && Character.toLowerCase(first.charAt(pos)) == Character.toLowerCase(second.charAt(pos))) {
+            pos++;
+        }
+        if (pos == first.length() || pos == second.length()) return Integer.compare(first.length(), second.length());
+        char a = first.charAt(pos);
+        char b = second.charAt(pos);
+        if (!isDigit(a) || !isDigit(b)) return Character.toLowerCase(a) - Character.toLowerCase(b);
+        int start = pos;
+        while (start > 0 && isDigit(first.charAt(start - 1))) start--;
+        int endA = pos;
+        int endB = pos;
+        while (endA < first.length() && isDigit(first.charAt(endA))) endA++;
+        while (endB < second.length() && isDigit(second.charAt(endB))) endB++;
+        int lenA = endA - start;
+        int lenB = endB - start;
+        if (lenA > 8 || lenB > 8) {
+            return lenA == lenB ? a - b : Integer.compare(lenA, lenB);
+        }
+        int numberA = Integer.parseInt(first.substring(start, endA));
+        int numberB = Integer.parseInt(second.substring(start, endB));
+        return numberA != 0 && numberB != 0 && numberA != numberB ? Integer.compare(numberA, numberB) : a - b;
+    }
+
     static String lower(String text) {
         return text.toLowerCase(Locale.ROOT);
     }

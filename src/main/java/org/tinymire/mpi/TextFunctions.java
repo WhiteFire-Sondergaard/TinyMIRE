@@ -21,6 +21,8 @@ final class TextFunctions {
         into.put("STRIP", (mpi, ctx, args) -> LegacyText.strip(args.get(0), ' ').stripTrailing());
         into.put("TOLOWER", (mpi, ctx, args) -> LegacyText.lower(args.get(0)));
         into.put("TOUPPER", (mpi, ctx, args) -> LegacyText.upper(args.get(0)));
+        into.put("SMATCH", (mpi, ctx, args) ->
+                MpiPattern.matches(mpi, ctx, args.get(0), args.get(1)) ? "1" : "0");
         into.put("RIGHT", (mpi, ctx, args) -> Padding.from(mpi, ctx, args, "RIGHT").right());
         into.put("LEFT", (mpi, ctx, args) -> Padding.from(mpi, ctx, args, "LEFT").left());
         into.put("CENTER", (mpi, ctx, args) -> Padding.from(mpi, ctx, args, "CENTER").center());

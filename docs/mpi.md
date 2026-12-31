@@ -480,8 +480,9 @@ reference code from functions available in live descriptions.
    `lexec`. Characterize legacy lookup and evaluation, then define eligible
    code sources and their authority. Some standalone reference code exists.
 2. **List, text, and pattern operations:** `commas`, `fold`, `lcommon`,
-   `lremove`, `lsort`, `lunion`, `lunique`, and `smatch`. These need
-   implementation and tests for legacy matching, evaluation, and limits.
+   `lremove`, `lsort`, `lunion`, `lunique`, and `smatch` are implemented in
+   both the standalone interpreter and descriptions. See the function
+   inventory for evaluation, limits, and known differences.
 3. **Remaining property-list operations:** `rand`, `select`, and `timesub`,
    along with remaining `list` and `concat` differences. `rand` has
    standalone reference code. Preserve whether selected text is returned as

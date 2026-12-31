@@ -29,6 +29,7 @@ final class ControlFunctions {
         into.put("FOREACH", ControlFunctions::foreach);
         into.put("FILTER", ControlFunctions::filter);
         into.put("PARSE", ControlFunctions::parse);
+        into.put("FOLD", ControlFunctions::fold);
         into.put("NULL", (mpi, ctx, args) -> "");
         into.put("LIT", (mpi, ctx, args) -> args.isEmpty() ? "" : args.getFirst());
         into.put("EVAL", (mpi, ctx, args) -> args.isEmpty() ? "" : args.getFirst());
@@ -209,5 +210,32 @@ final class ControlFunctions {
         }
         mpi.popVariable();
         return out.toString();
+    }
+
+    private static String fold(Invocation mpi, Context ctx, List<String> args) {
+        String accumulatorName = mpi.parseArg(ctx, args.get(0), "FOLD", "arg 1");
+        Invocation.Variable accumulator = mpi.pushVariable(ctx, "FOLD", accumulatorName);
+        try {
+            String itemName = mpi.parseArg(ctx, args.get(1), "FOLD", "arg 2");
+            Invocation.Variable item = mpi.pushVariable(ctx, "FOLD", itemName);
+            try {
+                String separator = args.size() > 4 ? mpi.parseArg(ctx, args.get(4), "FOLD", "arg 5") : ListItems.NEWLINE;
+                if (separator.isEmpty()) throw mpi.abort(ctx, "FOLD", "Can't use Null seperator string");
+                String text = mpi.parseArg(ctx, args.get(2), "FOLD", "arg 3");
+                List<String> items = ListItems.split(text, separator);
+                String result = items.isEmpty() ? "" : items.getFirst();
+                for (int i = 1; i < items.size(); i++) {
+                    mpi.setVariable(accumulator, result);
+                    mpi.setVariable(item, items.get(i));
+                    result = mpi.parseArg(ctx, args.get(3), "FOLD", "arg 4");
+                    checkIterations(mpi, ctx, "FOLD", i);
+                }
+                return result;
+            } finally {
+                mpi.popVariable();
+            }
+        } finally {
+            mpi.popVariable();
+        }
     }
 }

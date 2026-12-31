@@ -1227,6 +1227,19 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
+    public void descriptionsEvaluateListAndPatternFunctions() throws Exception {
+        loadFixture();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                UPDATE object_properties SET prop_text=
+                  '{commas:{mklist:coat,hat}, and ,item,{toupper:{&item}}}|'
+                  || '{fold:a,b,{mklist:1,2,3},{add:{&a},{&b}}}|{smatch:cat,c?t}'
+                WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room));
+        assertEquals("COAT and HAT|6|1", world.look(actor()).description());
+    }
+
+    @Test
     public void descriptionReceivesCommandContextAndLegacyVariables() throws Exception {
         loadFixture();
         UUID explorer = actor();

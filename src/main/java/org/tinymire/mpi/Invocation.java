@@ -33,13 +33,14 @@ final class Invocation {
             "MIN", "MAX", "ISNUM", "DIST", "DICE",
             "EQ", "NE", "GT", "LT", "GE", "LE", "NOT", "AND", "OR", "XOR",
             "IF", "DEFAULT", "LIT", "EVAL", "NL", "NULL",
-            "V", "WITH", "SET", "INC", "DEC", "FUNC", "WHILE", "FOR", "FOREACH", "FILTER", "PARSE",
+            "V", "WITH", "SET", "INC", "DEC", "FUNC", "WHILE", "FOR", "FOREACH", "FILTER", "PARSE", "FOLD",
             "STRLEN", "MIDSTR", "INSTR", "SUBST", "STRIP", "TOLOWER", "TOUPPER",
             "RIGHT", "LEFT", "CENTER", "MKLIST", "COUNT", "SUBLIST", "LRAND", "LMEMBER",
+            "COMMAS", "LCOMMON", "LREMOVE", "LSORT", "LUNION", "LUNIQUE", "SMATCH",
             "SECS", "TIME", "DATE",
             "PROP", "PROP!", "INDEX", "INDEX!", "LIST", "CONCAT", "NAME", "REF", "PRINT", "EXENV");
 
-    private static final class Variable {
+    static final class Variable {
         final String name;
         String value = "";
 
@@ -71,6 +72,7 @@ final class Invocation {
     private final StringBuilder printed = new StringBuilder();
     private int recursion;
     private int instructions;
+    private int patternWork;
 
     Invocation(MpiEngine engine, MpiRequest request) {
         this(engine, request, null, null, null);
@@ -183,7 +185,7 @@ final class Invocation {
     }
 
     /** Brings a new, empty variable into scope. Pair with {@link #popVariable}. */
-    void pushVariable(Context ctx, String functionName, String name) {
+    Variable pushVariable(Context ctx, String functionName, String name) {
         if (name.length() > MAX_NAME_LENGTH) {
             throw abort(ctx, functionName, "Variable name too long.");
         }
@@ -191,7 +193,19 @@ final class Invocation {
         if (variables.size() > MAX_VARIABLES) {
             throw abort(ctx, functionName, "Too many variables already defined.");
         }
-        variables.add(new Variable(name));
+        Variable variable = new Variable(name);
+        variables.add(variable);
+        return variable;
+    }
+
+    void setVariable(Variable variable, String value) {
+        variable.value = truncate(value);
+    }
+
+    void patternStep(Context ctx) {
+        if (++patternWork > 1_000_000) {
+            throw abort(ctx, "SMATCH", "Pattern matching work limit exceeded.");
+        }
     }
 
     void popVariable() {

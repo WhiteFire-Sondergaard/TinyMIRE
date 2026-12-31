@@ -216,8 +216,8 @@ The available internal names are:
 |---|---|
 | Arithmetic and random | `add`, `subt`, `mult`, `div`, `mod`, `abs`, `sign`, `min`, `max`, `isnum`, `dist`, `dice`, `lrand` |
 | Logic and control | `eq`, `ne`, `gt`, `lt`, `ge`, `le`, `not`, `and`, `or`, `xor`, `if`, `default`, `lit`, `eval`, `null` |
-| Variables and iteration | `v`, `with`, `set`, `inc`, `dec`, `func`, `while`, `for`, `foreach`, `filter`, `parse` |
-| Text and lists | `strlen`, `midstr`, `instr`, `subst`, `strip`, `tolower`, `toupper`, `right`, `left`, `center`, `mklist`, `count`, `sublist`, `lmember`, `nl` |
+| Variables and iteration | `v`, `with`, `set`, `inc`, `dec`, `func`, `while`, `for`, `foreach`, `filter`, `parse`, `fold` |
+| Text and lists | `strlen`, `midstr`, `instr`, `subst`, `strip`, `tolower`, `toupper`, `right`, `left`, `center`, `mklist`, `count`, `sublist`, `lmember`, `commas`, `lcommon`, `lremove`, `lsort`, `lunion`, `lunique`, `smatch`, `nl` |
 | Clock | `secs`, `time`, `date` |
 
 `{exenv:field}` reads a server-supplied invocation snapshot as text;
@@ -258,7 +258,9 @@ calls to 2048, and property probes to 2048. Property inheritance is limited
 to 256 objects and lists to 512 entries. Limits fail explicitly; this
 synchronous slice has no separate wall-clock timeout or cancellation API.
 Limits apply together, so a list requiring many inherited probes can exhaust
-the property budget before reaching 512 entries.
+the property budget before reaching 512 entries. The new list and pattern
+operations and their compatibility limits are described in the
+[function inventory](mpi-function-status.md).
 
 Property reads use `{prop:path[,object]}` (inherited) or
 `{prop!:path[,object]}` (strict). The default object is the receiver;

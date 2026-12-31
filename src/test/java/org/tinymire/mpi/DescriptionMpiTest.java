@@ -99,4 +99,22 @@ public class DescriptionMpiTest {
                     MpiRequest.of(invalid, 0, 1), DescriptionMpiTest::identity, properties, environment));
         }
     }
+
+    @Test
+    public void newListFunctionsUseDescriptionLimitsAndPermissions() {
+        assertEquals("A and B|3|b\ra|1", DescriptionMpi.evaluate(
+                "{commas:{mklist:a,b}, and ,v,{toupper:{&v}}}|"
+                + "{fold:a,b,{mklist:1,2},{add:{&a},{&b}}}|"
+                + "{lsort:{mklist:a,b},x,y,{lt:{&x},{&y}}}|{smatch:cat,c?t}",
+                DescriptionMpiTest::identity));
+        assertThrows(IllegalArgumentException.class, () -> DescriptionMpi.evaluate(
+                "{commas:{mklist:a,b}, and ,v,{store:{&v},x}}", DescriptionMpiTest::identity));
+        assertThrows(IllegalArgumentException.class, () -> DescriptionMpi.evaluate(
+                "{fold:a,b,{mklist:1,2},{store:x,y}}", DescriptionMpiTest::identity));
+        assertThrows(IllegalArgumentException.class, () -> DescriptionMpi.evaluate(
+                "{lsort:{mklist:a,b},x,y,{store:x,y}}", DescriptionMpiTest::identity));
+        assertEquals("ABa and b", DescriptionMpi.evaluate(
+                "{commas:{mklist:a,b}, and ,v,{print:{toupper:{&v}}}{&v}}",
+                DescriptionMpiTest::identity));
+    }
 }

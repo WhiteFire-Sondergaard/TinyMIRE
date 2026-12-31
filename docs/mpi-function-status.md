@@ -41,7 +41,7 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `and` | Yes | Yes | Short-circuits. |
 | `awake` | No | No | Presence query. |
 | `center` | Yes | Yes | Width and fill are bounded. |
-| `commas` | No | No | Format a list. |
+| `commas` | Yes | Yes | Formats a list; optionally evaluates a mapping expression. |
 | `concat` | Partial | Yes | Description reads authorized legacy lists or ARRAYs, joins as prose; no implicit evaluation. |
 | `contains` | No | No | Containment relationship. |
 | `contents` | No | Yes | Interpreter object-store operation only; no live description access. |
@@ -68,7 +68,7 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `exits` | No | Yes | Interpreter object-store operation only. |
 | `filter` | Yes | Yes | Evaluates a predicate over a text list; bounded iterations. |
 | `flags` | No | No | Object flags. |
-| `fold` | No | No | List reduction. |
+| `fold` | Yes | Yes | Reduces a list using an evaluated expression and scoped variables. |
 | `for` | Yes | Yes | Numeric iteration; bounded iterations. |
 | `force` | No | No | Command execution as another object. |
 | `foreach` | Yes | Yes | Iterates over a text list; bounded iterations. |
@@ -90,7 +90,7 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `istype` | No | Yes | Interpreter object-store type check only. |
 | `kill` | No | No | Cancel scheduled work. |
 | `lastused` | No | No | Object metadata. |
-| `lcommon` | No | No | List intersection. |
+| `lcommon` | Yes | Yes | Case-insensitive intersection, in second-list order. |
 | `le` | Yes | Yes | Numeric or case-insensitive text comparison. |
 | `left` | Yes | Yes | Width and fill are bounded. |
 | `lexec` | No | Yes | Interpreter property-list execution only. |
@@ -102,12 +102,12 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `loc` | No | Yes | Interpreter object-store location only. |
 | `locked` | No | No | Lock check. |
 | `lrand` | Yes | Yes | Selects a random text-list item. |
-| `lremove` | No | No | List difference. |
-| `lsort` | No | No | List sorting. |
+| `lremove` | Yes | Yes | Case-insensitive list difference, removing duplicates. |
+| `lsort` | Yes | Yes | Legacy alphanumeric order or an evaluated comparison expression. |
 | `lt` | Yes | Yes | Numeric or case-insensitive text comparison. |
 | `ltimestr` | No | No | Duration formatting. |
-| `lunion` | No | No | List union. |
-| `lunique` | No | No | List deduplication. |
+| `lunion` | Yes | Yes | Case-insensitive union, retaining first occurrences. |
+| `lunique` | Yes | Yes | Case-insensitive list deduplication. |
 | `max` | Yes | Yes | Uses numeric or case-insensitive text comparison. |
 | `midstr` | Yes | Yes | Positions operate on Java string indices. |
 | `min` | Yes | Yes | Uses numeric or case-insensitive text comparison. |
@@ -141,7 +141,7 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `select` | No | No | Select a property-list entry. |
 | `set` | Yes | Yes | Changes an invocation-local variable, not a property. |
 | `sign` | Yes | Yes | Integer sign. |
-| `smatch` | No | No | Pattern matching. |
+| `smatch` | Yes | Yes | Legacy-style wildcards with a shared matching-work limit. |
 | `stimestr` | No | No | Duration formatting. |
 | `store` | No | Yes | Interpreter property-store write only; description writes are unavailable. |
 | `strip` | Yes | Yes | Strips text using the current Java implementation. |
@@ -172,6 +172,16 @@ rechecks, but not every legacy conversion or world operation. In particular,
 `index` and `index!` automatically evaluate the second property's value.
 See the [description contract](objectmethods.md#implemented-first-slice-local-describe)
 for the exact list precedence, supported types, limits and failure behavior.
+
+`commas`, `fold`, and custom `lsort` expressions run in the current
+invocation, sharing its variables, authorization, output, and budgets.
+The list operations abort at 512 iterations; for `fold` these exclude the
+initial accumulator item. This also applies to `commas`, whose inspected
+legacy implementation has no separate iteration limit. `smatch`
+shares a one-million-step work limit across an invocation. Its character
+matching uses Java characters and case conversion, not the legacy C byte and
+locale model. It does not reproduce the legacy matcher's out-of-bounds read
+when a negated character class is tested at the end of a string.
 
 ## Additional syntax and legacy macros
 
