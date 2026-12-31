@@ -184,9 +184,10 @@ personas or owners. Enabling does not change passwords or other active flags.
 
 Run the packaged application with the chosen server and disposable database
 properties files as arguments, then connect as above. Selecting Explorer
-shows the persona's current room, evaluated description, and exits. Try
+shows the persona's current room, evaluated description, and visible contents. Try
 `look`, `go north`, `look`, and `go south`; disconnecting and reconnecting
-keeps the persona's location. `help` lists available commands.
+keeps the persona's location. `@exits` lists exits where permitted; room look
+does not yet display obvious exits. `help` lists available commands.
 
 The old `experimentalWorld` server setting is no longer used and must be
 removed from existing configuration files; the database-backed world is now

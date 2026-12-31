@@ -1,8 +1,7 @@
 # Look command: legacy behavior and implementation slices
 
-**Status:** Legacy source study and proposed implementation plan. Except where
-identified as current TinyMIRE behavior, nothing here is implemented or a
-settled security or event API. Slices are reviewable increments, not a
+**Status:** Legacy source study and implementation plan. Slice 1 is implemented;
+later slices remain proposals, not a settled security or event API. Slices are reviewable increments, not a
 commitment to reproduce every legacy detail.
 
 ## Evidence and scope
@@ -25,13 +24,12 @@ the proposed TinyMIRE behavior.
 
 ## Current TinyMIRE baseline
 
-The built-in `look` displays the persona, current room, restricted-MPI room
-description, and exits. It ignores supplied arguments; it does not yet look
-at a specified object or list room contents. The same room presentation is
-used after movement. The built-in is overridable under the normal command
-dispatch rules. The internal `describe` method is restricted to the
-requester's current room. See [built-in commands](builtin-commands.md#look),
-[object methods](objectmethods.md#implemented-first-slice-room-describe),
+The built-in `look` displays the current room or a selected local object's
+restricted-MPI description and visible contents. Rooms show their name;
+ordinary objects do not. The same room presentation is used after movement.
+Aliases are overridable under normal command dispatch. The internal `describe`
+method is restricted to local receivers. See [built-in commands](builtin-commands.md#look),
+[object methods](objectmethods.md#implemented-first-slice-local-describe),
 and [design](design.md#command-dispatch).
 
 ## What the supplied `cmd-look` does
@@ -291,30 +289,28 @@ Each slice should update user-facing documentation and use focused tests
 with synthetic objects. The suggested order is flexible; a slice must not
 claim dependencies are implemented before they exist.
 
-### Slice 1: Local look and presentation
+### Slice 1: Local look and presentation (implemented)
 
-- Accept bare `look`, `look here`, and `look [at] <local target>`, including
-  `me` and permitted references. Define exact name, alias, ambiguity, and
-  authorization behavior using the shared matcher and visibility policy;
-  protect against guessing inaccessible objects.
-- Consider the reported `lookat` family and `read` family explicitly
-  rather than assuming ordinary `look` prefix matching supplies them.
-  Decide their interaction with built-in and exit precedence, the `at` flag,
-  and empty arguments; retain the existing command-dispatch protections.
-- Render room names, descriptions, and visible contents in the legacy order.
-  Do not prepend a name for ordinary things, personas, scripts, or exits.
-  Display the ordinary-object missing-description fallback. Emit a contents
+- Supports bare `look`, `look here`, and `look [at] <local target>`, including
+  `me` and permitted references. Uses the shared matcher and visibility policy
+  for names, aliases, ambiguity, and authorization.
+- The reported `lookat` and `read` families are explicit overridable aliases.
+  Bare `lookat` and `look at` both select the current room. There is no
+  separate `at` behavior until remote descriptions are implemented.
+- Renders room names, descriptions, and visible contents in the legacy order.
+  Does not prepend a name for ordinary things, personas, scripts, or exits.
+  Displays the ordinary-object missing-description fallback. Emits a contents
   header only when something is visible, using `Carrying:` for personas and
   `Contents:` otherwise.
-- Replace the prototype's `Persona:`, `Room:`, and `Exits:` presentation
+- Replaces the prototype's `Persona:`, `Room:`, and `Exits:` presentation
   for explicit and automatic room looks. Legacy `cmd-look` does not itself
   build an obvious-exit list, but room success-message code can; preserve
   that workflow through the separate obvious-exits slice.
-- Extend the current room-only description boundary deliberately for each
-  supported receiver and context. Retain the caller, receiver, authorization
-  and ownership rechecks; do not just remove its locality check. Apply
-  TinyMIRE visibility rules, not a blind copy of legacy DARK and flag rules.
-  Outcome fields are a later slice, so make their absence explicit.
+- Extends descriptions to the viewer and directly local personas, things,
+  scripts, and exits. Caller, locality, authorization, property and ownership
+  checks are revalidated. Contents require the existing collection permission,
+  and entries without identity or location visibility are omitted. Outcome
+  fields remain a later slice.
 - Acceptance: bare look and automatic look render consistently; room and
   ordinary-object name behavior differs as above; missing, denied, ambiguous,
   hidden, empty-contents, and visible-contents cases are tested.

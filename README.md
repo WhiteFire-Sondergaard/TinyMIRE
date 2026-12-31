@@ -36,7 +36,7 @@ editing properties and script drafts, building objects, and live room speech
 in a PostgreSQL world. Multiple connections can select the same persona.
 An active persona can invoke a published JavaScript or opt-in Lua script through
 a single-destination room exit. An importer and production-ready messaging
-services are not implemented. Current-room descriptions run a restricted
+services are not implemented. Local object descriptions run a restricted
 MPI slice with authorized property reads; general MPI world access and
 script execution are not implemented.
 
@@ -57,7 +57,7 @@ script execution are not implemented.
 - [Look command research and plan](docs/look-command.md) — legacy `cmd-look`
   behavior and proposed implementation slices.
 - [Design](docs/design.md) — goals, object model, migration, and open questions.
-- [Object methods](docs/objectmethods.md) — the built-in room description method
+- [Object methods](docs/objectmethods.md) — the built-in local description method
   and proposed authority, customization, and calling conventions.
 - [Execution and events](docs/execution.md) — processes, scheduling, events,
   periodic work, and command dispatch.
@@ -70,7 +70,7 @@ script execution are not implemented.
 - [MPI research and design](docs/mpi.md) — legacy behavior, compatibility
   concerns, and the initial Java interpreter slice.
 - [MPI function status](docs/mpi-function-status.md) — per-function availability
-  in room descriptions and the standalone interpreter.
+  in local descriptions and the standalone interpreter.
 - [Extension languages](docs/extensions.md) — shared scripting requirements,
   MUF capability research, and migration planning.
 - [JavaScript evaluation and API](docs/javascript.md) — current experimental

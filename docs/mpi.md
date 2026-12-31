@@ -1,6 +1,6 @@
 # MPI: legacy behavior and a TinyMIRE design
 
-**Status:** Research, proposals, and a restricted room-description runtime;
+**Status:** Research, proposals, and a restricted local-description runtime;
 not a finalized compatibility specification or a general MPI runtime.
 
 MPI is a text-oriented language embedded in world data: descriptions, message
@@ -20,10 +20,10 @@ The upstream MIT notice is preserved in
 The `org.tinymire.mpi` package includes the parser, function registry, common
 legacy functions, request/result types, dbref-facing interfaces, and an
 in-memory legacy emulator for tests. A separate restricted invocation evaluates
-current-room `/_/de` with internal functions, buffered `{print}`, `me`/`this`
+local-receiver `/_/de` with internal functions, buffered `{print}`, `me`/`this`
 identity access, and authorized read-only property access. It does not use
 the emulator's world or permissions. See
-[room describe](objectmethods.md#implemented-first-slice-room-describe) for
+[local describe](objectmethods.md#implemented-first-slice-local-describe) for
 the allowlist and limits. General MPI world adapters are not implemented.
 See the [function status inventory](mpi-function-status.md) for the current
 availability of every registered legacy function.
@@ -55,7 +55,7 @@ repository.
 Lua and inherited MPI description property reads use the same envprop gate.
 Their traversal and value conversion differ to preserve their language
 contracts; see [extensions](extensions.md#properties-locks-and-mpi) and
-[room describe](objectmethods.md#implemented-first-slice-room-describe).
+[local describe](objectmethods.md#implemented-first-slice-local-describe).
 General MPI world integration remains unimplemented.
 
 For the historical investigation on the author's machine, the inputs were
@@ -281,7 +281,7 @@ concurrency considerations.
 
 **Current description slice:** `list` and `concat` read native ARRAYs or the
 legacy numbered formats, with authorized inheritance. `prop`, `prop!`, `index`
-and `index!` are available as well. See the [description contract](objectmethods.md#implemented-first-slice-room-describe)
+and `index!` are available as well. See the [description contract](objectmethods.md#implemented-first-slice-local-describe)
 for exact precedence, conversion, limits, and evaluation behavior. This is
 not a general MPI world adapter or a shared property-list reader.
 
@@ -360,7 +360,7 @@ the same permitted messaging API available to ordinary commands.
 ### Returned output versus notifications
 
 Treat an invocation's evaluated text and bounded response output as
-request-scoped. For a room description, `{print:...}` accumulates
+request-scoped. For a local description, `{print:...}` accumulates
 values in execution order without automatic separators, returning an empty
 string at its expression position. On success the printed prefix precedes
 the final result; `A{print:B}C{print:D}E` produces `BDACE`. Failure discards
@@ -441,7 +441,7 @@ ambiguous side effects.
    evaluation order. Inventory use of each built-in and macro.
 2. **Implement a bounded pure core.** An initial Java parser, per-invocation
    state, common control/numeric/text/list functions, explicit errors, and
-   an in-memory legacy test world now exist. The restricted room-description
+   an in-memory legacy test world now exist. The restricted local-description
    mode has its own execution context and resource boundaries.
 3. **Add authorized read-only world access.** Introduce typed reference and
    property adapters and strict/inherited lookup under real policies. Mark

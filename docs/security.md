@@ -386,7 +386,7 @@ private to read and wizard-only to write. The `.`, `_`, and `%` designations
 are legacy conventions. Explicit property grants can add narrowly scoped
 exceptions. Subtree deletion
 or clearing is denied atomically if any affected property is not writable.
-Listings filter inaccessible paths and counts. Room `look` intentionally
+Listings filter inaccessible paths and counts. Local `look` intentionally
 displays `/_/de` as a description without exposing it through direct
 property access. JSON values are not separately filtered inside a visible
 property. Lua directory queries use the same filtering: an implicit directory
@@ -742,17 +742,19 @@ to active personas; nested delegation is not implemented. See
 
 ## Object methods and request-scoped relationships
 
-**Implemented slice:** Room `look` calls an internal fixed built-in
+**Implemented slice:** Local `look` calls an internal fixed built-in
 `describe` method. It validates an active persona and account, restricts the
-receiver to that persona's current room, and checks the existing `look` policy
+receiver to that persona, the current room, or an object directly in the room
+or carried by the persona, and checks the existing `look` policy
 before reading `/_/de`. This intentional disclosure does not grant direct
-property access. A restricted MPI evaluator uses the receiver owner's
-ordinary identity without wizard-derived authority; it exposes selected
+property access. A restricted MPI evaluator uses the receiver's persona or
+group owner, or the persona receiver itself, without wizard-derived authority;
+it exposes selected
 internal functions, buffered output, requester/receiver identity, and
 authorized property reads. Property decisions include grants to the receiver,
 and are rechecked before output is returned. The `look`
 policy remains permissive; there is no general method-call grant model yet.
-See [object methods](objectmethods.md#implemented-first-slice-room-describe)
+See [object methods](objectmethods.md#implemented-first-slice-local-describe)
 for the contract and next steps.
 
 **Direction:** A request for another object's information, such as `look` or

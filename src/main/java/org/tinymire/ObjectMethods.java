@@ -9,7 +9,7 @@ import java.util.UUID;
 import org.tinymire.mpi.DescriptionMpi;
 
 final class ObjectMethods {
-    private record Frame(UUID initiator, UUID requester, UUID receiver, UUID principal, long ownerGeneration) { }
+    record Frame(UUID initiator, UUID requester, UUID receiver, UUID principal, long ownerGeneration) { }
     private record Start(Frame frame, Optional<String> source) { }
 
     private static final class NameUse {
@@ -17,7 +17,7 @@ final class ObjectMethods {
     }
 
     @FunctionalInterface
-    private interface Checked<T> {
+    interface Checked<T> {
         T run() throws SQLException;
     }
 
@@ -79,20 +79,21 @@ final class ObjectMethods {
         return result;
     }
 
-    private Frame authorize(UUID requester, UUID receiver, Frame expected) throws SQLException {
+    Frame authorize(UUID requester, UUID receiver, Frame expected) throws SQLException {
         DatabaseWorld.requirePersona(connection, requester, false);
+        if (!LocalLook.local(connection, requester, receiver)) {
+            throw new SQLException("Describe requires a local receiver");
+        }
         Frame frame;
         try (PreparedStatement query = connection.prepareStatement("""
-                SELECT room.owner_id, room.owner_generation
-                FROM objects requester
-                JOIN objects room ON room.id=requester.location_id AND room.object_type='ROOM'
-                WHERE requester.id=? AND room.id=?
+                SELECT CASE WHEN receiver.object_type='PERSONA' THEN receiver.id ELSE receiver.owner_id END,
+                       receiver.owner_generation
+                FROM objects receiver WHERE receiver.id=?
                 """)) {
-            query.setObject(1, requester);
-            query.setObject(2, receiver);
+            query.setObject(1, receiver);
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) {
-                    throw new SQLException("Describe requires the requester's current room");
+                    throw new SQLException("Describe requires a local receiver");
                 }
                 frame = new Frame(requester, requester, receiver, rows.getObject(1, UUID.class), rows.getLong(2));
             }
@@ -102,7 +103,7 @@ final class ObjectMethods {
             throw new IllegalArgumentException("Description receiver ownership changed.");
         }
         if (!authorization.allows(connection, requester, receiver, "look")) {
-            throw new SQLException("Policy denied looking at the room");
+            throw new SQLException("Policy denied looking at the object");
         }
         try {
             ExecutionContext.requirePrincipal(connection, frame.principal());
@@ -152,7 +153,7 @@ final class ObjectMethods {
         return new ObjectInformation(connection, authorization.forScript(false), frame.principal(), frame.receiver());
     }
 
-    private <T> T coordinated(Checked<T> action) throws SQLException {
+    <T> T coordinated(Checked<T> action) throws SQLException {
         if (!connection.getAutoCommit()) {
             throw new IllegalStateException("Description requires an unallocated database transaction.");
         }
@@ -193,7 +194,7 @@ final class ObjectMethods {
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) return Optional.empty();
                 if (!rows.getString(1).equals("STRING")) {
-                    throw new SQLException("Room description must be a STRING property");
+                    throw new SQLException("Description must be a STRING property");
                 }
                 return Optional.of(rows.getString(2));
             }

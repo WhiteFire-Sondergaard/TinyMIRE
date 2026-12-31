@@ -33,7 +33,7 @@ editing and publication. An active persona can invoke a single enabled,
 published JavaScript or opt-in Lua destination through a room exit. This is
 experimental: substantial authorization remains permissive, and there is no
 importer, complete security policy, or implementation of the other proposed
-messaging services. A restricted MPI slice runs room descriptions; broader MPI
+messaging services. A restricted MPI slice runs local object descriptions; broader MPI
 world integration remains future work. See [usage](usage.md), [database](database.md),
 and [execution](execution.md) for precise limits.
 
@@ -262,8 +262,8 @@ directly. See [MPI output](mpi.md#returned-output-versus-notifications).
 best-effort basis, preserve original MPI, and report uncertain cases for
 review. Shared code and conditional calls can make it impossible to infer
 whether a tell contributes to a description. Exact conversion rules, response
-limits beyond the initial room slice, compatibility behavior, and the range
-of authorized side effects remain open. `{print}` is implemented for room
+limits beyond the initial description slice, compatibility behavior, and the range
+of authorized side effects remain open. `{print}` is implemented for local
 descriptions; the proposed conversion is not.
 
 ## Design sequence and open questions

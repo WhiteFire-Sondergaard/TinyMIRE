@@ -33,7 +33,8 @@ final class MudServer implements Closeable {
     private static final CommandMatcher COMMANDS = new CommandMatcher(List.of(
             new CommandMatcher.Command("help", false, List.of(), true),
             new CommandMatcher.Command("connect", false, List.of()),
-            new CommandMatcher.Command("look", false, List.of(), true),
+            new CommandMatcher.Command("look", false,
+                    List.of("lookat", "looat", "loat", "lat", "read", "rea", "re"), true),
             new CommandMatcher.Command("go", false, List.of(), true),
             new CommandMatcher.Command("home", false, List.of()),
             new CommandMatcher.Command("say", false, List.of(), true),
@@ -348,7 +349,10 @@ final class MudServer implements Closeable {
                 connect(player, argument);
                 break;
             case "look":
-                showRoom(player);
+                String target = argument;
+                if (target.equalsIgnoreCase("at")) target = "";
+                else if (target.regionMatches(true, 0, "at ", 0, 3)) target = target.substring(3).trim();
+                showLook(player, target);
                 break;
             case "go":
                 if (argument.isEmpty()) {
@@ -713,26 +717,30 @@ final class MudServer implements Closeable {
     }
 
     private void showRoom(Player player) throws IOException {
+        showLook(player, "");
+    }
+
+    private void showLook(Player player, String target) throws IOException {
         try {
-            World.Room room = world.look(player.actor);
-            player.sendLine("Persona: " + safeText(room.persona()));
-            player.sendLine("Room: " + safeText(room.name()));
-            if (room.description() != null) {
-                for (String line : room.description().split("\\r\\n|\\r|\\n", -1)) {
+            World.Look result = world.look(player.actor, target);
+            if (result.type() == World.ObjectType.ROOM) player.sendLine(safeText(result.name()));
+            if (result.description() != null) {
+                for (String line : result.description().split("\\r\\n|\\r|\\n", -1)) {
                     player.sendLine(safeText(line));
                 }
+            } else if (result.type() != World.ObjectType.ROOM) {
+                player.sendLine("You see nothing special.");
             }
-            List<String> exits = new ArrayList<>();
-            for (String exit : room.exits()) {
-                exits.add(safeText(exit));
+            if (!result.contents().isEmpty()) {
+                player.sendLine(result.type() == World.ObjectType.PERSONA ? "Carrying:" : "Contents:");
+                for (String item : result.contents()) player.sendLine(safeText(item));
             }
-            player.sendLine("Exits: " + (exits.isEmpty() ? "(none)" : String.join(", ", exits)));
         } catch (IllegalArgumentException e) {
-            player.sendLine("Unable to display the room: " + safeText(e.getMessage()));
+            player.sendLine("Unable to look: " + safeText(e.getMessage()));
         } catch (SQLException e) {
-            LOG.log(Level.WARNING, "Unable to look in experimental world", e);
+            LOG.log(Level.WARNING, "Unable to look", e);
             criticalAlerts.databaseFailure();
-            player.sendLine("Unable to load the room; see server log.");
+            player.sendLine("Unable to look; see server log.");
         }
     }
 

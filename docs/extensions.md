@@ -5,7 +5,7 @@ interfaces for extension languages; most are not implemented. Experimental
 JavaScript and opt-in Lua runtimes are available, and active personas
 can invoke them through a single-script room exit. There is no MUF runtime,
 general script API, event system, scheduler, or production-ready scripting
-boundary. A restricted Java MPI evaluator runs room descriptions, but general MPI is not wired
+boundary. A restricted Java MPI evaluator runs local descriptions, but general MPI is not wired
 to live world data or script invocation. See the [current JavaScript API and runtime evaluation](javascript.md)
 for what works and its limits. See [Lua scripting](user/lua.md) for its API and
 restrictions, and [Lua development](lua.md) for runtime evaluation.
@@ -218,7 +218,7 @@ and ancestor rooms, skipping intermediate non-rooms, and returns native values
 including empty strings. MPI follows its existing location-chain and
 text-conversion rules, including skipping empty inherited scalar values.
 See [Lua](user/lua.md#properties) and
-[room describe](objectmethods.md#implemented-first-slice-room-describe) for
+[local describe](objectmethods.md#implemented-first-slice-local-describe) for
 their contracts and limits.
 
 Lua's `pronoun` and `pronoun_sub` helpers use a configurable defaults array

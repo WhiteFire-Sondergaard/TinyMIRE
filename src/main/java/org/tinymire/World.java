@@ -8,7 +8,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 interface World {
-    record Room(String persona, String name, String description, List<String> exits) { }
+    record Look(String name, ObjectType type, String description, List<String> contents) { }
     record RoomAudience(UUID room, String speaker, List<UUID> recipients) { }
     record HomeMove(RoomAudience departure, RoomAudience arrival) { }
     enum ScriptLanguage { JS, LUA, MUF, MPI }
@@ -44,7 +44,10 @@ interface World {
     boolean isAddressBlocked(InetAddress address) throws SQLException;
     Optional<UUID> authenticate(String name, String password, InetAddress address) throws SQLException;
     boolean isWizard(UUID persona) throws SQLException;
-    Room look(UUID actor) throws SQLException;
+    Look look(UUID actor, String target) throws SQLException;
+    default Look look(UUID actor) throws SQLException {
+        return look(actor, "");
+    }
     HomeMove goHome(UUID actor) throws SQLException;
     MoveOutcome move(UUID actor, String name) throws SQLException;
     default MoveOutcome move(UUID actor, String name, boolean requireBuiltinOverride) throws SQLException {

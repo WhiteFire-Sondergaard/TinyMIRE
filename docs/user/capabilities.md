@@ -62,7 +62,7 @@ can inspect or change that default:
 
 An explicit persona choice overrides the default. Denying the relationship
 permission does not remove independent identity access: the requester is
-local to the receiver in the current room-only description slice, so its
+local to the receiver in the current description slice, so its
 name can still be readable under the existing locality policy. These settings
 are separate from additive capability grants and their audit history.
 

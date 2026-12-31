@@ -38,9 +38,9 @@ species method under the requester relationship.
   requester location produces the agreed non-object marker, not a room
   reference.
 
-These are future acceptance goals; current `look` supports a restricted MPI
-current-room description with buffered `{print}`, but not thing descriptions,
-requester methods, property writes, or notifications. See
+These are future acceptance goals; current `look` supports restricted MPI
+local-object descriptions with buffered `{print}`, but not requester methods,
+property writes, or notifications. See
 [executable descriptions](objectmethods.md#direction-for-executable-descriptions).
 
 ## Remote cinfo request

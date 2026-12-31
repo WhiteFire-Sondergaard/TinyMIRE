@@ -1,0 +1,99 @@
+package org.tinymire;
+
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+final class LocalLook {
+    private LocalLook() { }
+
+    static World.Look look(Connection connection, WorldAuthorization authorization, UUID actor, String target)
+            throws SQLException {
+        ObjectMethods methods = new ObjectMethods(connection, authorization);
+        ObjectMethods.Frame frame = methods.coordinated(() -> {
+            DatabaseWorld.requirePersona(connection, actor, false);
+            ObjectExamination.Target found = ObjectExamination.resolveLocal(connection, actor, target);
+            if (found.error() != null) throw new IllegalArgumentException(found.error());
+            if (!local(connection, actor, found.id())) {
+                throw new IllegalArgumentException("I don't see that here.");
+            }
+            ObjectMethods.Frame authorized = methods.authorize(actor, found.id(), null);
+            ObjectInformation information = new ObjectInformation(connection, authorization, actor, actor);
+            if (!information.canIdentity(found.id())) {
+                throw new IllegalArgumentException("I don't see that here.");
+            }
+            return authorized;
+        });
+        Optional<String> description = methods.describe(actor, frame.receiver());
+        return methods.coordinated(() -> {
+            methods.authorize(actor, frame.receiver(), frame);
+            ObjectInformation information = new ObjectInformation(connection, authorization, actor, actor);
+            if (!information.canIdentity(frame.receiver())) {
+                throw new IllegalArgumentException("Look target is no longer visible.");
+            }
+            String name;
+            World.ObjectType type;
+            try (PreparedStatement query = connection.prepareStatement(
+                    "SELECT name, object_type::text FROM objects WHERE id=?")) {
+                query.setObject(1, frame.receiver());
+                try (ResultSet rows = query.executeQuery()) {
+                    if (!rows.next()) throw new SQLException("Look target is unavailable.");
+                    name = rows.getString(1);
+                    type = World.ObjectType.valueOf(rows.getString(2));
+                }
+            }
+            List<String> contents = new ArrayList<>();
+            int bytes = 0;
+            if (information.canCollection(frame.receiver(), true)) {
+                try (PreparedStatement query = connection.prepareStatement("""
+                        SELECT id FROM objects WHERE location_id=? AND id<>?
+                          AND object_type NOT IN ('ROOM', 'EXIT', 'USER')
+                        ORDER BY location_order DESC, id LIMIT 4097
+                        """)) {
+                    query.setObject(1, frame.receiver());
+                    query.setObject(2, actor);
+                    try (ResultSet rows = query.executeQuery()) {
+                        int examined = 0;
+                        while (rows.next()) {
+                            if (++examined > ObjectInformation.MAX_RESULTS) throw new ObjectInformation.Limit();
+                            UUID item = rows.getObject(1, UUID.class);
+                            if (!information.canIdentity(item)
+                                    || !information.locationVisible(item, frame.receiver())) continue;
+                            String text = information.read(item, ObjectInformation.Operation.UNPARSE)
+                                    .orElseThrow().value();
+                            bytes += text.getBytes(StandardCharsets.UTF_8).length;
+                            if (bytes > ObjectInformation.MAX_BYTES) throw new ObjectInformation.Limit();
+                            contents.add(text);
+                        }
+                    }
+                }
+            }
+            return new World.Look(name, type, description.orElse(null), List.copyOf(contents));
+        });
+    }
+
+    static boolean local(Connection connection, UUID actor, UUID target) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement("""
+                SELECT EXISTS (
+                  SELECT 1 FROM objects actor
+                  JOIN objects room ON room.id=actor.location_id AND room.object_type='ROOM'
+                  JOIN objects target ON target.id=?
+                  WHERE actor.id=? AND (target.id IN (actor.id, room.id)
+                    OR (target.object_type IN ('PERSONA', 'THING', 'SCRIPT', 'EXIT')
+                        AND target.location_id IN (actor.id, room.id))))
+                """)) {
+            query.setObject(1, target);
+            query.setObject(2, actor);
+            try (ResultSet rows = query.executeQuery()) {
+                rows.next();
+                return rows.getBoolean(1);
+            }
+        }
+    }
+}

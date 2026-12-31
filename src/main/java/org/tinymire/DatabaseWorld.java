@@ -1444,40 +1444,9 @@ final class DatabaseWorld implements World {
     }
 
     @Override
-    public Room look(UUID actor) throws SQLException {
+    public Look look(UUID actor, String target) throws SQLException {
         try (Connection connection = database.connect()) {
-            requirePersona(connection, actor, false);
-            UUID roomId;
-            String name;
-            String persona;
-            try (PreparedStatement statement = connection.prepareStatement("""
-                    SELECT room.id, room.name, player.name
-                    FROM objects player
-                    JOIN objects room ON room.id = player.location_id AND room.object_type = 'ROOM'
-                    WHERE player.id = ?
-                    """)) {
-                statement.setObject(1, actor);
-                try (ResultSet result = statement.executeQuery()) {
-                    if (!result.next()) {
-                        throw new SQLException("Persona is not in a room");
-                    }
-                    roomId = result.getObject(1, UUID.class);
-                    name = result.getString(2);
-                    persona = result.getString(3);
-                }
-            }
-            Optional<String> description = new ObjectMethods(connection, authorization).describe(actor, roomId);
-            List<String> exits = new ArrayList<>();
-            try (PreparedStatement exitQuery = connection.prepareStatement("""
-                    SELECT name FROM objects WHERE location_id = ? AND object_type = 'EXIT'
-                    ORDER BY location_order DESC, id
-                    """)) {
-                exitQuery.setObject(1, roomId);
-                try (ResultSet rows = exitQuery.executeQuery()) {
-                    while (rows.next()) exits.add(rows.getString(1));
-                }
-            }
-            return new Room(persona, name, description.orElse(null), List.copyOf(exits));
+            return LocalLook.look(connection, authorization, actor, target);
         }
     }
 

@@ -139,20 +139,29 @@ final class ObjectExamination {
 
     static Target resolve(Connection connection, UUID actor, UUID principal, String target, Set<World.ObjectType> types,
             boolean wizardAuthority) throws SQLException {
+        return resolve(connection, actor, principal, target, types, wizardAuthority, false);
+    }
+
+    static Target resolveLocal(Connection connection, UUID actor, String target) throws SQLException {
+        return resolve(connection, actor, actor, target, Set.of(World.ObjectType.values()), true, true);
+    }
+
+    private static Target resolve(Connection connection, UUID actor, UUID principal, String target,
+            Set<World.ObjectType> types, boolean wizardAuthority, boolean localOnly) throws SQLException {
         if (types.isEmpty()) {
             throw new IllegalArgumentException("Specify at least one object type.");
         }
         Array allowed = connection.createArrayOf("object_type_enum",
                 types.stream().map(Enum::name).toArray(String[]::new));
         try {
-            return resolve(connection, actor, principal, target, allowed, wizardAuthority);
+            return resolve(connection, actor, principal, target, allowed, wizardAuthority, localOnly);
         } finally {
             allowed.free();
         }
     }
 
     private static Target resolve(Connection connection, UUID actor, UUID principal, String target, Array types,
-            boolean wizardAuthority)
+            boolean wizardAuthority, boolean localOnly)
             throws SQLException {
         String expression;
         Object value;
@@ -173,7 +182,7 @@ final class ObjectExamination {
         } else if (target.startsWith("*")) {
             return playerName(connection, principal, target.substring(1), types, wizardAuthority);
         } else {
-            return localName(connection, actor, target, types);
+            return localName(connection, actor, target, types, localOnly);
         }
         try (PreparedStatement query = connection.prepareStatement(
                 "SELECT id FROM objects WHERE id = " + expression + " AND object_type=ANY(?)")) {
@@ -231,7 +240,8 @@ final class ObjectExamination {
         }
     }
 
-    private static Target localName(Connection connection, UUID actor, String name, Array types) throws SQLException {
+    private static Target localName(Connection connection, UUID actor, String name, Array types, boolean localOnly)
+            throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT o.id FROM objects o JOIN objects actor ON actor.id=?
                 WHERE o.object_type NOT IN ('ROOM', 'USER', 'EXIT')
@@ -245,7 +255,7 @@ final class ObjectExamination {
             query.setArray(3, types);
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) {
-                    Target inherited = inheritedExit(connection, actor, name, types);
+                    Target inherited = inheritedExit(connection, actor, name, types, localOnly);
                     return inherited.id() != null || !inherited.error().equals("I don't see that here.")
                             ? inherited : partialName(connection, actor, name, types);
                 }
@@ -256,7 +266,8 @@ final class ObjectExamination {
         }
     }
 
-    private static Target inheritedExit(Connection connection, UUID actor, String name, Array types) throws SQLException {
+    private static Target inheritedExit(Connection connection, UUID actor, String name, Array types, boolean localOnly)
+            throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
                 WITH RECURSIVE environment(id, parent, distance, path) AS (
                     SELECT room.id, room.location_id, 0, ARRAY[room.id]
@@ -281,6 +292,7 @@ final class ObjectExamination {
                 WHERE EXISTS (SELECT 1 FROM unnest(string_to_array(exit.name, ';')) alias
                               WHERE lower(trim(alias))=lower(?))
                   AND exit.object_type=ANY(?)
+                  AND (NOT ? OR exit.location_id IN (?, (SELECT location_id FROM objects WHERE id=?)))
                 ORDER BY priority DESC, sources.distance, exit.id
                 """)) {
             query.setObject(1, actor);
@@ -288,6 +300,9 @@ final class ObjectExamination {
             query.setObject(3, actor);
             query.setString(4, name);
             query.setArray(5, types);
+            query.setBoolean(6, localOnly);
+            query.setObject(7, actor);
+            query.setObject(8, actor);
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) return new Target(null, "I don't see that here.");
                 UUID id = rows.getObject(1, UUID.class);

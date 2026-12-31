@@ -1,6 +1,6 @@
 # Object methods
 
-**Status:** An internal, fixed built-in room `describe` method is implemented
+**Status:** An internal, fixed built-in local `describe` method is implemented
 and used by `look`, including restricted MPI evaluation. General method
 dispatch, script bindings, user-defined methods, and guest-language calls
 are not implemented. The broader design remains proposals and open questions.
@@ -145,14 +145,15 @@ output must not accidentally become the method result or unrestricted
 messaging. Delivery and recipient selection belong to the relevant server
 service, not automatically to a formatting method.
 
-## Implemented first slice: room `describe`
+## Implemented first slice: local `describe`
 
-**Current behavior:** `look` displays the active persona's current room,
-its `STRING` property `/_/de`, and its exits. The internal built-in
+**Current behavior:** `look` displays an authorized local object's
+`STRING` property `/_/de` and visible contents. The internal built-in
 `ObjectMethods.describe(requester, receiver)` checks the current `look`
 policy rather than granting direct property access, then evaluates the
-description with restricted MPI. A missing description is omitted; a
-non-`STRING` description is an error.
+description with restricted MPI. A missing description has no method result;
+the command supplies a fallback for non-rooms. A non-`STRING` description
+is an error.
 See [built-in commands](builtin-commands.md#look),
 [property security](security.md#property-access), and
 [design](design.md#descriptions-and-mpi-migration).
@@ -162,23 +163,27 @@ requester and receiver UUIDs. Its Java result is `Optional<String>`; it has no
 response stream or guest-language return convention yet. The call proceeds as
 follows:
 
-1. `look` identifies the same current room and submits a request with the
-   server-identified persona as requester and room as receiver.
+1. `look` selects the current room, requester, or an object directly in the
+   room or carried by the requester, and submits the server-identified
+   persona and selected receiver.
 2. The method-invocation boundary validates an active persona and account,
-   requires the receiver to be that persona's current room, and checks
+   requires the receiver to remain local, and checks
    the existing `look` policy using the database connection. This does not
    introduce a general method grant model. All paths to this first method
    go through the check; authorization to read the underlying property is
    not implied. The default `look` policy remains permissive; the explicit
-   current-room restriction prevents it from authorizing remote descriptions.
-3. The implementation snapshots the description and its receiver owner's
-   identity, then runs the bounded evaluator. It rechecks call authorization,
-   requester-name access if used, property-read permissions, and the receiver's
-   ownership generation before returning. In-game changes coordinate with
-   those checks. A transfer away and back still invalidates the call.
-4. `look` renders the result using its existing output handling. Missing means
-   no description, and an empty string remains present. Errors and limit
-   failures discard buffered output and do not fall back to raw text.
+   local restriction prevents it from authorizing remote descriptions.
+3. The implementation snapshots the description and execution principal,
+   then runs the bounded evaluator. A persona receiver is its own principal;
+   other receivers use their persona or group owner. It rechecks locality,
+   call authorization, requester-name access if used, property-read
+   permissions, and the receiver's ownership generation before returning.
+   In-game changes coordinate with those checks. A transfer away and back
+   still invalidates the call.
+4. `look` rechecks its receiver and renders the result with visible contents.
+   Missing means no method result, and an empty string remains present.
+   Errors and limit failures discard buffered output and do not fall back to
+   raw text.
 
 The evaluator permits `{print}`, `{name:me}`, `{name:this}`, `{ref:me}`,
 `{ref:this}`, and the implemented internal arithmetic, comparisons, text,
@@ -206,7 +211,7 @@ the property budget before reaching 512 entries.
 Property reads use `{prop:path[,object]}` (inherited) or
 `{prop!:path[,object]}` (strict). The default object is the receiver;
 explicit targets support `this`, `me`, `here`, dbrefs, and the existing
-object matcher. Strict reads use the receiver owner's ordinary permissions and
+object matcher. Strict reads use the execution principal's ordinary permissions and
 grants to either that principal or the receiver, without WIZARD authority or
 an invoker-specific script grant. Inherited reads instead use the shared
 [envprop gate](policy-gates.md#environment-property-reads), matching rules for
@@ -249,15 +254,14 @@ look
 ```
 
 The same expression can read a native ARRAY at `/_descs/clothing/coat`
-instead. The current method only describes the room; these commands do not
-enable descriptions of personas or things.
+instead. The same restricted evaluator is used for other local receivers.
 
-The server retains the initiator, requester, receiver, and pinned room-owner
+The server retains the initiator, requester, receiver, and pinned execution
 principal; it never grants WIZARD-derived authority. Requester-name access
 has a live site default and persona `inherit`/`allow`/`deny` override; see
 [requester-name policy](user/capabilities.md#requester-name-policy).
 An opt-out removes only the relationship permission, not independently
-authorized identity access. In this room-only slice the requester is local
+authorized identity access. In this local slice the requester is local
 to the receiver, so ordinary local identity access may still permit the name.
 
 Property macros, property writes, other property operations, notifications,
@@ -267,7 +271,7 @@ legacy test-world permissions. No Lua `object:describe()` entry point exists.
 
 ## Direction for executable descriptions
 
-The following describes the broader future method design. The restricted room
+The following describes the broader future method design. The restricted local
 description implementation above does not yet provide general method-call
 policy, guest-visible method context, or a requester-method API.
 
@@ -559,7 +563,7 @@ detail, and action-message dispatch distinctions are recorded as
 their program-reference syntax does not automatically authorize a method or
 script call.
 
-Focused integration tests cover allowed and denied calls, current-room scope,
+Focused integration tests cover allowed and denied calls, local-receiver scope,
 inactive requesters and accounts, missing/empty/non-string properties,
 case-insensitive property lookup, bounded MPI evaluation, no direct-property
 access granted by a successful call, and preserved room results. A later script-backed

@@ -548,7 +548,8 @@ public class DatabaseWorldIntegrationTest {
 
         assertFalse(authorization.allowsProperty(admin, explorer, room, "/_/de", "read_property"));
         assertEquals(Optional.of(evaluated), methods.describe(explorer, room));
-        assertEquals(new World.Room("Explorer", "Start/Limbo", evaluated, List.of("north")), world.look(explorer));
+        assertEquals(new World.Look("Start/Limbo", World.ObjectType.ROOM, evaluated, List.of("Wizard")),
+                world.look(explorer));
         assertFalse(authorization.allowsProperty(admin, explorer, room, "/_/de", "read_property"));
 
         execute(admin, "UPDATE object_properties SET prop_text='' WHERE object_id='" + room
@@ -560,6 +561,139 @@ public class DatabaseWorldIntegrationTest {
                 + "' AND lower(prop_path)='/_/de'");
         assertEquals(Optional.empty(), methods.describe(explorer, room));
         assertEquals(null, world.look(explorer).description());
+    }
+
+    @Test
+    public void localLookMatchesObjectsAndUsesExistingContentsVisibility() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID wizard = objectId("Wizard");
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id, location_id) VALUES
+                  (60, 'THING', 'Lantern', '%s', '%s'),
+                  (61, 'THING', 'Lantern case', '%s', (SELECT id FROM objects WHERE dbref=1)),
+                  (62, 'THING', 'Hidden token', '%s', '%s'),
+                  (63, 'THING', 'Far thing', '%s', (SELECT id FROM objects WHERE name='Garden')),
+                  (67, 'THING', 'Mosaic panel', '%s', (SELECT id FROM objects WHERE dbref=1)),
+                  (65, 'EXIT', 'mosaic', '%s', (SELECT id FROM objects WHERE dbref=0)),
+                  (66, 'EXIT', 'mosaic', '%s', (SELECT id FROM objects WHERE dbref=0)),
+                  (69, 'EXIT', 'worn;alias', '%s', '%s');
+                INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+                SELECT 64, 'THING', 'Coin', '%s', id FROM objects WHERE dbref=60;
+                INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+                SELECT 68, 'THING', 'Case note', '%s', id FROM objects WHERE dbref=61;
+                INSERT INTO things (object_id, home_id)
+                SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects
+                WHERE dbref BETWEEN 60 AND 64 OR dbref IN (67, 68);
+                INSERT INTO exits (object_id) SELECT id FROM objects WHERE dbref IN (65, 66, 69);
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                SELECT id, '/_/de', 'STRING', 'A {add:1,2} lamp.' FROM objects WHERE dbref=60;
+                """.formatted(explorer, explorer, wizard, wizard, wizard, explorer, explorer,
+                        wizard, wizard, explorer, explorer, explorer, wizard));
+
+        World.Look room = world.look(explorer);
+        assertEquals(World.ObjectType.ROOM, room.type());
+        assertEquals("Start/Limbo", room.name());
+        assertTrue(room.contents().stream().anyMatch(line -> line.contains("Wizard")));
+        assertTrue(room.contents().stream().anyMatch(line -> line.contains("Lantern case")));
+        assertFalse(room.contents().stream().anyMatch(line -> line.equals("Explorer") || line.contains("north")));
+        assertEquals(room, world.look(explorer, "here"));
+
+        World.Look lantern = world.look(explorer, "Lantern");
+        assertEquals(World.ObjectType.THING, lantern.type());
+        assertEquals("A 3 lamp.", lantern.description());
+        assertTrue(lantern.contents().stream().anyMatch(line -> line.contains("Coin")));
+        assertEquals(lantern, world.look(explorer, "#60"));
+        assertEquals(lantern, world.look(explorer, "#" + objectId("Lantern")));
+        assertTrue(world.look(explorer, "me").contents().stream().anyMatch(line -> line.contains("Lantern")));
+        assertEquals(World.ObjectType.PERSONA, world.look(explorer, "Wizard").type());
+        assertEquals(World.ObjectType.EXIT, world.look(explorer, "north").type());
+        assertEquals(World.ObjectType.EXIT, world.look(explorer, "alias").type());
+        assertEquals("Mosaic panel", world.look(explorer, "mosaic").name());
+        assertEquals(null, world.look(explorer, "Lantern case").description());
+        assertTrue(world.look(explorer, "Lantern case").contents().isEmpty());
+        world.capabilityCommand(wizard, "objectgrant", "#61", "object.read_relationships Explorer");
+        assertTrue(world.look(explorer, "Lantern case").contents().isEmpty());
+        world.capabilityCommand(wizard, "objectgrant", "#68", "object.read_identity Explorer");
+        assertTrue(world.look(explorer, "Lantern case").contents().stream()
+                .anyMatch(line -> line.contains("Case note")));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer, "#68"))
+                .getMessage().contains("don't see"));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer, "lan"))
+                .getMessage().contains("which one"));
+        for (String inaccessible : List.of("#0", "#62", "#63", "Hidden token", "not present")) {
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer, inaccessible))
+                    .getMessage().contains("don't see"));
+        }
+
+        execute(admin, "UPDATE objects SET flags=flags || ARRAY['DARK']::object_flag_enum[] WHERE dbref=1");
+        assertTrue(world.look(explorer).contents().isEmpty());
+        assertEquals("Lantern case", world.look(explorer, "Lantern case").name());
+        assertFalse(world.look(wizard).contents().isEmpty());
+    }
+
+    @Test
+    public void localPersonaDescriptionsDoNotInheritWizardAuthority() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID wizard = objectId("Wizard");
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                  ('%s', '/_/de', 'STRING', '{prop!:/@secret,this}'),
+                  ('%s', '/@secret', 'STRING', 'not visible');
+                """.formatted(wizard, wizard));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer, "Wizard"))
+                .getMessage().contains("access denied"));
+    }
+
+    @Test
+    public void localLookRechecksReceiverLocationAfterDescription() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID garden = objectId("Garden");
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+                VALUES (60, 'THING', 'Moving object', '%s', '%s');
+                INSERT INTO things (object_id, home_id)
+                SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects WHERE dbref=60;
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                SELECT id, '/_/de', 'STRING', 'Visible before moving.' FROM objects WHERE dbref=60;
+                """.formatted(explorer, explorer));
+        DatabaseAuthorization delegate = new DatabaseAuthorization();
+        AtomicInteger checks = new AtomicInteger();
+        WorldAuthorization moving = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID actor, UUID target, String action) {
+                return delegate.allows(actor, target, action);
+            }
+
+            @Override
+            public boolean allows(Connection connection, UUID actor, UUID target, String action) throws SQLException {
+                if (action.equals("look") && checks.incrementAndGet() == 2) {
+                    try (PreparedStatement update = connection.prepareStatement(
+                            "UPDATE objects SET location_id=? WHERE id=?")) {
+                        update.setObject(1, garden);
+                        update.setObject(2, target);
+                        update.executeUpdate();
+                    }
+                }
+                return delegate.allows(connection, actor, target, action);
+            }
+
+            @Override
+            public boolean hasCapability(Connection connection, UUID principal, String capability, UUID target)
+                    throws SQLException {
+                return delegate.hasCapability(connection, principal, capability, target);
+            }
+
+            @Override
+            public WorldAuthorization forScript(boolean wizardAuthority) {
+                return delegate.forScript(wizardAuthority);
+            }
+        };
+        assertTrue(assertThrows(SQLException.class,
+                () -> new DatabaseWorld(database, moving).look(explorer, "#60")).getMessage()
+                .contains("local receiver"));
     }
 
     @Test
@@ -844,7 +978,7 @@ public class DatabaseWorldIntegrationTest {
                 return checks.incrementAndGet() == 1;
             }
         };
-        assertEquals("Policy denied looking at the room",
+        assertEquals("Policy denied looking at the object",
                 assertThrows(SQLException.class, () -> new ObjectMethods(admin, changing).describe(explorer, room))
                         .getMessage());
         assertEquals(2, checks.get());
@@ -945,14 +1079,14 @@ public class DatabaseWorldIntegrationTest {
                 UPDATE object_properties SET prop_type='INTEGER', prop_text=NULL, prop_integer=1
                 WHERE object_id='%s' AND lower(prop_path)='/_/de'
                 """.formatted(room));
-        assertEquals("Policy denied looking at the room",
+        assertEquals("Policy denied looking at the object",
                 assertThrows(SQLException.class, () -> new ObjectMethods(admin, denied).describe(explorer, room))
                         .getMessage());
-        assertEquals("Policy denied looking at the room",
+        assertEquals("Policy denied looking at the object",
                 assertThrows(SQLException.class, () -> new DatabaseWorld(database, denied).look(explorer))
                         .getMessage());
         assertEquals(2, checks.get());
-        assertEquals("Room description must be a STRING property",
+        assertEquals("Description must be a STRING property",
                 assertThrows(SQLException.class,
                         () -> new ObjectMethods(admin, new DatabaseAuthorization()).describe(explorer, room))
                         .getMessage());
@@ -965,10 +1099,11 @@ public class DatabaseWorldIntegrationTest {
         UUID room = objectId("Start/Limbo");
         UUID garden = objectId("Garden");
         ObjectMethods methods = new ObjectMethods(admin, (requester, receiver, action) -> true);
-        for (UUID receiver : List.of(garden, explorer, objectId("root"), UUID.randomUUID())) {
-            assertEquals("Describe requires the requester's current room",
+        for (UUID receiver : List.of(garden, objectId("root"), UUID.randomUUID())) {
+            assertEquals("Describe requires a local receiver",
                     assertThrows(SQLException.class, () -> methods.describe(explorer, receiver)).getMessage());
         }
+        assertEquals(Optional.empty(), methods.describe(explorer, explorer));
         assertThrows(SQLException.class, () -> methods.describe(room, room));
         assertThrows(SQLException.class, () -> methods.describe(UUID.randomUUID(), room));
 
@@ -4191,7 +4326,7 @@ public class DatabaseWorldIntegrationTest {
             send(first, "interactive\n");
             readUntil(first, "prompt\r\n");
             Thread.sleep(1300);
-            assertTrue(command(second, "look").contains("Room:"));
+            assertTrue(command(second, "look").contains("Start/Limbo"));
             send(second, "interactive\n");
             readUntil(second, "The script execution limit is reached; try again later.\r\n");
             send(first, "x".repeat(4097) + "\n");
@@ -4202,12 +4337,12 @@ public class DatabaseWorldIntegrationTest {
             assertTrue(readUntil(first, "again\r\n").contains("value: @q \r\n"));
             send(first, "@q\n");
             assertTrue(readUntil(first, "Script aborted.\r\n").contains("Script aborted."));
-            assertTrue(command(first, "look").contains("Room:"));
+            assertTrue(command(first, "look").contains("Start/Limbo"));
             send(first, "interactive\n");
             readUntil(first, "prompt\r\n");
             send(first, "finish\n");
             readUntil(first, "value:finish\r\n");
-            assertTrue(command(first, "look").contains("Room:"));
+            assertTrue(command(first, "look").contains("Start/Limbo"));
             send(first, "interactive\n");
             readUntil(first, "prompt\r\n");
             String error = command(first, "fail");
@@ -5030,7 +5165,7 @@ public class DatabaseWorldIntegrationTest {
             assertTrue(command(first, "@program #authority run=script-owner")
                     .contains("Exit authority set to script-owner."));
             assertTrue(command(first, "go run").contains("Script completed."));
-            assertTrue(command(first, "look").contains("Room: Start/Limbo"));
+            assertTrue(command(first, "look").contains("Start/Limbo"));
         } finally {
             server.close();
             serverThread.join(3000);
@@ -5278,11 +5413,11 @@ public class DatabaseWorldIntegrationTest {
             for (Socket socket : List.of(loggedIn, attempts, waiting)) {
                 readUntil(socket, "Connect with: connect <persona> <password>\r\n");
             }
-            assertTrue(command(loggedIn, "connect Explorer ignored").contains("Persona: Explorer"));
+            assertTrue(command(loggedIn, "connect Explorer ignored").contains("Start/Limbo"));
             assertTrue(command(attempts, "connect Explorer wrong").contains("Invalid persona or password"));
             assertTrue(command(attempts, "connect Wizard wrong").contains("Invalid persona or password"));
             assertTrue(command(waiting, "connect Explorer ignored").contains("Invalid persona or password"));
-            assertTrue(command(loggedIn, "look").contains("Room: Start/Limbo"));
+            assertTrue(command(loggedIn, "look").contains("Start/Limbo"));
             try (Socket blocked = connect(server)) {
                 assertEquals(-1, blocked.getInputStream().read());
             }
@@ -5999,12 +6134,17 @@ public class DatabaseWorldIntegrationTest {
                 assertTrue(command(client, "connect Explorer").contains("Usage:"));
                 assertTrue(command(client, "connect missing ignored").contains("Invalid persona or password"));
                 String connected = command(client, "connect explorer ignored");
-                assertTrue(connected.contains("Persona: Explorer"));
-                assertTrue(connected.contains("Room: Start/Limbo"));
+                assertFalse(connected.contains("Persona:"));
+                assertTrue(connected.contains("Start/Limbo"));
                 assertTrue(connected.contains("A quiet starting room with a path north."));
-                assertTrue(connected.contains("Exits: north"));
-                assertTrue(command(other, "connect Explorer ignored").contains("Room: Start/Limbo"));
-                assertTrue(command(wizard, "connect Wizard ignored").contains("Persona: Wizard"));
+                assertFalse(connected.contains("Exits:"));
+                assertTrue(command(client, "look at").startsWith("Start/Limbo\r\n"));
+                assertTrue(command(client, "lookat").startsWith("Start/Limbo\r\n"));
+                assertTrue(command(client, "look me").startsWith("You see nothing special.\r\n"));
+                assertTrue(command(client, "read north").startsWith("You see nothing special.\r\n"));
+                assertTrue(command(client, "look #0").contains("I don't see that here."));
+                assertTrue(command(other, "connect Explorer ignored").contains("Start/Limbo"));
+                assertTrue(command(wizard, "connect Wizard ignored").contains("Start/Limbo"));
                 assertTrue(command(client, "connect Wizard ignored").contains("Already connected"));
                 assertTrue(command(client, "examine here").contains("Owner: Wizard"));
                 assertTrue(command(client, "ex here").contains("Owner: Wizard"));
@@ -6016,27 +6156,27 @@ public class DatabaseWorldIntegrationTest {
                 assertTrue(command(client, "@examine #1=/_/**").contains("Owner: Wizard"));
                 assertTrue(command(wizard, "examine here=/[abc").contains("Invalid property pattern"));
                 String garden = command(client, "north");
-                assertTrue(garden.contains("Room: Garden"));
+                assertTrue(garden.contains("Garden"));
                 assertTrue(garden.contains("A small garden."));
-                assertTrue(command(other, "look").contains("Room: Garden"));
-                assertTrue(command(wizard, "look").contains("Room: Start/Limbo"));
-                assertTrue(command(client, "look").contains("Exits: south"));
-                assertTrue(command(client, "go south").contains("Room: Start/Limbo"));
-                assertTrue(command(client, "go north").contains("Room: Garden"));
+                assertTrue(command(other, "look").contains("Garden"));
+                assertTrue(command(wizard, "look").contains("Start/Limbo"));
+                assertFalse(command(client, "look").contains("Exits:"));
+                assertTrue(command(client, "go south").contains("Start/Limbo"));
+                assertTrue(command(client, "go north").contains("Garden"));
                 assertTrue(command(client, "go nowhere").contains("No such exit"));
                 assertTrue(command(client, "frobnicate hello").contains("Unknown command"));
                 assertTrue(command(wizard, "@open south;s=#" + objectId("Garden")).contains("Exit created:"));
-                assertTrue(command(client, "s").contains("Room: Garden"));
+                assertTrue(command(client, "s").contains("Garden"));
                 String openedLook = command(wizard, "@open look=#" + objectId("Garden"));
                 assertTrue("Unexpected @open response: " + openedLook, openedLook.contains("Exit created:"));
-                assertTrue(command(client, "look").contains("Room: Garden"));
-                assertTrue(command(client, "go south").contains("Room: Start/Limbo"));
-                assertTrue(command(client, "look").contains("Room: Start/Limbo"));
+                assertTrue(command(client, "look").contains("Garden"));
+                assertTrue(command(client, "go south").contains("Start/Limbo"));
+                assertTrue(command(client, "look").contains("Start/Limbo"));
                 assertTrue(world.capabilityCommand(objectId("Wizard"), "grant", reference("look"),
                         "exit.override_builtin global").contains("Capability granted."));
-                assertTrue(command(client, "look").contains("Room: Garden"));
-                assertTrue(command(client, "go south").contains("Room: Start/Limbo"));
-                assertTrue(command(client, "north").contains("Room: Garden"));
+                assertTrue(command(client, "look").contains("Garden"));
+                assertTrue(command(client, "go south").contains("Start/Limbo"));
+                assertTrue(command(client, "north").contains("Garden"));
                 client.getOutputStream().write("quit\r\n".getBytes(StandardCharsets.UTF_8));
                 assertTrue(readUntil(client, "Goodbye!\r\n").contains("Goodbye!"));
                 assertEquals(-1, client.getInputStream().read());
@@ -6048,8 +6188,8 @@ public class DatabaseWorldIntegrationTest {
             }
             try (Socket client = connect(server)) {
                 readUntil(client, "Connect with: connect <persona> <password>\r\n");
-                assertTrue(command(client, "connect Explorer ignored").contains("Room: Garden"));
-                assertTrue(command(client, "go south").contains("Room: Start/Limbo"));
+                assertTrue(command(client, "connect Explorer ignored").contains("Garden"));
+                assertTrue(command(client, "go south").contains("Start/Limbo"));
             }
         } finally {
             server.close();
@@ -6294,7 +6434,7 @@ public class DatabaseWorldIntegrationTest {
             String messages = "There's no place like home...\r\n".repeat(3) + "You wake up back home.\r\n";
             String response = command(sender, "home");
             assertTrue(response.startsWith(messages));
-            assertTrue(response.contains("Room: Start/Limbo"));
+            assertTrue(response.contains("Start/Limbo"));
             assertEquals(3, response.lines().filter(line -> line.equals("There's no place like home...")).count());
             assertFalse(response.contains("Explorer goes home."));
             assertFalse(response.contains("Explorer has come home."));
@@ -6305,7 +6445,7 @@ public class DatabaseWorldIntegrationTest {
             assertFalse(command(sourceWitness, "help").contains("home..."));
             assertFalse(command(sourceWitness, "help").contains("Explorer has come home."));
             assertFalse(command(destinationWitness, "help").contains("Explorer goes home."));
-            assertTrue(command(samePersona, "look").contains("Room: Start/Limbo"));
+            assertTrue(command(samePersona, "look").contains("Start/Limbo"));
             response = command(sender, "home");
             assertTrue(response.startsWith(messages));
             assertFalse(response.contains("Explorer has come home."));
@@ -6360,7 +6500,7 @@ public class DatabaseWorldIntegrationTest {
             assertTrue(command(other, "pose waves.").contains("You waves."));
             assertTrue(readUntil(sender, "Wizard waves.\r\n").contains("Wizard waves."));
             assertTrue(readUntil(samePersona, "Wizard waves.\r\n").contains("Wizard waves."));
-            assertTrue(command(other, "go north").contains("Room: Garden"));
+            assertTrue(command(other, "go north").contains("Garden"));
             assertTrue(command(sender, "say private-to-room").contains("You say, \"private-to-room\""));
             assertTrue(readUntil(samePersona, "You say, \"private-to-room\"\r\n").contains("You say, \"private-to-room\""));
             assertFalse(command(other, "look").contains("private-to-room"));
@@ -7009,7 +7149,7 @@ public class DatabaseWorldIntegrationTest {
             assertTrue(command(client, "@act tap=Token").contains("Action created:"));
             assertTrue(command(client, "@att " + reference("tap") + "=here").contains("Action attached."));
             assertTrue(command(client, "@op door;d=" + room).contains("Exit created:"));
-            assertTrue(command(client, "go d").contains("Room: Den"));
+            assertTrue(command(client, "go d").contains("Den"));
             assertTrue(command(client, "@tel HOME").contains("Teleported."));
             assertTrue(command(client, "@un door").contains("Exit unlinked."));
             assertTrue(command(client, "@l door=here").contains("Exit linked."));

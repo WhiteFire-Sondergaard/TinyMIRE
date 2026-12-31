@@ -11,7 +11,7 @@ this table when the registry, function bodies or description allowlist change.
 The columns distinguish two different execution paths:
 
 - **Description** is the live, restricted MPI evaluator used by `look` for
-  the current room's `/_/de`. `Yes` means the name is permitted; `Partial`
+  a local receiver's `/_/de`. `Yes` means the name is permitted; `Partial`
   highlights important restrictions or differences; `No` means it is not
   available in that evaluator. Permission checks and errors still apply.
 - **Interpreter** indicates whether the standalone Java `MpiEngine` has a
@@ -28,7 +28,7 @@ work is bounded. Description evaluation has limits on source, output,
 recursion, calls and property reads, and rejects unavailable built-ins before
 evaluating their arguments. The ordinary interpreter has different fallback
 and truncation behavior. See
-[description execution](objectmethods.md#implemented-first-slice-room-describe)
+[description execution](objectmethods.md#implemented-first-slice-local-describe)
 and [MPI research](mpi.md) for authority, details and open questions.
 
 ## Legacy built-ins
@@ -169,7 +169,7 @@ and applicable grants, not wizard-derived authority. They support selected
 typed-property conversions, matching, inheritance and live authorization
 rechecks, but not every legacy conversion or world operation. In particular,
 `index` and `index!` automatically evaluate the second property's value.
-See the [description contract](objectmethods.md#implemented-first-slice-room-describe)
+See the [description contract](objectmethods.md#implemented-first-slice-local-describe)
 for the exact list precedence, supported types, limits and failure behavior.
 
 ## Additional syntax and legacy macros

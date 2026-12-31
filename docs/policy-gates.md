@@ -268,7 +268,7 @@ intermediate non-room containers and accepts an empty value, while inherited
 MPI description reads follow the location chain and skip empty scalar values.
 MPI strict property reads remain ordinary direct reads. Description reads
 recheck the gate before returning buffered output. See
-[room describe](objectmethods.md#implemented-first-slice-room-describe).
+[local describe](objectmethods.md#implemented-first-slice-local-describe).
 
 ### MPI macro execution
 

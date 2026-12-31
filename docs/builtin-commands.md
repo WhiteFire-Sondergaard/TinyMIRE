@@ -120,14 +120,42 @@ To select a different persona, disconnect and reconnect.
 
 ```text
 look
+look [at] <local-object>
+look here
+look me
+lookat <local-object>
+read <local-object>
 ```
 
-Displays the persona, current room, its description, and its exits. The internal
-[`describe` method](objectmethods.md#implemented-first-slice-room-describe)
-checks the request and evaluates the `STRING` property `/_/de` using restricted
+`look`, `look here`, `look at`, and bare `lookat` display the current room.
+`lookat`, `looat`, `loat`, `lat`, `read`, `rea`, and `re` use the same local
+look behavior; they are overridable under the normal exit-dispatch rules.
+The aliases currently have no distinct remote-description behavior.
+
+The target may be the current room, the viewer, or a persona, thing, script,
+or exit directly in the room or carried by the viewer. Names and exact exit
+aliases use the shared matcher; references and registrations still require
+the target to be local. An exit attached to a nearby object, an inherited
+environment exit, and an object inside another container are not local targets
+for this command. Ambiguous names are reported rather than choosing a match.
+
+The room display contains its name, description, and visible contents.
+Ordinary objects show their description without a name prefix; if no
+description is present, they show `You see nothing special.` An explicitly
+empty description stays empty. The `Contents:` header, or `Carrying:` for a
+persona, appears only when there are visible entries. The viewer is excluded
+from the room's contents. Existing collection and identity permissions govern
+which names are shown; a DARK room can hide its contents. `look` does not yet
+display room outcomes or obvious exits; use `@exits` where permitted.
+Connection and movement use the same room presentation.
+
+The internal
+[`describe` method](objectmethods.md#implemented-first-slice-local-describe)
+checks the local request and evaluates the `STRING` property `/_/de` using restricted
 MPI. This does not grant direct property access. A missing description is
-omitted; a non-`STRING` description or MPI failure is an error. General MPI
-world operations and scripts are not executed.
+omitted by the method; a non-`STRING` description or MPI failure is an error.
+General MPI world operations and scripts are not executed. Details, looking
+inside remote containers, and look events are not implemented.
 
 ## `home`
 
@@ -307,7 +335,7 @@ use type prefixes; newer property types use prototype-specific prefixes.
 
 Property listings omit paths the caller cannot read; their counts include
 only visible entries. See [property access](security.md#property-access).
-Room `look` separately displays the room description even though its
+`look` separately displays an authorized local description even though its
 `/_/de` property is private.
 
 ## `inventory`

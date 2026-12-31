@@ -110,12 +110,12 @@ public class MudServerTest {
             assertTrue(readUntil(first, "Connect first with: connect <persona> <password>\r\n").contains("Connect first"));
             firstOutput.write("con Test ignored\r\n".getBytes(StandardCharsets.UTF_8));
             firstOutput.flush();
-            assertTrue(readUntil(first, "Exits: (none)\r\n").contains("Room: Test room"));
+            assertTrue(readUntil(first, "Test room\r\n").contains("Test room"));
             firstOutput.write(new byte[] {'l', 'o', 'o', 'x', '\b', 'k', '\r', '\n'});
             firstOutput.flush();
-            assertTrue(readUntil(first, "Exits: (none)\r\n").contains("Room: Test room"));
+            assertTrue(readUntil(first, "Test room\r\n").contains("Test room"));
             second.getOutputStream().write("connect Test different\r\n".getBytes(StandardCharsets.UTF_8));
-            assertTrue(readUntil(second, "Exits: (none)\r\n").contains("Room: Test room"));
+            assertTrue(readUntil(second, "Test room\r\n").contains("Test room"));
             second.getOutputStream().write("quit\r\n".getBytes(StandardCharsets.UTF_8));
             assertTrue(readUntil(second, "Goodbye!\r\n").contains("Goodbye!"));
             assertEquals(-1, second.getInputStream().read());
@@ -150,7 +150,7 @@ public class MudServerTest {
             String response = command(client, "HoM");
             String messages = "There's no place like home...\r\n".repeat(3) + "You wake up back home.\r\n";
             assertTrue(response.startsWith(messages));
-            assertTrue(response.contains("Room: Test room"));
+            assertTrue(response.contains("Test room"));
             assertFalse(response.contains("Exit matched."));
         } finally {
             server.close();
@@ -211,13 +211,45 @@ public class MudServerTest {
             command(client, "connect Test ignored");
             assertTrue(command(client, "look").contains("Exit matched."));
             assertTrue(command(client, "help").contains("Commands: help, look, go"));
-            assertTrue(command(client, "go north").contains("Room: Test room"));
+            assertTrue(command(client, "go north").contains("Test room"));
         } finally {
             server.close();
             serverThread.join(3000);
         }
         assertFalse(serverThread.isAlive());
         assertEquals(null, failure.get());
+    }
+
+    @Test(timeout = 10000)
+    public void lookAliasesAndLocalPresentationUseTheSameCommand() throws Exception {
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), new TestWorld());
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            command(client, "connect Test ignored");
+            for (String verb : List.of("look", "lookat", "looat", "loat", "lat", "read", "rea", "re")) {
+                String result = command(client, verb + " object");
+                assertTrue(verb, result.startsWith("A useful object.\r\nContents:\r\nA coin\r\n"));
+                assertFalse(result.startsWith("Test object"));
+            }
+            assertTrue(command(client, "look at object").startsWith("A useful object."));
+            assertTrue(command(client, "look at").startsWith("Test room\r\n"));
+            assertTrue(command(client, "lookat").startsWith("Test room\r\n"));
+            assertTrue(command(client, "look me")
+                    .startsWith("You see nothing special.\r\nCarrying:\r\nA bag\r\n"));
+            assertTrue(command(client, "look missing").contains("I don't see that here."));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
     }
 
     @Test(timeout = 10000)
@@ -408,7 +440,7 @@ public class MudServerTest {
                 }
                 secure.getOutputStream().write("connect Test ignored\r\n".getBytes(StandardCharsets.UTF_8));
                 secure.getOutputStream().flush();
-                assertTrue(readUntil(secure, "Exits: (none)\r\n").contains("Room: Test room"));
+                assertTrue(readUntil(secure, "Test room\r\n").contains("Test room"));
             }
             server.close();
         } finally {
@@ -489,13 +521,13 @@ public class MudServerTest {
             oversized.getOutputStream().write("connect Test ign\r\0ored\r\n".getBytes(StandardCharsets.US_ASCII));
             assertTrue(readUntil(oversized, "Invalid persona or password.\r\n").contains("Invalid persona"));
             oversized.getOutputStream().write("connect Test ignored\r\n".getBytes(StandardCharsets.US_ASCII));
-            response = readUntil(oversized, "Exits: (none)\r\n");
-            assertTrue(response.contains("Room: Test room"));
+            response = readUntil(oversized, "Test room\r\n");
+            assertTrue(response.contains("Test room"));
             oversized.getOutputStream().write(("look" + " ".repeat(4092) + "discarded\r\n")
                     .getBytes(StandardCharsets.US_ASCII));
-            response = readUntil(oversized, "Exits: (none)\r\n");
+            response = readUntil(oversized, "Test room\r\n");
             assertTrue(response.contains("Warning: input line was truncated"));
-            assertTrue(response.contains("Room: Test room"));
+            assertTrue(response.contains("Test room"));
             server.close();
             while (idle.getInputStream().read() != -1) {
                 // Drain pending output before EOF.
@@ -522,11 +554,11 @@ public class MudServerTest {
         try (Socket client = connect(server)) {
             readUntil(client, "Connect with: connect <persona> <password>\r\n");
             client.getOutputStream().write("connect Test ignored\r\n".getBytes(StandardCharsets.US_ASCII));
-            readUntil(client, "Exits: (none)\r\n");
+            readUntil(client, "Test room\r\n");
             client.getOutputStream().write("examine large\r\n".getBytes(StandardCharsets.US_ASCII));
             assertTrue(readUntil(client, "Response exceeded the output limit.\r\n").contains("Response exceeded the output limit."));
             client.getOutputStream().write("look\r\n".getBytes(StandardCharsets.US_ASCII));
-            assertTrue(readUntil(client, "Exits: (none)\r\n").contains("Room: Test room"));
+            assertTrue(readUntil(client, "Test room\r\n").contains("Test room"));
         } finally {
             server.close();
             serverThread.join(3000);
@@ -550,7 +582,7 @@ public class MudServerTest {
             command(client, "connect Test ignored");
             assertTrue(command(client, "go busy").contains("script execution limit is reached"));
             assertTrue(command(client, "go timeout").contains("wall-clock deadline"));
-            assertTrue(command(client, "look").contains("Room: Test room"));
+            assertTrue(command(client, "look").contains("Test room"));
         } finally {
             server.close();
             serverThread.join(3000);
@@ -594,8 +626,13 @@ public class MudServerTest {
         }
 
         @Override
-        public Room look(UUID actor) {
-            return new Room("Test", "Test room", null, List.of());
+        public Look look(UUID actor, String target) {
+            return switch (target) {
+                case "", "here" -> new Look("Test room", ObjectType.ROOM, null, List.of());
+                case "object" -> new Look("Test object", ObjectType.THING, "A useful object.", List.of("A coin"));
+                case "me" -> new Look("Test", ObjectType.PERSONA, null, List.of("A bag"));
+                default -> throw new IllegalArgumentException("I don't see that here.");
+            };
         }
 
         @Override
