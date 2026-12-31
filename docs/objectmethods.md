@@ -192,6 +192,13 @@ return convention yet. The call proceeds as follows:
    Errors and limit failures discard buffered output and do not fall back to
    raw text.
 
+**Future remote-description direction:** The description method should return
+the evaluated string unchanged, including an empty string. When a nonempty
+`_remote_desc` evaluates to empty, `look` will display its usual
+`You see nothing special.` message; presentation does not replace the method
+result. Source selection, ordinary-description fallback, and authorization
+remain part of the unfinished [container slice](look-command.md#slice-3-containers-and-remote-descriptions).
+
 The evaluator permits `{print}`, `{name:me}`, `{name:this}`, `{ref:me}`,
 `{ref:this}`, and the implemented internal arithmetic, comparisons, text,
 list, variable, local-function, control-flow, random, and clock functions.

@@ -350,17 +350,31 @@ claim dependencies are implemented before they exist.
   ordinary room-detail authorization. See
   [remote-look policy](user/capabilities.md#remote-look-policy-prototype).
 - Add contained-object matching and the unmarked
-  `look at <persona> <object>` form. Extend and revisit parsing only as
-  needed for those forms.
+  `look at <persona> <object>` form. Persona names cannot contain spaces, so
+  recognize a persona name at the start and treat the remainder as the target.
+- An exact detail match should beat a partial object match, including an
+  ambiguous or inaccessible partial object match. Slice 2 currently resolves
+  objects first even when their match is partial; update that behavior and
+  test it alongside explicit-container matching. Other collision precedence
+  remains to be decided.
 - Preserve the useful `_remote_look?` and `_remote_desc` workflows where
   they fit explicit access policies. Define local-container, child, detail,
   remote-reference, and owner/control checks separately. A remote
   description does not imply access to ordinary description or inventory.
+- For the future remote-description variant, select a nonempty
+  `_remote_desc` before evaluation. If it evaluates to an empty string, the
+  description method returns that empty string and `look` displays
+  `You see nothing special.` instead of falling back to `_/de`. If the
+  property is absent or empty before evaluation, use the ordinary description
+  only when its separate authorization permits it. Evaluation errors remain
+  errors, not fallback descriptions. This does not change current ordinary
+  description or detail rendering.
 - Legacy inside-container presentation (`_/ide`, name and contents, no
   outcome) is a future case if the object model allows personas inside
   ordinary things. Do not reintroduce VEHICLE semantics implicitly.
 - Acceptance: container deny versus child allow, detail versus object,
-  remote-description selection, inaccessible references, and ambiguity.
+  remote-description selection and empty-result presentation, inaccessible
+  references, and ambiguity.
 
 ### Slice 4: Basic lock stub and room outcomes
 
