@@ -188,6 +188,7 @@ final class ObjectSearch {
                         throw new IllegalArgumentException("Object search work limit exceeded.");
                     }
                     UUID id = rows.getObject(1, UUID.class);
+                    if (command.equals("@contents") && !information.canSeeDark(id)) continue;
                     if ((options.type() != null || !options.excludedTypes().isEmpty() || nameMatches != null)
                             && !information.canIdentity(id)) continue;
                     if ((!options.setFlags().isEmpty() || !options.clearFlags().isEmpty())

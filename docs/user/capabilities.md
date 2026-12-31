@@ -68,8 +68,9 @@ are separate from additive capability grants and their audit history.
 
 ## Remote-look policy prototype
 
-The `look` command uses this policy for details on a local persona or thing.
-Looking at contained objects and a Lua API for remote look are not implemented.
+The `look` command uses this policy for details on a local persona or thing
+and for looking at their directly contained objects. A Lua API for remote
+look is not implemented.
 
 ```text
 @capability #remotelook <object>
@@ -107,8 +108,8 @@ wizard still bypasses the remote-look denial. There is no per-detail setting.
 Looking at a detail on the current room does not use this gate.
 
 The check requires an active persona and, for an object target, verifies
-that the target is directly in the container. It does not grant description,
-property, identity, or relationship access. An ownership transfer resets
+that the target is directly in the container. It does not grant direct
+property, general identity, or relationship access. An ownership transfer resets
 an explicit `allow` but keeps `deny`; any type default still applies.
 Existing legacy properties do not change this setting; import and
 compatibility mapping remain future work. Changes are recorded in the

@@ -142,8 +142,8 @@ configurable container and target defaults.
 The existing local-container, direct-target, active-persona checks and
 controller/unquelled-wizard bypass remain prerequisites and exceptions.
 The gate is only one decision: it grants no property, relationship, identity
-or method access. `look` uses it for details on local personas and things;
-contained-object look and a script API are not implemented.
+or general method access. `look` uses it for details on local personas and
+things and for their directly contained objects; a script API is not implemented.
 The built-in fallback is a neutral setting, not a stored `inherit` row.
 
 ## Management and audit

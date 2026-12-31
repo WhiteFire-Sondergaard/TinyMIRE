@@ -9,6 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 final class DetailLookup {
+    record Match(String path, boolean exact) { }
     private static final String THING = "/_thing/";
     private static final List<String> ALIAS_NAMESPACES = List.of("/_details/", "/_look/t-");
 
@@ -23,7 +24,12 @@ final class DetailLookup {
                 && path.length() > prefix.length() && path.indexOf('/', prefix.length()) < 0;
     }
 
-    static Optional<String> find(Connection connection, UUID container, String name) throws SQLException {
+    static Optional<Match> match(Connection connection, UUID container, String name) throws SQLException {
+        return match(connection, container, name, false);
+    }
+
+    static Optional<Match> match(Connection connection, UUID container, String name, boolean exactOnly)
+            throws SQLException {
         if (name.isEmpty() || name.indexOf('/') >= 0
                 || "#$*".indexOf(name.charAt(0)) >= 0) return Optional.empty();
         try (PreparedStatement query = connection.prepareStatement("""
@@ -33,17 +39,18 @@ final class DetailLookup {
             query.setObject(1, container);
             query.setString(2, THING + name);
             try (ResultSet rows = query.executeQuery()) {
-                if (rows.next()) return Optional.of(rows.getString(1));
+                if (rows.next()) return Optional.of(new Match(rows.getString(1), true));
             }
         }
         for (String prefix : ALIAS_NAMESPACES) {
-            Optional<String> match = aliases(connection, container, prefix, name);
+            Optional<Match> match = aliases(connection, container, prefix, name, exactOnly);
             if (match.isPresent()) return match;
         }
         return Optional.empty();
     }
 
-    private static Optional<String> aliases(Connection connection, UUID container, String prefix, String name)
+    private static Optional<Match> aliases(Connection connection, UUID container, String prefix, String name,
+            boolean exactOnly)
             throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
                 WITH candidates AS (
@@ -63,7 +70,8 @@ final class DetailLookup {
                        OR position(' ' || lower(?) IN lower(alias)) > 0
                   )
                 )
-                SELECT prop_path, rank FROM matches ORDER BY rank, lower(prop_path) LIMIT 2
+                SELECT prop_path, rank FROM matches WHERE NOT ? OR rank=0
+                ORDER BY rank, lower(prop_path) LIMIT 2
                 """)) {
             int start = prefix.length() + 1;
             query.setInt(1, start);
@@ -71,6 +79,7 @@ final class DetailLookup {
             query.setString(3, prefix);
             query.setInt(4, start);
             for (int i = 5; i <= 9; i++) query.setString(i, name);
+            query.setBoolean(10, exactOnly);
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) return Optional.empty();
                 String path = rows.getString(1);
@@ -78,7 +87,7 @@ final class DetailLookup {
                 if (rows.next() && rows.getInt(2) == rank) {
                     throw new IllegalArgumentException("I don't know which one you mean.");
                 }
-                return Optional.of(path);
+                return Optional.of(new Match(path, rank == 0));
             }
         }
     }

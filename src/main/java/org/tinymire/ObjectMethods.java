@@ -39,7 +39,11 @@ final class ObjectMethods {
     }
 
     Optional<String> describe(UUID requester, UUID receiver) throws SQLException {
-        return describe(requester, receiver, "/_/de", false, false);
+        return describe(requester, receiver, "/_/de", false, false, null);
+    }
+
+    Optional<String> describeRemote(UUID requester, UUID receiver, UUID container) throws SQLException {
+        return describe(requester, receiver, "/_/de", false, false, container);
     }
 
     String describeDetail(UUID requester, UUID receiver, String path) throws SQLException {
@@ -52,15 +56,19 @@ final class ObjectMethods {
             authorizeDetail(requester, receiver, null, remote);
             return null;
         });
-        return describe(requester, receiver, path, true, remote)
+        return describe(requester, receiver, path, true, remote, null)
                 .orElseThrow(() -> new IllegalArgumentException("Detail is no longer available."));
     }
 
-    private Optional<String> describe(UUID requester, UUID receiver, String sourcePath, boolean detail, boolean remote)
+    private Optional<String> describe(UUID requester, UUID receiver, String sourcePath, boolean detail, boolean remote,
+            UUID container)
             throws SQLException {
         Start start = coordinated(() -> {
-            Frame frame = authorizeDescription(requester, receiver, null, detail, remote);
-            return new Start(frame, staticDescription(receiver, sourcePath));
+            Frame frame = authorizeDescription(requester, receiver, null, detail, remote, container);
+            Optional<String> source = container == null ? Optional.empty()
+                    : staticDescription(receiver, "/_remote_desc");
+            if (source.isEmpty() || source.orElseThrow().isEmpty()) source = staticDescription(receiver, sourcePath);
+            return new Start(frame, source);
         });
         Frame frame = start.frame();
         NameUse nameUse = new NameUse();
@@ -70,14 +78,14 @@ final class ObjectMethods {
         try {
             result = start.source().map(source -> DescriptionMpi.evaluate(source, (operation, target) -> {
                 try {
-                    return coordinated(() -> identity(frame, operation, target, nameUse, detail, remote));
+                    return coordinated(() -> identity(frame, operation, target, nameUse, detail, remote, container));
                 } catch (SQLException e) {
                     throw new DatabaseFailure(e);
                 }
             }, (operation, path, target) -> {
                 try {
                     return coordinated(() -> {
-                        authorizeDescription(frame.requester(), frame.receiver(), frame, detail, remote);
+                        authorizeDescription(frame.requester(), frame.receiver(), frame, detail, remote, container);
                         return properties.read(operation, path, target);
                     });
                 } catch (SQLException e) {
@@ -88,7 +96,7 @@ final class ObjectMethods {
             throw e.failure;
         }
         coordinated(() -> {
-            authorizeDescription(requester, receiver, frame, detail, remote);
+            authorizeDescription(requester, receiver, frame, detail, remote, container);
             if (nameUse.requester && !canReadRequesterName(frame)) {
                 throw new IllegalArgumentException("Requester name access was revoked.");
             }
@@ -98,10 +106,11 @@ final class ObjectMethods {
         return result;
     }
 
-    private Frame authorizeDescription(UUID requester, UUID receiver, Frame expected, boolean detail, boolean remote)
+    private Frame authorizeDescription(UUID requester, UUID receiver, Frame expected, boolean detail, boolean remote,
+            UUID container)
             throws SQLException {
         return detail ? authorizeDetail(requester, receiver, expected, remote)
-                : authorize(requester, receiver, expected);
+                : authorize(requester, receiver, expected, container);
     }
 
     Frame authorizeDetail(UUID requester, UUID receiver, Frame expected, boolean remote) throws SQLException {
@@ -117,9 +126,21 @@ final class ObjectMethods {
     }
 
     Frame authorize(UUID requester, UUID receiver, Frame expected) throws SQLException {
+        return authorize(requester, receiver, expected, null);
+    }
+
+    Frame authorize(UUID requester, UUID receiver, Frame expected, UUID container) throws SQLException {
         DatabaseWorld.requirePersona(connection, requester, false);
-        if (!LocalLook.local(connection, requester, receiver)) {
+        if (container == null && !LocalLook.local(connection, requester, receiver)) {
             throw new SQLException("Describe requires a local receiver");
+        }
+        if (container != null) {
+            ObjectInformation information = new ObjectInformation(connection, authorization, requester, requester);
+            if (!LocalLook.local(connection, requester, container) || !information.canIdentity(container)
+                    || !information.canSeeDark(receiver)
+                    || !authorization.allowsRemoteLook(connection, requester, container, receiver)) {
+                throw new IllegalArgumentException("Remote object access denied.");
+            }
         }
         Frame frame;
         try (PreparedStatement query = connection.prepareStatement("""
@@ -150,9 +171,10 @@ final class ObjectMethods {
         return frame;
     }
 
-    private String identity(Frame frame, String operation, String target, NameUse nameUse, boolean detail, boolean remote)
+    private String identity(Frame frame, String operation, String target, NameUse nameUse, boolean detail,
+            boolean remote, UUID container)
             throws SQLException {
-        authorizeDescription(frame.requester(), frame.receiver(), frame, detail, remote);
+        authorizeDescription(frame.requester(), frame.receiver(), frame, detail, remote, container);
         target = target.strip();
         boolean requester = target.equalsIgnoreCase("me");
         if (!requester && !target.equalsIgnoreCase("this")) {

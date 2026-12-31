@@ -5,6 +5,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -103,7 +104,28 @@ final class ObjectInformation {
 
     boolean canIdentity(UUID id) throws SQLException {
         ObjectData target = object(id);
-        return controls(id) || local(target) || linkedFromControlled(id) || grant("object.read_identity", id);
+        return canSeeDark(target)
+                && (controls(id) || local(target) || linkedFromControlled(id) || grant("object.read_identity", id));
+    }
+
+    boolean canSeeDark(UUID id) throws SQLException {
+        return canSeeDark(object(id));
+    }
+
+    private boolean canSeeDark(ObjectData target) throws SQLException {
+        if (!(target.type().equals("THING") || target.type().equals("EXIT"))
+                || !List.of(target.flags().split(" ")).contains("DARK")) return true;
+        if (principal.equals(target.owner()) || authorization.allows(connection, principal, target.id(), "search.global")) {
+            return true;
+        }
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT 1 FROM objects WHERE id=? AND object_type='GROUP' AND owner_id=?")) {
+            query.setObject(1, target.owner());
+            query.setObject(2, principal);
+            try (ResultSet rows = query.executeQuery()) {
+                return rows.next();
+            }
+        }
     }
 
     private boolean canFlags(ObjectData target) throws SQLException {
@@ -172,18 +194,32 @@ final class ObjectInformation {
 
     private Optional<DatabaseWorld.ScriptProperty> collection(ObjectData target, Operation operation)
             throws SQLException {
+        if (operation == Operation.CONTENTS || operation == Operation.EXITS) {
+            String filter = operation == Operation.CONTENTS
+                    ? "o.object_type NOT IN ('ROOM', 'EXIT', 'USER')" : "o.object_type='EXIT'";
+            try (PreparedStatement query = connection.prepareStatement("""
+                    SELECT count(*), COALESCE(jsonb_agg('#' || id::text ORDER BY location_order DESC, id),
+                                              '[]'::jsonb)::text
+                    FROM (SELECT o.id, o.location_order FROM objects o
+                          LEFT JOIN objects g ON g.id=o.owner_id AND g.object_type='GROUP'
+                          WHERE o.location_id=? AND %s
+                            AND (o.object_type NOT IN ('THING', 'EXIT')
+                              OR NOT 'DARK'::object_flag_enum=ANY(o.flags)
+                              OR o.owner_id=? OR g.owner_id=? OR ?)
+                          ORDER BY o.location_order DESC, o.id LIMIT 4097) entries
+                    """.formatted(filter))) {
+                query.setObject(1, target.id());
+                query.setObject(2, principal);
+                query.setObject(3, principal);
+                query.setBoolean(4, authorization.allows(connection, principal, target.id(), "search.global"));
+                try (ResultSet rows = query.executeQuery()) {
+                    rows.next();
+                    if (rows.getLong(1) > MAX_RESULTS) throw new Limit();
+                    return value(PropertyCommand.Type.ARRAY, rows.getString(2));
+                }
+            }
+        }
         String sql = switch (operation) {
-            case CONTENTS -> """
-                    SELECT count(*), COALESCE(jsonb_agg('#' || id::text ORDER BY location_order DESC, id), '[]'::jsonb)::text
-                    FROM (SELECT id, location_order FROM objects
-                          WHERE location_id=? AND object_type NOT IN ('ROOM', 'EXIT', 'USER')
-                          ORDER BY location_order DESC, id LIMIT 4097) entries
-                    """;
-            case EXITS -> """
-                    SELECT count(*), COALESCE(jsonb_agg('#' || id::text ORDER BY location_order DESC, id), '[]'::jsonb)::text
-                    FROM (SELECT id, location_order FROM objects WHERE location_id=? AND object_type='EXIT'
-                          ORDER BY location_order DESC, id LIMIT 4097) entries
-                    """;
             case DESTINATIONS -> """
                     SELECT count(*), COALESCE(jsonb_agg(value ORDER BY link_order), '[]'::jsonb)::text
                     FROM (SELECT CASE WHEN l.destination_kind='HOME' THEN 'HOME'

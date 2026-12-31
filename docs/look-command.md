@@ -1,7 +1,7 @@
 # Look command: legacy behavior and implementation slices
 
-**Status:** Legacy source study and implementation plan. Slices 1 and 2 and
-the explicit-container details portion of slice 3 are implemented; remaining
+**Status:** Legacy source study and implementation plan. Slices 1 through 3
+are implemented; remaining
 features are proposals, not a settled security or event API. Slices are
 reviewable increments, not a commitment to reproduce every legacy detail.
 
@@ -305,7 +305,7 @@ claim dependencies are implemented before they exist.
   for names, aliases, ambiguity, and authorization.
 - The reported `lookat` and `read` families are explicit overridable aliases.
   Bare `lookat` and `look at` both select the current room. There is no
-  separate `at` behavior until remote descriptions are implemented.
+  separate `at` behavior; remote descriptions depend on containment.
 - Renders room names, descriptions, and visible contents in the legacy order.
   Does not prepend a name for ordinary things, personas, scripts, or exits.
   Displays the ordinary-object missing-description fallback, and uses the
@@ -331,8 +331,9 @@ claim dependencies are implemented before they exist.
   precedence. The latter two support semicolon-separated aliases and
   case-insensitive exact, alias-prefix, and space-delimited word-prefix
   matches. Exact matches beat partial matches within each namespace;
-  multiple matching properties at the winning level are ambiguous. Object
-  matches and object ambiguity take precedence over details.
+  multiple matching properties at the winning level are ambiguous. Exact
+  object matches take precedence over details; an exact detail beats a
+  partial object match, including ambiguous partial objects.
 - Only direct entries in those namespaces are eligible, not arbitrary
   `[.@]*` paths. The room's existing `describe` authority, restricted MPI,
   permissions, and rechecks apply; displaying a detail does not grant direct
@@ -341,48 +342,45 @@ claim dependencies are implemented before they exist.
 - Tests cover precedence, mixed-case and ambiguous matches, protected paths,
   evaluation and policy failures, gate use, and room rechecks.
 
-### Slice 3: Containers and remote descriptions
+### Slice 3: Containers and remote descriptions (implemented)
 
-- **Partially implemented:** `look` supports details on local personas and
-  things using `<detail> in|on <container>`, `<detail>=<container>`, and
-  `<persona>'s <detail>`. Whole-argument object and room-detail matches win;
+- `look` supports details and directly contained objects on local personas and
+  things using `<target> in|on <container>`, `<target>=<container>`, and
+  `<persona>'s <target>`. Whole-argument object and room-detail matches
+  normally win, except that an exact explicit detail beats a partial object;
   competing valid container parses are ambiguous. The native remote-look
   policy is checked and rechecked for these details. Explicit `here` uses
   ordinary room-detail authorization. See
   [remote-look policy](user/capabilities.md#remote-look-policy-prototype).
-- Add contained-object matching and the unmarked
-  `look at <persona> <object>` form. Persona names cannot contain spaces, so
-  recognize a persona name at the start and treat the remainder as the target.
-- An exact detail match should beat a partial object match, including an
-  ambiguous or inaccessible partial object match. Slice 2 currently resolves
-  objects first even when their match is partial; update that behavior and
-  test it alongside explicit-container matching. A visible exact object match
+- The unmarked `look at <persona> <target>` form recognizes a local persona
+  name at the start and treats the remainder as the target. Persona names
+  cannot contain spaces.
+- An exact detail match beats a partial object match, including an
+  ambiguous or inaccessible partial object match. A visible exact object match
   wins over an exact detail match; DARK objects invisible to the viewer do
   not block a detail or contribute to ambiguity.
-- Preserve the useful `_remote_look?` and `_remote_desc` workflows where
-  they fit explicit access policies. Define local-container, child, detail,
-  remote-reference, and owner/control checks separately. A remote
-  description does not imply access to ordinary description or inventory.
+- The native remote-look policy supplies the container and child decisions;
+  legacy `_remote_look?` properties are not yet imported into that policy.
+  A remote description does not imply direct property or inventory access.
 - A container's hidden-contents setting, including the DARK room effect,
   hides its contents listing but does not itself prevent an authorized
   direct look at a named object inside. Separately, DARK things and exits
-  are intended to be visible in listings and lookable only by their owner
+  are visible in listings and lookable only by their owner
   or an unquelled wizard. This restriction also applies to identity through
   shared object-information APIs, and explicit grants do not bypass it.
   For a group-owned object, the group owner counts as its owner. Contents
   lists must omit such invisible objects even when returning UUID handles;
   specific addressing may still obtain a UUID without granting identity or
   look access. Do not implement legacy DARK-on-persona effects. These
-  object-level rules are not yet implemented. A successful direct look at
+  object-level rules apply. A successful direct look at
   an object inside a hidden container necessarily reveals that association,
   but does not grant general inventory or relationship access.
-- Proposed description selection: use the ordinary description when the
+- Description selection uses the ordinary description when the
   target is directly in the viewer's inventory or current room. When the
   target is in any other container the viewer is authorized to look into,
   try `_remote_desc`, regardless of whether that container is a persona or
-  thing and regardless of the command's `at` spelling. The meaning and
-  interaction of container visibility and look authorization remain open.
-- The future remote-description method selects and evaluates a nonempty
+  thing and regardless of the command's `at` spelling.
+- The remote-description method selects and evaluates a nonempty
   `_remote_desc`, or falls back to evaluating `_/de` when that property is
   absent or empty before evaluation. Authorized invocation does not require
   the caller to read either property directly, and the caller need not know
@@ -394,7 +392,7 @@ claim dependencies are implemented before they exist.
 - Legacy inside-container presentation (`_/ide`, name and contents, no
   outcome) is a future case if the object model allows personas inside
   ordinary things. Do not reintroduce VEHICLE semantics implicitly.
-- Acceptance: container deny versus child allow, detail versus object,
+- Tested: container deny versus child allow, detail versus object,
   remote-description selection and empty-result presentation, inaccessible
   references, and ambiguity.
 

@@ -673,7 +673,8 @@ public class DatabaseWorldIntegrationTest {
         World.Look detail = world.look(explorer, "window");
         assertTrue(detail.detail());
         assertTrue(detail.contents().isEmpty());
-        for (String ambiguous : List.of("portal", "door", "win", "mir")) {
+        assertEquals("shadowed by objects", world.look(explorer, "mir").description());
+        for (String ambiguous : List.of("portal", "door", "win")) {
             assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer, ambiguous))
                     .getMessage().contains("which one"));
         }
@@ -762,7 +763,7 @@ public class DatabaseWorldIntegrationTest {
         assertTrue(assertThrows(IllegalArgumentException.class,
                 () -> world.look(explorer, "secret on Far box")).getMessage().contains("don't see"));
         assertTrue(assertThrows(IllegalArgumentException.class,
-                () -> world.look(explorer, "Treasure on Wizard")).getMessage().contains("don't see"));
+                () -> world.look(explorer, "Treasure on Wizard")).getMessage().contains("denied"));
         assertTrue(assertThrows(IllegalArgumentException.class,
                 () -> world.look(explorer, "private on Wizard")).getMessage().contains("access denied"));
 
@@ -816,6 +817,189 @@ public class DatabaseWorldIntegrationTest {
         };
         assertEquals("Wizard has blue hair.",
                 new DatabaseWorld(database, roomDenied).look(explorer, "locks on Wizard").description());
+        assertEquals("Wizard has blue hair.",
+                new DatabaseWorld(database, roomDenied).look(explorer, "Wizard locks").description());
+    }
+
+    @Test
+    public void containedLooksChooseDescriptionsAndMatchDetailsBeforePartialObjects() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID wizard = objectId("Wizard");
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id, location_id) VALUES
+                  (60, 'THING', 'Book', '%2$s', '%2$s'),
+                  (61, 'THING', 'Button one', '%2$s', '%2$s'),
+                  (62, 'THING', 'Button two', '%2$s', '%2$s'),
+                  (63, 'THING', 'Box', '%1$s', '%3$s'),
+                  (64, 'THING', 'Local book', '%1$s', '%3$s'),
+                  (66, 'THING', 'Wizard button banner', '%1$s', '%3$s'),
+                  (67, 'THING', 'button on Wizard banner', '%1$s', '%3$s');
+                INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+                SELECT 65, 'THING', 'Coin', '%1$s', id FROM objects WHERE dbref=63;
+                INSERT INTO things (object_id, home_id)
+                SELECT id, '%3$s' FROM objects WHERE dbref BETWEEN 60 AND 67;
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                  ((SELECT id FROM objects WHERE dbref=60), '/_/de', 'STRING', 'ordinary'),
+                  ((SELECT id FROM objects WHERE dbref=60), '/_remote_desc', 'STRING', 'remote {add:1,2}'),
+                  ((SELECT id FROM objects WHERE dbref=64), '/_/de', 'STRING', 'local'),
+                  ((SELECT id FROM objects WHERE dbref=64), '/_remote_desc', 'STRING', 'wrong source'),
+                  ((SELECT id FROM objects WHERE dbref=65), '/_/de', 'STRING', 'coin'),
+                  ('%2$s', '/_details/button', 'STRING', 'detail wins'),
+                  ('%2$s', '/_details/book', 'STRING', 'object wins');
+                """.formatted(explorer, wizard, room));
+        assertEquals("detail wins", world.look(explorer, "button on Wizard").description());
+        assertEquals("detail wins", world.look(explorer, "Wizard button").description());
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer, "Book on Wizard"))
+                .getMessage().contains("denied"));
+        world.capabilityCommand(wizard, "remotelook", "#60", "allow");
+        for (String target : List.of("Book on Wizard", "Book in Wizard", "Book=Wizard", "Wizard's Book",
+                "Wizard Book", "#60 on Wizard")) {
+            assertEquals("remote 3", world.look(explorer, target).description());
+        }
+        world.capabilityCommand(wizard, "objectgrant", "#" + wizard, "object.hide_contents *");
+        assertTrue(world.look(explorer, "Wizard").contents().isEmpty());
+        assertEquals("remote 3", world.look(explorer, "Book on Wizard").description());
+        assertEquals("local", world.look(explorer, "Local book").description());
+        assertEquals("coin", world.look(explorer, "Coin on Box").description());
+        assertFalse(new DatabaseAuthorization().allowsProperty(admin, explorer, objectId("Book"),
+                "/_remote_desc", "read_property"));
+
+        execute(admin, "UPDATE object_properties SET prop_text='' WHERE object_id=(SELECT id FROM objects "
+                + "WHERE dbref=60) AND prop_path='/_remote_desc'");
+        assertEquals("ordinary", world.look(explorer, "Book on Wizard").description());
+        execute(admin, "UPDATE object_properties SET prop_text='{null:test}' WHERE object_id=(SELECT id FROM objects "
+                + "WHERE dbref=60) AND prop_path='/_remote_desc'");
+        assertEquals("", world.look(explorer, "Book on Wizard").description());
+        execute(admin, "DELETE FROM object_properties WHERE object_id=(SELECT id FROM objects "
+                + "WHERE dbref=60) AND prop_path='/_remote_desc'");
+        assertEquals("ordinary", world.look(explorer, "Book on Wizard").description());
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_integer)
+                SELECT id, '/_remote_desc', 'INTEGER', 1 FROM objects WHERE dbref=60
+                """);
+        assertTrue(assertThrows(SQLException.class, () -> world.look(explorer, "Book on Wizard"))
+                .getMessage().contains("STRING"));
+        execute(admin, "DELETE FROM object_properties WHERE object_id=(SELECT id FROM objects "
+                + "WHERE dbref=60) AND prop_path='/_remote_desc'");
+        world.capabilityCommand(wizard, "remotelook", "#" + wizard, "deny");
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer, "Book on Wizard"))
+                .getMessage().contains("denied"));
+        world.capabilityCommand(wizard, "remotelook", "#" + wizard, "allow");
+        world.capabilityCommand(wizard, "remotelook", "#60", "deny");
+        assertEquals("ordinary", world.look(explorer, "Book on Wizard").description());
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+                VALUES (68, 'THING', 'Wizard', '%1$s', '%2$s');
+                INSERT INTO things (object_id, home_id)
+                SELECT id, '%2$s' FROM objects WHERE dbref=68;
+                """.formatted(explorer, room));
+        assertEquals("ordinary", world.look(explorer, "Wizard Book").description());
+    }
+
+    @Test
+    public void darkThingsAndExitsAreFilteredWithoutHidingOtherContents() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID wizard = objectId("Wizard");
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id) VALUES
+                  (60, 'GROUP', 'Dark owners', '%2$s'),
+                  (64, 'GROUP', 'Explorer owners', '%1$s');
+                INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref IN (60, 64);
+                INSERT INTO objects (dbref, object_type, name, owner_id, location_id, flags) VALUES
+                  (61, 'THING', 'Secret thing', (SELECT id FROM objects WHERE dbref=60), '%3$s',
+                   ARRAY['DARK']::object_flag_enum[]),
+                  (62, 'EXIT', 'secret exit', '%2$s', '%3$s', ARRAY['DARK']::object_flag_enum[]),
+                  (63, 'THING', 'Secret thing longer', '%1$s', '%3$s', ARRAY[]::object_flag_enum[]),
+                  (65, 'THING', 'Group secret', (SELECT id FROM objects WHERE dbref=64), '%3$s',
+                   ARRAY['DARK']::object_flag_enum[]);
+                INSERT INTO things (object_id, home_id) SELECT id, '%3$s' FROM objects WHERE dbref IN (61, 63, 65);
+                INSERT INTO exits (object_id) SELECT id FROM objects WHERE dbref=62;
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                  ('%3$s', '/_details/secret thing', 'STRING', 'visible detail');
+                """.formatted(explorer, wizard, room));
+        UUID hidden = objectId("Secret thing");
+        UUID hiddenExit = objectId("secret exit");
+        world.capabilityCommand(wizard, "objectgrant", "#61", "object.read_identity Explorer");
+        ObjectInformation info = new ObjectInformation(admin, new DatabaseAuthorization(), explorer, explorer);
+        assertFalse(info.canIdentity(hidden));
+        assertFalse(info.canIdentity(hiddenExit));
+        assertTrue(info.read(hidden, ObjectInformation.Operation.UNPARSE).orElseThrow().value().startsWith("#"));
+        assertFalse(info.read(room, ObjectInformation.Operation.CONTENTS).orElseThrow().value().contains(hidden.toString()));
+        assertFalse(info.read(room, ObjectInformation.Operation.EXITS).orElseThrow().value().contains(hiddenExit.toString()));
+        assertTrue(ObjectExamination.listObjects(admin, explorer, "@exits", "here", new DatabaseAuthorization())
+                .stream().noneMatch(line -> line.contains("secret exit") || line.contains(hiddenExit.toString())));
+        assertTrue(info.canIdentity(objectId("Group secret")));
+        assertTrue(world.look(explorer).contents().stream().noneMatch(line -> line.equals("Secret thing")));
+        assertTrue(world.look(explorer).contents().stream().anyMatch(line -> line.contains("Group secret")));
+        assertEquals("visible detail", world.look(explorer, "Secret thing").description());
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer, "#61"))
+                .getMessage().contains("don't see"));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer, "secret exit"))
+                .getMessage().contains("don't see"));
+        assertTrue(world.look(wizard, "Secret thing").name().equals("Secret thing"));
+        assertTrue(new ObjectInformation(admin, new DatabaseAuthorization(), wizard, wizard).canIdentity(hiddenExit));
+        assertFalse(new ObjectInformation(admin, new DatabaseAuthorization().forScript(false), wizard, wizard)
+                .canIdentity(objectId("Group secret")));
+        world.changeFlag(wizard, FlagCommand.parse("me=QUELL"));
+        assertFalse(new ObjectInformation(admin, new DatabaseAuthorization(), wizard, wizard)
+                .canIdentity(objectId("Group secret")));
+        assertFalse(new ObjectInformation(admin, new DatabaseAuthorization().forScript(false), explorer, explorer)
+                .canIdentity(hidden));
+    }
+
+    @Test
+    public void containedLookRechecksRemoteGateDuringDescription() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID wizard = objectId("Wizard");
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id, location_id)
+                VALUES (60, 'THING', 'Remote book', '%1$s', '%1$s');
+                INSERT INTO things (object_id, home_id)
+                SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects WHERE dbref=60;
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                SELECT id, '/_remote_desc', 'STRING', '{name:this}' FROM objects WHERE dbref=60;
+                """.formatted(wizard));
+        world.capabilityCommand(wizard, "remotelook", "#60", "allow");
+        DatabaseAuthorization delegate = new DatabaseAuthorization();
+        AtomicInteger checks = new AtomicInteger();
+        WorldAuthorization changing = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID actor, UUID target, String action) {
+                return delegate.allows(actor, target, action);
+            }
+
+            @Override
+            public boolean allows(Connection connection, UUID actor, UUID target, String action) throws SQLException {
+                return delegate.allows(connection, actor, target, action);
+            }
+
+            @Override
+            public boolean allowsRemoteLook(Connection connection, UUID actor, UUID container, UUID target)
+                    throws SQLException {
+                return checks.incrementAndGet() < 4
+                        && delegate.allowsRemoteLook(connection, actor, container, target);
+            }
+
+            @Override
+            public boolean hasCapability(Connection connection, UUID principal, String capability, UUID target)
+                    throws SQLException {
+                return delegate.hasCapability(connection, principal, capability, target);
+            }
+
+            @Override
+            public WorldAuthorization forScript(boolean wizardAuthority) {
+                return delegate.forScript(wizardAuthority);
+            }
+        };
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> new DatabaseWorld(database, changing).look(explorer, "Remote book on Wizard"))
+                .getMessage().contains("denied"));
+        assertEquals(4, checks.get());
     }
 
     @Test

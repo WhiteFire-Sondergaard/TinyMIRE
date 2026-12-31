@@ -122,10 +122,11 @@ To select a different persona, disconnect and reconnect.
 look
 look [at] <local-object>
 look [at] <room-detail>
-look [at] <detail> on <container>
-look [at] <detail> in <container>
-look [at] <detail>=<container>
-look [at] <persona>'s <detail>
+look [at] <target> on <container>
+look [at] <target> in <container>
+look [at] <target>=<container>
+look [at] <persona>'s <target>
+look [at] <persona> <target>
 look here
 look me
 lookat <local-object>
@@ -135,17 +136,17 @@ read <local-object>
 `look`, `look here`, `look at`, and bare `lookat` display the current room.
 `lookat`, `looat`, `loat`, `lat`, `read`, `rea`, and `re` use the same local
 look behavior; they are overridable under the normal exit-dispatch rules.
-The aliases currently have no distinct remote-description behavior.
+The aliases have no distinct remote-description behavior.
 
 The target may be the current room, the viewer, or a persona, thing, script,
 or exit directly in the room or carried by the viewer. Names and exact exit
-aliases use the shared matcher; references and registrations still require
-the target to be local. An exit attached to a nearby object, an inherited
-environment exit, and an object inside another container are not local targets
-for this command. Ambiguous names are reported rather than choosing a match.
+aliases use local matching; a direct reference or registration must still
+identify a local target. A directly contained object can be selected with an
+explicit local container. An inherited environment exit is not a local
+target. Ambiguous names are reported rather than choosing a match.
 
-When no object matches, `look` searches details on the current room. For
-example, a room controller can create a detail with two names:
+`look` also searches details on the current room. For example, a room
+controller can create a detail with two names:
 
 ```text
 @set here=/_details/blue window;glass:A stained glass window.
@@ -153,12 +154,15 @@ look glass
 ```
 
 Detail names and aliases are case-insensitive; partial names match the
-beginning of an alias or a word after a space. An object match takes
-precedence, including an ambiguous object match. Detail namespaces are
+beginning of an alias or a word after a space. An exact visible object wins
+over an exact detail; an exact detail wins over a partial object match,
+including an ambiguous or inaccessible partial match. Detail namespaces are
 searched in order: exact `/_thing/<name>`, then `/_details/<aliases>`,
 then `/_look/t-<aliases>`. In each alias namespace, exact matches beat
 partial matches; multiple properties at the winning level are ambiguous.
-A higher-priority namespace takes precedence even if its match is partial.
+When choosing among details, a higher-priority namespace takes precedence
+even if its match is partial. Against a partial object match, an exact detail
+in any namespace wins.
 Only direct entries are details; slashes in detail names and reference,
 registration, or `*player` syntax do not select a detail. A detail displays
 its description without the room name or contents.
@@ -172,21 +176,24 @@ look at Explorer's eyes
 look eyes on Explorer
 ```
 
-The whole argument is matched as a local object or room detail first. Only
-if neither matches are `on`, `in`, `=`, and persona possessives interpreted
-as separators; multiple valid parses are ambiguous. A maximum of 64
-separators is accepted. Unmarked `look at <persona> <detail>` is not yet
-supported. A detail on an explicit container does not search that container's
-contents.
+The whole argument is matched as a local object or room detail first;
+an exact explicit-container detail can also beat a partial whole-argument
+object match. `on`, `in`, `=`, and persona possessives act as separators;
+multiple valid parses are ambiguous. A maximum of 64 separators is accepted.
+A local persona name can also precede the target without a separator. A target
+can be a detail or a directly contained object.
 
 The [remote-look policy](user/capabilities.md#remote-look-policy-prototype)
-applies to details on local personas and things. With no applicable rule or
+applies to details on local personas and things and to objects inside them.
+With no applicable rule or
 type default, **their details are visible by default** to an otherwise
 authorized local viewer. A controller can set
 `@capability #remotelook me=deny` to deny such looks on their persona;
 controllers and unquelled wizards bypass the denial. This setting covers
-all details on the object, not individual names. Current-room details,
-including `on here`, use ordinary room-look authorization instead.
+all details on the object, not individual names. Contained objects require
+an allow on the container or target unless the viewer controls the container.
+Current-room details and direct objects in the room or viewer's inventory
+use ordinary local-look authorization instead.
 
 The room display contains its name, description, and visible contents.
 Ordinary objects show their description without a name prefix; if no
@@ -196,19 +203,24 @@ room or detail. A missing room description is omitted. The `Contents:` header,
 or `Carrying:` for a persona, appears only when there are visible entries.
 The viewer is excluded from the room's contents. Existing collection and
 identity permissions govern which names are shown; a DARK room can hide its
-contents. `look` does not yet display room outcomes or obvious exits; use
+contents. DARK things and exits can be looked at or listed only by their owner
+(including a group owner) or an unquelled wizard. A hidden container does not
+itself prevent an otherwise authorized named look inside it. `look` does not
+yet display room outcomes or obvious exits; use
 `@exits` where permitted. Connection and movement use the same room
 presentation.
 
 The internal
 [`describe` method](objectmethods.md#implemented-first-slice-local-describe)
-checks the local request and evaluates the `STRING` property `/_/de`, or the
-matched detail, using restricted MPI. This does not grant direct property
+checks the request and evaluates the `STRING` property `/_/de`, or the
+matched detail, using restricted MPI. For an object inside another local
+container, it instead selects a nonempty `/_remote_desc`, falling back to
+`/_/de` if the remote source is missing or empty before evaluation.
+This does not grant direct property
 access. A missing description is omitted by the method; a non-`STRING`
 description or MPI failure is an error. The method retains empty strings;
 the fallback message is presentation. General MPI world operations and scripts
-are not executed. Looking at objects inside containers, remote descriptions,
-and look events are not implemented.
+are not executed. Look events are not implemented.
 
 ## `home`
 
@@ -388,8 +400,8 @@ use type prefixes; newer property types use prototype-specific prefixes.
 
 Property listings omit paths the caller cannot read; their counts include
 only visible entries. See [property access](security.md#property-access).
-`look` separately displays an authorized local description even though its
-`/_/de` property is private.
+`look` separately displays an authorized description even though its source
+property is private.
 
 ## `inventory`
 

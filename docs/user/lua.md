@@ -275,7 +275,8 @@ unquelled WIZARDs can read their controlled objects. Additional identity, relati
 and flag grants are separate; an object's non-USER owner and dbref are
 readable without those grants. Related USER objects are never returned.
 Access denial, including a missing target, raises `Object access denied.`
-An allowed contents listing does not filter entries by identity permission.
+An allowed contents or exit listing omits DARK things and exits invisible to
+the effective principal, but does not otherwise filter by identity permission.
 
 Local room contents and exits and local objects' locations are readable by
 default. Hidden containers and DARK rooms restrict contents and locations;
@@ -283,7 +284,9 @@ control or a relationship grant on the container bypasses hiding. Controlling
 an object also bypasses hiding for its own location. These rules and the
 identity exceptions for controlled links are summarized in the
 [visibility matrix](../security.md#object-information-visibility).
-DARK is not a privacy screen.
+DARK things and exits restrict identity and listings to their owner (including
+the owner of an owning group) or an eligible unquelled wizard. Explicit grants
+do not bypass this restriction. DARK is not a privacy screen.
 
 Contents and exits use descending location order, then UUID; destinations use
 link order. Collections are tagged array tables, including when empty.

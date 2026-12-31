@@ -5,7 +5,7 @@ interfaces for extension languages; most are not implemented. Experimental
 JavaScript and opt-in Lua runtimes are available, and active personas
 can invoke them through a single-script room exit. There is no MUF runtime,
 general script API, event system, scheduler, or production-ready scripting
-boundary. A restricted Java MPI evaluator runs local descriptions, but general MPI is not wired
+boundary. A restricted Java MPI evaluator runs authorized descriptions, but general MPI is not wired
 to live world data or script invocation. See the [current JavaScript API and runtime evaluation](javascript.md)
 for what works and its limits. See [Lua scripting](user/lua.md) for its API and
 restrictions, and [Lua development](lua.md) for runtime evaluation.
@@ -149,8 +149,9 @@ for exact result shapes and limits.
   contents of controlled containers. A non-USER owner is also readable for
   any non-USER object handle. An exit destination, home, drop-to, or room
   parent referenced by a controlled object is identifiable. If a contents
-  read is allowed, its returned non-USER object UUIDs are not filtered by
-  identity permission.
+  read is allowed, its returned non-USER object UUIDs are not generally
+  filtered by identity permission, except that invisible DARK things and exits
+  are omitted.
 - For scripts, determine locality from the object whose authority mode is
   used: the invoker for invoker authority, the exit for exit-owner authority,
   and the script for script-owner authority. Local surroundings
@@ -164,8 +165,9 @@ for exact result shapes and limits.
   object. Provide a separately manageable hide-contents policy for rooms,
   things, and personas as well as the DARK room effect; it likewise hides
   the location of their contents, subject to the same exceptions. DARK on
-  PERSONA has no new effect; its legacy behavior needs separate
-  consideration. Local identity remains available even inside a hidden
+  PERSONA has no new effect. DARK things and exits restrict identity and
+  listings to their owner, group owner, or an eligible unquelled wizard.
+  Local identity otherwise remains available even inside a hidden
   container; checking whether identity is available can therefore reveal
   proximity despite location and contents being hidden. DARK rooms are
   intended for roleplay and presentation, not as a privacy screen; see the

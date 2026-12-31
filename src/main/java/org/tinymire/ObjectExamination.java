@@ -49,6 +49,7 @@ final class ObjectExamination {
                         throw new IllegalArgumentException("Object information limit exceeded.");
                     }
                     UUID id = rows.getObject(1, UUID.class);
+                    if (!information.canSeeDark(id)) continue;
                     output.add(information.read(id, ObjectInformation.Operation.UNPARSE).orElseThrow().value());
                     if (exits) {
                         if (!information.canRelationships(id)) {

@@ -1,6 +1,6 @@
 # Object methods
 
-**Status:** An internal, fixed built-in local `describe` method is implemented
+**Status:** An internal, fixed built-in `describe` method is implemented
 and used by `look`, including restricted MPI evaluation. General method
 dispatch, script bindings, user-defined methods, and guest-language calls
 are not implemented. The broader design remains proposals and open questions.
@@ -147,8 +147,8 @@ service, not automatically to a formatting method.
 
 ## Implemented first slice: local `describe`
 
-**Current behavior:** `look` displays an authorized local object's
-`STRING` property `/_/de` and visible contents. The internal built-in
+**Current behavior:** `look` displays an authorized object's description
+and visible contents. The internal built-in
 `ObjectMethods.describe(requester, receiver)` checks the current `look`
 policy rather than granting direct property access, then evaluates the
 description with restricted MPI. For a selected detail, the internal detail
@@ -162,23 +162,27 @@ See [built-in commands](builtin-commands.md#look),
 [property security](security.md#property-access), and
 [design](design.md#descriptions-and-mpi-migration).
 
-The server-defined `describe` contract has no explicit arguments beyond the
-requester and receiver UUIDs. Its Java result is `Optional<String>`; the
-internal detail variant also takes the selected property path and whether
-the remote-look gate applies. Neither has a response stream or guest-language
-return convention yet. The call proceeds as follows:
+The server-defined `describe` contract identifies the requester and receiver;
+the internal remote variant also takes its local container for authorization.
+Its Java result is `Optional<String>`; the internal detail variant takes the
+selected property path and whether the remote-look gate applies. These variants
+have no response stream or guest-language return convention yet. The call
+proceeds as follows:
 
 1. `look` selects the current room, requester, or an object directly in the
    room or carried by the requester, and submits the server-identified
-   persona and selected receiver.
+   persona and selected receiver, or a child of a local container with its
+   container as authorization context.
 2. The method-invocation boundary validates an active persona and account,
-   requires the receiver to remain local, and checks
+   requires the receiver to remain local or directly inside the authorized
+   local container, and checks
    the existing `look` policy using the database connection. For details on
-   another local container, it also checks and rechecks the remote-look gate.
+   another local container or an object inside it, it also checks and rechecks
+   the remote-look gate.
    This does not introduce a general method grant model. All paths to this first method
    go through the check; authorization to read the underlying property is
    not implied. The default `look` policy remains permissive; the explicit
-   local restriction prevents it from authorizing remote descriptions.
+   locality and remote-look checks constrain contained descriptions.
 3. The implementation snapshots the description and execution principal,
    then runs the bounded evaluator. A persona receiver is its own principal;
    other receivers use their persona or group owner. It rechecks locality,
@@ -192,16 +196,15 @@ return convention yet. The call proceeds as follows:
    `look` presents an empty result as `You see nothing special.` Errors and
    limit failures discard buffered output and do not fall back to raw text.
 
-**Future remote-description direction:** The description method should return
-the evaluated string unchanged, including an empty string. It selects a
+**Remote descriptions:** The description method returns the evaluated
+string unchanged, including an empty string. It selects a
 nonempty `_remote_desc`, falling back to `_/de` when that property is absent
 or empty before evaluation; the caller need not know which source was used.
 For any description request, `look` displays its usual
 `You see nothing special.` message when the result is empty; presentation
 does not replace the method result. Making remote behavior overridable is a
-future design goal; method bindings do not exist yet. Source selection and
-authorization remain part of the unfinished
-[container slice](look-command.md#slice-3-containers-and-remote-descriptions).
+future design goal; method bindings do not exist yet. See the
+[container slice](look-command.md#slice-3-containers-and-remote-descriptions-implemented).
 
 The evaluator permits `{print}`, `{name:me}`, `{name:this}`, `{ref:me}`,
 `{ref:this}`, and the implemented internal arithmetic, comparisons, text,

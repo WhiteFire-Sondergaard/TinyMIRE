@@ -170,8 +170,9 @@ for scope, output, and work limits.
 
 UUID and dbref reads assume a valid non-USER object handle. USER accounts are
 never returned as owners or other related objects. If a contents listing is
-allowed, it returns all non-USER object handles rather than filtering them
-by identity permission. The explicit links that confer identity are exit
+allowed, it returns non-USER object handles without generally filtering them
+by identity permission, except that invisible DARK things and exits are
+omitted. The explicit links that confer identity are exit
 destinations, homes, drop-tos, and room parents of controlled objects; ordinary
 location is not such a link.
 
@@ -185,19 +186,20 @@ The DARK-room behavior is for roleplay and presentation, not a
 privacy screen. It can represent a dark room where occupants are discovered
 through interaction, or avoid displaying a long occupant list on entry; a
 separate command to list occupants is a possible workflow, not an implemented
-service. Local identity remains readable, so probing an object handle can
-reveal proximity even when its location and the room's contents are hidden.
+service. Local identity remains readable except for the DARK-object rule below,
+so probing an object handle can reveal proximity even when its location and
+the room's contents are hidden.
 
-**Planned, not yet implemented:** DARK on a THING or EXIT will restrict that
+**Current behavior:** DARK on a THING or EXIT restricts that
 object's identity, listings, and look access to its owner or an unquelled
 wizard. For a group-owned object, the group owner counts as its owner;
-explicit grants will not bypass the restriction. Contents lists will omit
+explicit grants do not bypass the restriction. Contents and exit lists omit
 invisible DARK objects, including their UUID handles. Specific addressing may
 still yield a UUID without granting identity or look access. No legacy
 DARK-on-persona effects are planned. This object-level rule is distinct from
 DARK on a room or a container's hide-contents setting. The latter hides
 listings but is not itself a veto on an otherwise authorized direct look at a
-named object. See the [look plan](look-command.md#slice-3-containers-and-remote-descriptions).
+named object. See the [look plan](look-command.md#slice-3-containers-and-remote-descriptions-implemented).
 
 Unparse returns a dbref-only representation without identity access. With
 identity access, it returns the name; control, a flag-read grant, or
@@ -753,11 +755,12 @@ to active personas; nested delegation is not implemented. See
 
 ## Object methods and request-scoped relationships
 
-**Implemented slice:** Local `look` calls an internal fixed built-in
+**Implemented slice:** `look` calls an internal fixed built-in
 `describe` method. It validates an active persona and account, restricts the
-receiver to that persona, the current room, or an object directly in the room
-or carried by the persona, and checks the existing `look` policy
-before reading `/_/de` or a selected detail in an approved namespace. For
+receiver to that persona, the current room, an object directly in the room
+or carried by the persona, or an authorized child of a local container, and
+checks the existing `look` policy before reading `/_/de`, `/_remote_desc`,
+or a selected detail in an approved namespace. For contained objects and
 details on local personas and things, it also checks and rechecks the
 remote-look gate; current-room details do not use that gate. This intentional
 disclosure does not grant direct property access

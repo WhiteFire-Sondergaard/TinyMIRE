@@ -11,7 +11,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 final class LocalLook {
-    private record Selection(ObjectMethods.Frame frame, String detail, boolean remote) { }
+    private record Selection(ObjectMethods.Frame frame, String detail, boolean remote, UUID container) { }
 
     private LocalLook() { }
 
@@ -20,28 +20,44 @@ final class LocalLook {
         ObjectMethods methods = new ObjectMethods(connection, authorization);
         Selection selection = methods.coordinated(() -> {
             DatabaseWorld.requirePersona(connection, actor, false);
-            ObjectExamination.Target found = ObjectExamination.resolveLocal(connection, actor, target);
+            LookMatcher.Match found = LookMatcher.local(connection, authorization, actor, target);
+            boolean missing = "I don't see that here.".equals(found.error());
+            UUID deniedRoom = null;
+            if (missing || found.partial()) {
+                ObjectExamination.Target room = ObjectExamination.resolveLocal(connection, actor, "");
+                if (room.error() != null) throw new IllegalArgumentException(room.error());
+                if (authorization.allows(connection, actor, room.id(), "look")) {
+                    ObjectMethods.Frame authorized = methods.authorize(actor, room.id(), null);
+                    ObjectInformation information = new ObjectInformation(connection, authorization, actor, actor);
+                    if (!information.canIdentity(room.id())) throw new IllegalArgumentException("I don't see that here.");
+                    Optional<DetailLookup.Match> detail = DetailLookup.match(connection, room.id(), target,
+                            found.partial());
+                    if (detail.isPresent() && (missing || detail.orElseThrow().exact())) {
+                        return new Selection(authorized, detail.orElseThrow().path(), false, null);
+                    }
+                } else if (missing && !ExplicitLook.hasSyntax(target)) {
+                    deniedRoom = room.id();
+                }
+                if (found.partial()) {
+                    Optional<ExplicitLook.Match> explicit = ExplicitLook.find(
+                            connection, authorization, methods, actor, target, true);
+                    if (explicit.isPresent()) {
+                        ExplicitLook.Match match = explicit.orElseThrow();
+                        return new Selection(match.frame(), match.path(), match.remote(), match.container());
+                    }
+                }
+            }
             if (found.error() != null) {
                 if (found.error().equals("I don't know which one you mean.")) {
                     throw new IllegalArgumentException(found.error());
                 }
-                if (found.error().equals("I don't see that here.")) {
-                    ObjectExamination.Target room = ObjectExamination.resolveLocal(connection, actor, "");
-                    if (room.error() != null) throw new IllegalArgumentException(room.error());
-                    if (!ExplicitDetails.hasSyntax(target) || authorization.allows(connection, actor, room.id(), "look")) {
-                        ObjectMethods.Frame authorized = methods.authorize(actor, room.id(), null);
-                        ObjectInformation information = new ObjectInformation(connection, authorization, actor, actor);
-                        if (!information.canIdentity(room.id())) throw new IllegalArgumentException(found.error());
-                        Optional<String> detail = DetailLookup.find(connection, room.id(), target);
-                        if (detail.isPresent()) return new Selection(authorized, detail.get(), false);
-                    }
-                }
-                Optional<ExplicitDetails.Match> explicit = ExplicitDetails.find(
+                Optional<ExplicitLook.Match> explicit = ExplicitLook.find(
                         connection, authorization, methods, actor, target);
                 if (explicit.isPresent()) {
-                    ExplicitDetails.Match match = explicit.get();
-                    return new Selection(match.frame(), match.path(), match.remote());
+                    ExplicitLook.Match match = explicit.get();
+                    return new Selection(match.frame(), match.path(), match.remote(), match.container());
                 }
+                if (deniedRoom != null) methods.authorize(actor, deniedRoom, null);
                 throw new IllegalArgumentException(found.error());
             }
             if (!local(connection, actor, found.id())) {
@@ -52,17 +68,20 @@ final class LocalLook {
             if (!information.canIdentity(found.id())) {
                 throw new IllegalArgumentException("I don't see that here.");
             }
-            return new Selection(authorized, null, false);
+            return new Selection(authorized, null, false, null);
         });
         ObjectMethods.Frame frame = selection.frame();
-        Optional<String> description = selection.detail() == null
-                ? methods.describe(actor, frame.receiver())
-                : Optional.of(methods.describeDetail(actor, frame.receiver(), selection.detail(), selection.remote()));
+        Optional<String> description = selection.detail() != null
+                ? Optional.of(methods.describeDetail(actor, frame.receiver(), selection.detail(), selection.remote()))
+                : selection.container() != null
+                ? methods.describeRemote(actor, frame.receiver(), selection.container())
+                : methods.describe(actor, frame.receiver());
         return methods.coordinated(() -> {
-            if (selection.detail() == null) methods.authorize(actor, frame.receiver(), frame);
+            if (selection.detail() == null) methods.authorize(actor, frame.receiver(), frame, selection.container());
             else methods.authorizeDetail(actor, frame.receiver(), frame, selection.remote());
             ObjectInformation information = new ObjectInformation(connection, authorization, actor, actor);
-            if (!information.canIdentity(frame.receiver())) {
+            if (selection.container() == null ? !information.canIdentity(frame.receiver())
+                    : !information.canSeeDark(frame.receiver())) {
                 throw new IllegalArgumentException("Look target is no longer visible.");
             }
             String name;
