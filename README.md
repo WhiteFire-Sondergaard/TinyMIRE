@@ -54,6 +54,8 @@ script execution are not implemented.
 - [Usage and testing](docs/usage.md) — current setup, configuration, and tests.
 - [Built-in commands](docs/builtin-commands.md) — currently implemented
   commands, syntax, and availability.
+- [Server-recognized properties](docs/server-properties.md) — current
+  property meanings, legacy migration inputs, and proposed changes.
 - [Look command research and plan](docs/look-command.md) — legacy `cmd-look`
   behavior and proposed implementation slices.
 - [Design](docs/design.md) — goals, object model, migration, and open questions.

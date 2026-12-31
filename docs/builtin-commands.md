@@ -616,6 +616,9 @@ personas. A wizard cannot clear their own WIZARD flag.
 
 ## Message setters
 
+For an inventory of server-recognized properties and proposed legacy
+migrations, see [server properties](server-properties.md).
+
 ```text
 @describe here=A quiet room.
 @success north=You head north.
