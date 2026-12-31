@@ -13,4 +13,9 @@ final class PropertyNames {
         }
         return name.substring(start);
     }
+
+    static String normalized(String name) {
+        String path = withoutLeadingSlashes(name).replaceAll("/+", "/");
+        return path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
+    }
 }

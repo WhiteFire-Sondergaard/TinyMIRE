@@ -13,9 +13,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
-/** Authorized, bounded property reads for one description invocation. */
+/** Authorized, bounded property access for one description invocation. */
 final class DescriptionProperties {
-    private static final int MAX_READS = 2048;
+    private static final int MAX_PROBES = 2048;
     private static final int MAX_ANCESTORS = 256;
     private static final int MAX_LINES = 512;
     private static final int MAX_BYTES = 4095;
@@ -32,7 +32,7 @@ final class DescriptionProperties {
     private final UUID requester;
     private final UUID receiver;
     private final Set<Read> reads = new LinkedHashSet<>();
-    private int readCount;
+    private int probeCount;
 
     DescriptionProperties(Connection connection, WorldAuthorization authorization,
             UUID principal, UUID requester, UUID receiver) {
@@ -113,6 +113,45 @@ final class DescriptionProperties {
         return directory(path, selector, PropertyDirectories.Operation.LIST_DIR).paths();
     }
 
+    void store(String value, String path, String selector) throws SQLException {
+        mutate(path, selector, value.isEmpty() ? PropertyCommand.Operation.DELETE_VALUE
+                : PropertyCommand.Operation.SET, value);
+    }
+
+    void delete(String path, String selector) throws SQLException {
+        mutate(path, selector, PropertyCommand.Operation.DELETE, "");
+    }
+
+    private void mutate(String path, String selector, PropertyCommand.Operation operation, String value)
+            throws SQLException {
+        if (path.indexOf('\r') >= 0) throw new IllegalArgumentException("Invalid MPI property path.");
+        String normalized = PropertyCommand.path(path);
+        UUID object = target(selector);
+        WorldAuthorization methodAuthorization = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID actor, UUID target, String action) {
+                throw new IllegalStateException("Property authorization requires a database connection.");
+            }
+
+            @Override
+            public boolean allowsProperty(Connection connection, UUID actor, UUID target, String property, String action)
+                    throws SQLException {
+                probe();
+                return authorization.forScript(false).allowsMethodProperty(
+                        connection, principal, receiver, target, property, action);
+            }
+        };
+        PropertyCommand command = new PropertyCommand("", normalized, operation, PropertyCommand.Type.STRING, value);
+        String result = PropertyOperations.applyToTarget(connection, principal, object, command, methodAuthorization);
+        String expected = switch (operation) {
+            case SET -> "Property set.";
+            case DELETE_VALUE -> "Property value cleared.";
+            case DELETE -> "Property tree removed.";
+            case CLEAR -> throw new IllegalArgumentException("Invalid MPI property operation.");
+        };
+        if (!result.equals(expected)) throw new IllegalArgumentException("MPI property access denied.");
+    }
+
     private PropertyDirectories.Result directory(String path, String selector, PropertyDirectories.Operation operation)
             throws SQLException {
         UUID object = target(selector);
@@ -129,9 +168,7 @@ final class DescriptionProperties {
                 boolean allowed = authorization.forScript(false).allowsMethodProperty(
                         connection, principal, receiver, target, property, action);
                 if (allowed) {
-                    if (++readCount > MAX_READS) {
-                        throw new IllegalArgumentException("MPI property read limit exceeded.");
-                    }
+                    probe();
                     Read read = new Read(target, property, false);
                     reads.add(read);
                     authorizedDuringQuery.add(read);
@@ -216,7 +253,7 @@ final class DescriptionProperties {
     }
 
     private Optional<Value> property(UUID object, String path, boolean inherited) throws SQLException {
-        if (++readCount > MAX_READS) throw new IllegalArgumentException("MPI property read limit exceeded.");
+        probe();
         if (inherited && !EnvironmentPropertyGate.allows(connection, principal, receiver, object, path)) {
             return Optional.empty();
         }
@@ -383,5 +420,9 @@ final class DescriptionProperties {
             throw new IllegalArgumentException("MPI property value limit exceeded.");
         }
         return text;
+    }
+
+    private void probe() {
+        if (++probeCount > MAX_PROBES) throw new IllegalArgumentException("MPI property probe limit exceeded.");
     }
 }

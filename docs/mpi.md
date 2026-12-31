@@ -21,8 +21,8 @@ The `org.tinymire.mpi` package includes the parser, function registry, common
 legacy functions, request/result types, dbref-facing interfaces, and an
 in-memory legacy emulator for tests. A separate restricted invocation evaluates
 authorized `/_/de`, `/_/rde`, and local details with internal functions,
-buffered `{print}`, `me`/`this` identity access, and authorized read-only
-property access, and a read-only `{exenv}` invocation snapshot. It does not use
+buffered `{print}`, `me`/`this` identity access, authorized property reads and
+mutations, and a read-only `{exenv}` invocation snapshot. It does not use
 the emulator's world or permissions. See
 [local describe](objectmethods.md#implemented-first-slice-local-describe) for
 the allowlist and limits. General MPI world adapters are not implemented.
@@ -40,6 +40,9 @@ paths; older stores without that hook report discovery as unavailable. Discovery
 applies the supplied object and property policy, including checks on implicit
 child directories, and limits a listing to 4096 readable descendant values.
 The test store normalizes property names to lowercase.
+Standalone `{delprop}` additionally requires a store implementing atomic
+subtree deletion with per-path permission checks; unsupported stores fail
+explicitly rather than deleting only the parent.
 
 The legacy property entry paths and their different MPI, program, output, and
 event behaviors are summarized as
@@ -511,8 +514,9 @@ reference code from functions available in live descriptions.
    use direct, permission-filtered discovery rather than inheritance;
    `listprops` uses the MPI wildcard matcher. See the
    [description contract](objectmethods.md#implemented-first-slice-local-describe)
-   for limits and authorization. `store` and `delprop` remain standalone only;
-   their mutation code is a reference, not a live permission policy.
+   for limits and authorization. `store` and `delprop` also work in descriptions;
+   subtree deletion fails atomically if any affected path is not writable.
+   Standalone deletion requires an atomic-deletion store.
 8. **Messaging:** `tell` and `otell` have standalone reference code, but need
    authorized delivery, recipient and identity rules, and failure semantics.
    Notifications remain distinct from description `print` output.

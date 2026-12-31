@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.Test;
@@ -65,7 +66,7 @@ public class DescriptionMpiTest {
     public void rejectsUnavailableFunctionsWithoutEvaluatingArguments() {
         int[] calls = {0};
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                () -> DescriptionMpi.evaluate("{store:{name:me},x}", (operation, target) -> {
+                () -> DescriptionMpi.evaluate("{tell:{name:me}}", (operation, target) -> {
                     calls[0]++;
                     return "unexpected";
                 }));
@@ -164,6 +165,28 @@ public class DescriptionMpiTest {
         DescriptionMpi.Property properties = new DescriptionMpi.Property() {
             public String read(String operation, String path, String target) {
                 throw new AssertionError(operation);
+            }
+
+            @Test
+            public void propertyMutationsUseAdapterAndLegacyReturnValues() {
+                List<String> calls = new ArrayList<>();
+                DescriptionMpi.Property properties = new DescriptionMpi.Property() {
+                    public String read(String operation, String path, String target) { return ""; }
+
+                    public void store(String value, String path, String target) {
+                        calls.add("store:" + value + ":" + path + ":" + target);
+                    }
+
+                    public void delete(String path, String target) {
+                        calls.add("delete:" + path + ":" + target);
+                    }
+                };
+                assertEquals("hello|||", DescriptionMpi.evaluate(
+                        "{store:hello,one}|{store:,two,me}|{delprop:one}|{delprop:two,me}",
+                        DescriptionMpiTest::identity, properties));
+                assertEquals(List.of("store:hello:one:this", "store::two:me", "delete:one:this", "delete:two:me"), calls);
+                assertThrows(IllegalArgumentException.class,
+                        () -> DescriptionMpi.evaluate("{delprop:one}", DescriptionMpiTest::identity));
             }
 
             public boolean isDirectory(String path, String target) {

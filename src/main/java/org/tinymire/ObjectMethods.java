@@ -136,10 +136,35 @@ final class ObjectMethods {
                     return access(() -> properties.listDirectory(path, target));
                 }
 
+                @Override
+                public void store(String value, String path, String target) {
+                    mutate(() -> {
+                        properties.store(value, path, target);
+                        return null;
+                    });
+                }
+
+                @Override
+                public void delete(String path, String target) {
+                    mutate(() -> {
+                        properties.delete(path, target);
+                        return null;
+                    });
+                }
+
                 private <T> T access(Checked<T> action) {
+                    return access(action, false);
+                }
+
+                private void mutate(Checked<Void> action) {
+                    access(action, true);
+                }
+
+                private <T> T access(Checked<T> action, boolean mutation) {
                     try {
                         return coordinated(() -> {
                             authorizeDescription(frame.requester(), frame.receiver(), frame, detail, remote, container);
+                            if (mutation) recheckDisclosures(frame, nameUse, start.environment(), properties);
                             return action.run();
                         });
                     } catch (SQLException e) {
@@ -152,16 +177,21 @@ final class ObjectMethods {
         }
         coordinated(() -> {
             authorizeDescription(requester, receiver, frame, detail, remote, container);
-            if (nameUse.requester && !canReadRequesterName(frame)) {
-                throw new IllegalArgumentException("Requester name access was revoked.");
-            }
-            if (start.environment().principalVisible() && !canReadPrincipal(frame)) {
-                throw new IllegalArgumentException("Description principal access was revoked.");
-            }
-            properties.recheck();
+            recheckDisclosures(frame, nameUse, start.environment(), properties);
             return null;
         });
         return result;
+    }
+
+    private void recheckDisclosures(Frame frame, NameUse nameUse, MpiEnvironment environment,
+            DescriptionProperties properties) throws SQLException {
+        if (nameUse.requester && !canReadRequesterName(frame)) {
+            throw new IllegalArgumentException("Requester name access was revoked.");
+        }
+        if (environment.principalVisible() && !canReadPrincipal(frame)) {
+            throw new IllegalArgumentException("Description principal access was revoked.");
+        }
+        properties.recheck();
     }
 
     private boolean canReadPrincipal(Frame frame) throws SQLException {

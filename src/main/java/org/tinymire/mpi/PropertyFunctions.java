@@ -88,8 +88,7 @@ final class PropertyFunctions {
 
     private static List<String> standaloneChildren(Invocation mpi, Context ctx, int holder, String path,
             String function, boolean directoryOnly) {
-        String directory = PropertyNames.withoutLeadingSlashes(path);
-        while (directory.endsWith("/")) directory = directory.substring(0, directory.length() - 1);
+        String directory = PropertyNames.normalized(path);
         if (!mpi.permissions().mayRead(ctx.perms(), holder)
                 || !mpi.permissions().mayReadProperty(ctx.perms(), holder, directory)) {
             throw mpi.abort(ctx, function, "Permission denied.");
@@ -123,6 +122,10 @@ final class PropertyFunctions {
 
     /** {store:value,name,object} returns the value it stored. */
     private static String store(Invocation mpi, Context ctx, List<String> args) {
+        if (mpi.isDescription()) {
+            mpi.descriptionStore(args.get(0), args.get(1), args.size() > 2 ? args.get(2) : "this");
+            return args.get(0);
+        }
         int holder = optionalObjectArg(mpi, ctx, args, 2, "STORE", ObjectAccess::matchWritable);
         if (!PropertyAccess.write(mpi, ctx, holder, args.get(1), args.get(0))) {
             throw mpi.abort(ctx, "STORE", "Permission denied.");
@@ -131,9 +134,17 @@ final class PropertyFunctions {
     }
 
     private static String delprop(Invocation mpi, Context ctx, List<String> args) {
+        if (mpi.isDescription()) {
+            mpi.descriptionDelete(args.getFirst(), target(args));
+            return "";
+        }
         int holder = optionalObjectArg(mpi, ctx, args, 1, "DELPROP", ObjectAccess::matchWritable);
-        if (!PropertyAccess.write(mpi, ctx, holder, args.get(0), "")) {
-            throw mpi.abort(ctx, "DELPROP", "Permission denied.");
+        try {
+            if (!PropertyAccess.deleteTree(mpi, ctx, holder, args.get(0))) {
+                throw mpi.abort(ctx, "DELPROP", "Permission denied.");
+            }
+        } catch (UnsupportedOperationException e) {
+            throw mpi.abort(ctx, "DELPROP", "Atomic property tree deletion is unavailable.");
         }
         return "";
     }

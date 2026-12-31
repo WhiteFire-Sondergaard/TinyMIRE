@@ -40,8 +40,8 @@ public class PropertyStoreTest {
     @Test
     public void subclassReceivesNormalizedPaths() {
         RecordingStore store = new RecordingStore();
-        store.set(10, "//_gift/left", "001 ");
-        store.get(10, "/_gift/left");
+        store.set(10, "//_gift//left/", "001 ");
+        store.get(10, "/_gift///left/");
         assertEquals(List.of("write #10 _gift/left=001 ", "read #10 _gift/left"), store.calls);
     }
 }

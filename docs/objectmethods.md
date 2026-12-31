@@ -300,6 +300,25 @@ shared 2048-probe limit and the directory service's tree limits. This can
 fail before the 512-byte output limit. Unlike legacy `propdir`, this test does
 not reveal a directory whose only descendants are unreadable.
 
+`{store:value,path[,object]}` writes a STRING and returns the value. A nonempty
+value replaces any existing property value, including an ARRAY or DICTIONARY;
+an empty value clears only the named value and leaves descendants intact.
+`{delprop:path[,object]}` returns empty text and removes the named value and
+all descendants, regardless of type. It does not remove sibling names such as
+`path#` or `path1`. Missing paths are harmless; an empty or root-only path is
+invalid. Path matching is case-insensitive, and repeated or trailing slashes
+are normalized.
+
+Both operations use the execution principal's ordinary permissions and grants
+to the principal or receiver, without WIZARD-derived authority. Subtree
+deletion checks the requested path and each affected stored path; if any is
+denied or the shared 2048-probe limit is exceeded, nothing is deleted. This
+differs from legacy deletion of protected descendants. A generic denial can
+still reveal that some part of a requested subtree was not writable.
+Before each mutation, call authority and prior disclosed property and identity
+permissions are rechecked. Each successful mutation commits independently;
+later evaluation errors discard output but do not undo earlier mutations.
+
 `{list:path[,object]}` joins lines with carriage returns, and `{concat:...}`
 joins them as prose. A native ARRAY at the inherited root takes precedence,
 including an empty ARRAY. Otherwise counts are tried as `path#`, then `path/#`;
@@ -336,7 +355,7 @@ contains carriage returns. `select` skips empty elements when searching
 downward; zero or negative indices return empty without checking numbered
 properties. `rand` and `timesub` may select an empty element. The existing
 `list`/`concat` behavior, including returning empty text for a missing list
-and rejecting invalid counts, is unchanged. The property-read limit can stop
+and rejecting invalid counts, is unchanged. The property-probe limit can stop
 a sparse search before the 1000-position legacy bound.
 
 For example, in a room you control:
@@ -360,7 +379,7 @@ An opt-out removes only the relationship permission, not independently
 authorized identity access. In this local slice the requester is local
 to the receiver, so ordinary local identity access may still permit the name.
 
-Property macros, property writes, other property operations, notifications,
+Property macros, other property operations, notifications,
 nested methods, guest-language method calls, and general script execution are unavailable.
 Unsupported functions fail without evaluating their arguments or invoking the
 legacy test-world permissions. No Lua `object:describe()` entry point exists.

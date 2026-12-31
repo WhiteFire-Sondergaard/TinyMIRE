@@ -57,7 +57,7 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `dec` | Yes | Yes | Changes an invocation-local variable. |
 | `default` | Yes | Yes | Evaluates fallback only when needed. |
 | `delay` | No | No | Scheduled execution is not implemented. |
-| `delprop` | No | Yes | Interpreter property-store write only; description writes are unavailable. |
+| `delprop` | Partial | Yes | Atomic authorized subtree deletion; standalone stores must implement atomic deletion. |
 | `dice` | Yes | Yes | Random rolls; at most 8,888 dice. |
 | `dist` | Yes | Yes | Distance for 2, 3, 4, or 6 numeric arguments. |
 | `div` | Yes | Yes | Integer division; division by zero returns `0`. |
@@ -143,7 +143,7 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `sign` | Yes | Yes | Integer sign. |
 | `smatch` | Yes | Yes | Legacy-style wildcards with a shared matching-work limit. |
 | `stimestr` | Yes | Yes | Most significant duration unit. |
-| `store` | No | Yes | Interpreter property-store write only; description writes are unavailable. |
+| `store` | Partial | Yes | Authorized STRING write; empty value clears only the named value. |
 | `strip` | Yes | Yes | Strips text using the current Java implementation. |
 | `strlen` | Yes | Yes | Counts Java UTF-16 code units, not UTF-8 bytes. |
 | `sublist` | Yes | Yes | Text-list selection; also used by `{&variable}` syntax. |

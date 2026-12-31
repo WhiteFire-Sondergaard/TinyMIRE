@@ -43,6 +43,36 @@ public class FunctionsTest {
     }
 
     @Test
+    public void propertyDeletionRemovesSubtreesButEmptyStoreClearsOnlyValue() {
+        town.properties.set(BOX, "outfit", "coat");
+        town.properties.set(BOX, "outfit/color", "blue");
+        town.properties.set(BOX, "outfit/accessory/1", "scarf");
+        town.properties.set(BOX, "outfit1", "flat");
+        town.properties.set(BOX, "outfit#/1", "numbered");
+        assertEquals("|blue", town.output("{store:,OUTFIT/}|{prop!:outfit/color}"));
+        assertEquals("", town.output("{delprop:/OUTFIT//}"));
+        assertEquals("", town.boxProp("outfit/color"));
+        assertEquals("", town.boxProp("outfit/accessory/1"));
+        assertEquals("flat", town.boxProp("outfit1"));
+        assertEquals("numbered", town.boxProp("outfit#/1"));
+        assertEquals("", town.output("{delprop:outfit#}{delprop:missing}"));
+        assertEquals("", town.boxProp("outfit#/1"));
+        assertEquals("hat|hat", town.output("{store:hat,//new//item/}|{prop!:/new/item}"));
+        assertTrue(town.run("{delprop:/}").aborted());
+    }
+
+    @Test
+    public void propertyDeletionDeniesTheWholeSubtreeWhenAnyPathIsProtected() {
+        town.properties.set(BOX, "tree", "root");
+        town.properties.set(BOX, "tree/visible", "visible");
+        town.properties.set(BOX, "tree/@hidden", "protected");
+        assertTrue(town.run("{delprop:tree}").aborted());
+        assertEquals("root", town.boxProp("tree"));
+        assertEquals("visible", town.boxProp("tree/visible"));
+        assertEquals("protected", town.boxProp("tree/@hidden"));
+    }
+
+    @Test
     public void propertyReadsCanInheritButStrictReadsCannot() {
         town.properties.set(TestWorld.ROOM, "_weather", "rain");
         assertEquals("rain|", town.output("{prop:_weather}|{prop!:_weather}"));
@@ -90,6 +120,9 @@ public class FunctionsTest {
         RunResult result = engine.run(MpiRequest.of("{listprops:test}", BUILDER, BOX));
         assertTrue(result.aborted());
         assertTrue(result.linesFor(BUILDER).getFirst().contains("discovery is unavailable"));
+        RunResult deletion = engine.run(MpiRequest.of("{delprop:test}", BUILDER, BOX));
+        assertTrue(deletion.aborted());
+        assertTrue(deletion.linesFor(BUILDER).getFirst().contains("deletion is unavailable"));
     }
 
     @Test

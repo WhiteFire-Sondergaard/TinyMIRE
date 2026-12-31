@@ -39,6 +39,14 @@ public final class DescriptionMpi {
         default List<String> listDirectory(String path, String target) {
             throw new IllegalArgumentException("MPI description property discovery is unavailable.");
         }
+
+        default void store(String value, String path, String target) {
+            throw new IllegalArgumentException("MPI description property mutation is unavailable.");
+        }
+
+        default void delete(String path, String target) {
+            throw new IllegalArgumentException("MPI description property mutation is unavailable.");
+        }
     }
 
     private DescriptionMpi() { }

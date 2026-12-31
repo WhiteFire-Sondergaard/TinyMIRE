@@ -39,7 +39,7 @@ final class Invocation {
             "COMMAS", "LCOMMON", "LREMOVE", "LSORT", "LUNION", "LUNIQUE", "SMATCH",
             "SECS", "TIME", "DATE", "TZOFFSET", "FTIME", "CONVTIME", "CONVSECS",
             "TIMESTR", "LTIMESTR", "STIMESTR",
-            "PROP", "PROP!", "PROPDIR", "LISTPROPS", "INDEX", "INDEX!", "LIST", "CONCAT",
+            "PROP", "PROP!", "PROPDIR", "LISTPROPS", "STORE", "DELPROP", "INDEX", "INDEX!", "LIST", "CONCAT",
             "SELECT", "RAND", "TIMESUB",
             "NAME", "REF", "PRINT", "EXENV");
 
@@ -155,6 +155,14 @@ final class Invocation {
 
     boolean isDescription() {
         return descriptionIdentity != null;
+    }
+
+    void descriptionStore(String value, String path, String target) {
+        descriptionProperty.store(value, path, target);
+    }
+
+    void descriptionDelete(String path, String target) {
+        descriptionProperty.delete(path, target);
     }
 
     int descriptionListCount(String path, String target) {

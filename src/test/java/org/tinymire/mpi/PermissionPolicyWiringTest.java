@@ -28,7 +28,7 @@ public class PermissionPolicyWiringTest {
 
         @Override
         public boolean mayWriteProperty(int perms, int dbref, String propName) {
-            return false;
+            return true;
         }
 
         @Override
@@ -52,5 +52,9 @@ public class PermissionPolicyWiringTest {
 
         assertEquals(List.of("(MPI) {STORE}: Permission denied."), result.linesFor(BUILDER));
         assertEquals("", town.properties.get(BOX, "_t"));
+        town.properties.set(BOX, "_t/child", "preserved");
+        RunResult deletion = engine.run(MpiRequest.of("{delprop:_t}", BUILDER, BOX));
+        assertEquals(List.of("(MPI) {DELPROP}: Permission denied."), deletion.linesFor(BUILDER));
+        assertEquals("preserved", town.properties.get(BOX, "_t/child"));
     }
 }

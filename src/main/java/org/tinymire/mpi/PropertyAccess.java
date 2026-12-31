@@ -27,7 +27,7 @@ final class PropertyAccess {
 
     /** safegetprop_strict: the property on this object only. */
     static Optional<String> readStrict(Invocation mpi, Context ctx, int dbref, String name) {
-        String propName = PropertyNames.withoutLeadingSlashes(name);
+        String propName = PropertyNames.normalized(name);
         if (propName.isEmpty()) {
             mpi.notify(ctx.player(), "PropFetch: Propname required.");
             return Optional.empty();
@@ -54,15 +54,26 @@ final class PropertyAccess {
 
     /** safeputprop: false when the name is invalid or the code may not write it. */
     static boolean write(Invocation mpi, Context ctx, int dbref, String name, String value) {
-        String propName = PropertyNames.withoutLeadingSlashes(name);
-        if (propName.isEmpty() || propName.contains("\r") || propName.contains(":")) {
-            return false;
-        }
-        if (!mpi.permissions().mayWriteProperty(ctx.perms(), dbref, propName)) {
+        String propName = mutationPath(name);
+        if (propName.isEmpty() || !mpi.permissions().mayWrite(ctx.perms(), dbref)
+                || !mpi.permissions().mayWriteProperty(ctx.perms(), dbref, propName)) {
             return false;
         }
         mpi.properties().set(dbref, propName, value);
         return true;
+    }
+
+    static boolean deleteTree(Invocation mpi, Context ctx, int dbref, String name) {
+        String propName = mutationPath(name);
+        if (propName.isEmpty() || !mpi.permissions().mayWrite(ctx.perms(), dbref)
+                || !mpi.permissions().mayWriteProperty(ctx.perms(), dbref, propName)) return false;
+        return mpi.properties().deleteTree(dbref, propName,
+                path -> mpi.permissions().mayWriteProperty(ctx.perms(), dbref, path));
+    }
+
+    private static String mutationPath(String name) {
+        String path = PropertyNames.normalized(name);
+        return path.contains("\r") || path.contains(":") ? "" : path;
     }
 
     /** Item {@code position} of a list, trying name#/N, name/N, then nameN. */

@@ -2,6 +2,7 @@ package org.tinymire.mpi;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 /**
  * Database seam: property values, as text.
@@ -31,6 +32,11 @@ public abstract class PropertyStore {
         return List.copyOf(paths(dbref));
     }
 
+    /** Atomically removes a subtree only if every affected path passes the policy. */
+    public final boolean deleteTree(int dbref, String name, Predicate<String> mayWrite) {
+        return removeTree(dbref, path(name), mayWrite);
+    }
+
     /** The value at {@code path}, looked up ignoring case. */
     protected abstract Optional<String> read(int dbref, String path);
 
@@ -48,7 +54,12 @@ public abstract class PropertyStore {
         throw new UnsupportedOperationException("Property discovery is unavailable for this store.");
     }
 
+    /** Checks all affected paths and removes them together, or removes none on denial. */
+    protected boolean removeTree(int dbref, String path, Predicate<String> mayWrite) {
+        throw new UnsupportedOperationException("Atomic property tree deletion is unavailable for this store.");
+    }
+
     private static String path(String name) {
-        return PropertyNames.withoutLeadingSlashes(name);
+        return PropertyNames.normalized(name);
     }
 }
