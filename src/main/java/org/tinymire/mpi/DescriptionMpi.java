@@ -1,5 +1,6 @@
 package org.tinymire.mpi;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -29,6 +30,14 @@ public final class DescriptionMpi {
                 position--;
             }
             return "";
+        }
+
+        default boolean isDirectory(String path, String target) {
+            throw new IllegalArgumentException("MPI description property discovery is unavailable.");
+        }
+
+        default List<String> listDirectory(String path, String target) {
+            throw new IllegalArgumentException("MPI description property discovery is unavailable.");
         }
     }
 

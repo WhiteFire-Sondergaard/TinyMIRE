@@ -1,5 +1,6 @@
 package org.tinymire.mpi;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -7,7 +8,7 @@ import java.util.Optional;
  *
  * <p>This class keeps the legacy rules every store shares: leading slashes don't change
  * which property a name means, an unset property reads as "", and storing "" removes the
- * property. A subclass supplies plain reads and writes of slash-free paths.
+ * property. A subclass supplies plain reads and writes of paths without leading slashes.
  */
 public abstract class PropertyStore {
     /** The property's value, or "" if it isn't set. */
@@ -25,6 +26,11 @@ public abstract class PropertyStore {
         }
     }
 
+    /** Lists stored value paths without leading slashes, before permission filtering. */
+    public final List<String> listPaths(int dbref) {
+        return List.copyOf(paths(dbref));
+    }
+
     /** The value at {@code path}, looked up ignoring case. */
     protected abstract Optional<String> read(int dbref, String path);
 
@@ -36,6 +42,11 @@ public abstract class PropertyStore {
 
     /** Removes the property at {@code path}, ignoring case; nothing happens if it isn't set. */
     protected abstract void remove(int dbref, String path);
+
+    /** Supplies stored paths when the store supports property discovery. */
+    protected List<String> paths(int dbref) {
+        throw new UnsupportedOperationException("Property discovery is unavailable for this store.");
+    }
 
     private static String path(String name) {
         return PropertyNames.withoutLeadingSlashes(name);

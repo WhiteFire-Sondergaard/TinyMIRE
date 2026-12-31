@@ -2,8 +2,11 @@ package org.tinymire.mpi;
 
 import static org.tinymire.mpi.ObjectAccess.optionalObjectArg;
 
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /** Reading, writing and running properties and property lists. */
 final class PropertyFunctions {
@@ -13,6 +16,8 @@ final class PropertyFunctions {
     static void register(Map<String, MpiFunction> into) {
         into.put("PROP", PropertyFunctions::prop);
         into.put("PROP!", PropertyFunctions::propStrict);
+        into.put("PROPDIR", PropertyFunctions::propdir);
+        into.put("LISTPROPS", PropertyFunctions::listprops);
         into.put("STORE", PropertyFunctions::store);
         into.put("DELPROP", PropertyFunctions::delprop);
         into.put("INDEX", PropertyFunctions::index);
@@ -35,6 +40,85 @@ final class PropertyFunctions {
         int holder = optionalObjectArg(mpi, ctx, args, 1, "PROP", ObjectAccess::matchReadable);
         return PropertyAccess.readStrict(mpi, ctx, holder, args.get(0))
                 .orElseThrow(() -> mpi.abort(ctx, "PROP", "Failed read."));
+    }
+
+    private static String propdir(Invocation mpi, Context ctx, List<String> args) {
+        String path = args.getFirst();
+        if (mpi.isDescription()) {
+            return mpi.descriptionIsDirectory(path, target(args)) ? "1" : "0";
+        }
+        int holder = optionalObjectArg(mpi, ctx, args, 1, "PROPDIR", ObjectAccess::matchReadable);
+        return standaloneChildren(mpi, ctx, holder, path, "PROPDIR", true).isEmpty() ? "0" : "1";
+    }
+
+    private static String listprops(Invocation mpi, Context ctx, List<String> args) {
+        String path = args.getFirst();
+        List<String> children;
+        if (mpi.isDescription()) {
+            children = mpi.descriptionListDirectory(path, target(args));
+        } else {
+            int holder = optionalObjectArg(mpi, ctx, args, 1, "LISTPROPS", ObjectAccess::matchReadable);
+            children = standaloneChildren(mpi, ctx, holder, path, "LISTPROPS", false);
+        }
+        String prefix = path.isEmpty() ? "/" : path.endsWith("/") ? path : path + "/";
+        String pattern = args.size() > 2 ? args.get(2) : null;
+        StringBuilder result = new StringBuilder();
+        int bytes = 0;
+        for (String childPath : children) {
+            String child = childPath.substring(childPath.lastIndexOf('/') + 1);
+            if (pattern != null && !MpiPattern.matches(mpi, ctx, child, pattern)) continue;
+            String item = prefix + child;
+            int itemBytes = item.getBytes(StandardCharsets.UTF_8).length;
+            if (bytes + itemBytes + 2 > 512) {
+                throw mpi.abort(ctx, "LISTPROPS", "List too long.");
+            }
+            if (!result.isEmpty()) {
+                result.append('\r');
+                bytes++;
+            }
+            result.append(item);
+            bytes += itemBytes;
+        }
+        return result.toString();
+    }
+
+    private static String target(List<String> args) {
+        return args.size() > 1 ? args.get(1) : "this";
+    }
+
+    private static List<String> standaloneChildren(Invocation mpi, Context ctx, int holder, String path,
+            String function, boolean directoryOnly) {
+        String directory = PropertyNames.withoutLeadingSlashes(path);
+        while (directory.endsWith("/")) directory = directory.substring(0, directory.length() - 1);
+        if (!mpi.permissions().mayRead(ctx.perms(), holder)
+                || !mpi.permissions().mayReadProperty(ctx.perms(), holder, directory)) {
+            throw mpi.abort(ctx, function, "Permission denied.");
+        }
+        String prefix = directory.isEmpty() ? "" : directory + "/";
+        List<String> paths;
+        try {
+            paths = mpi.properties().listPaths(holder);
+        } catch (UnsupportedOperationException e) {
+            throw mpi.abort(ctx, function, "Property discovery is unavailable.");
+        }
+        Map<String, String> children = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        int count = 0;
+        for (String stored : paths) {
+            String candidate = PropertyNames.withoutLeadingSlashes(stored);
+            if (!candidate.regionMatches(true, 0, prefix, 0, prefix.length())
+                    || candidate.length() <= prefix.length()
+                    || !mpi.permissions().mayReadProperty(ctx.perms(), holder, candidate)) continue;
+            if (++count > 4096) throw mpi.abort(ctx, function, "Property discovery limit exceeded.");
+            String remainder = candidate.substring(prefix.length());
+            int slash = remainder.indexOf('/');
+            if (directoryOnly) return List.of(candidate);
+            String child = slash < 0 ? remainder : remainder.substring(0, slash);
+            String childPath = candidate.substring(0, prefix.length()) + child;
+            if (!child.isEmpty() && mpi.permissions().mayReadProperty(ctx.perms(), holder, childPath)) {
+                children.putIfAbsent(child, childPath);
+            }
+        }
+        return new ArrayList<>(children.values());
     }
 
     /** {store:value,name,object} returns the value it stored. */

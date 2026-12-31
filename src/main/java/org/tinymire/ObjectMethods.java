@@ -5,6 +5,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -123,6 +124,16 @@ final class ObjectMethods {
                 @Override
                 public String listSelect(String path, String target, int position) {
                     return access(() -> properties.listSelect(path, target, position));
+                }
+
+                @Override
+                public boolean isDirectory(String path, String target) {
+                    return access(() -> properties.isDirectory(path, target));
+                }
+
+                @Override
+                public List<String> listDirectory(String path, String target) {
+                    return access(() -> properties.listDirectory(path, target));
                 }
 
                 private <T> T access(Checked<T> action) {

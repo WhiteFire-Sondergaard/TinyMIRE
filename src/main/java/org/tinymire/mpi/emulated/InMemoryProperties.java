@@ -1,6 +1,7 @@
 package org.tinymire.mpi.emulated;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -26,6 +27,11 @@ public final class InMemoryProperties extends PropertyStore {
         if (props != null) {
             props.remove(key(path));
         }
+    }
+
+    @Override
+    protected List<String> paths(int dbref) {
+        return List.copyOf(byObject.getOrDefault(dbref, Map.of()).keySet());
     }
 
     private static String key(String path) {

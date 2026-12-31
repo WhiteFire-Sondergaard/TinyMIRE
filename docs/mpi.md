@@ -35,6 +35,12 @@ The MPI engine returns `{tell}` and `{otell}` notifications separately from
 evaluated output, matching the imported implementation; neither is connected
 to TinyMIRE messaging.
 
+Standalone property discovery requires a `PropertyStore` that supplies stored
+paths; older stores without that hook report discovery as unavailable. Discovery
+applies the supplied object and property policy, including checks on implicit
+child directories, and limits a listing to 4096 readable descendant values.
+The test store normalizes property names to lowercase.
+
 The legacy property entry paths and their different MPI, program, output, and
 event behaviors are summarized as
 [soft compatibility requirements](execution.md#legacy-property-execution-soft-compatibility-requirements).
@@ -500,9 +506,13 @@ reference code from functions available in live descriptions.
    compatibility details. Object metadata functions such as `created`,
    `modified`, `lastused`, and `usecount` remain separate future work: decide
    timestamp maintenance and read permissions before exposing them.
-7. **Property discovery and changes:** `propdir`, `listprops`, `store`, and
-   `delprop`. Separate enumeration from mutation and authorize each operation;
-   standalone mutation code is a reference, not a live permission policy.
+7. **Property discovery and changes:** `propdir` and `listprops` are available
+   for descriptions and standalone stores that provide enumeration. They
+   use direct, permission-filtered discovery rather than inheritance;
+   `listprops` uses the MPI wildcard matcher. See the
+   [description contract](objectmethods.md#implemented-first-slice-local-describe)
+   for limits and authorization. `store` and `delprop` remain standalone only;
+   their mutation code is a reference, not a live permission policy.
 8. **Messaging:** `tell` and `otell` have standalone reference code, but need
    authorized delivery, recipient and identity rules, and failure semantics.
    Notifications remain distinct from description `print` output.

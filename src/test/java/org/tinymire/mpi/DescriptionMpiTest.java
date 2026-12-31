@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import java.util.List;
 import java.util.Map;
 import org.junit.Test;
 
@@ -156,5 +157,42 @@ public class DescriptionMpiTest {
                 "{rand:items}", DescriptionMpiTest::identity));
         assertThrows(IllegalArgumentException.class, () -> DescriptionMpi.evaluate(
                 "{timesub:0,0,items,me}", DescriptionMpiTest::identity, properties));
+    }
+
+    @Test
+    public void propertyDiscoveryUsesAdapterAndLegacyChildMatching() {
+        DescriptionMpi.Property properties = new DescriptionMpi.Property() {
+            public String read(String operation, String path, String target) {
+                throw new AssertionError(operation);
+            }
+
+            public boolean isDirectory(String path, String target) {
+                assertEquals("me", target);
+                return path.equals("Mixed");
+            }
+
+            public List<String> listDirectory(String path, String target) {
+                assertEquals("me", target);
+                return List.of("/Mixed/Alpha", "/Mixed/beta", "/Mixed/star*");
+            }
+        };
+        assertEquals("1|Mixed/Alpha\rMixed/beta|Mixed/star*",
+                DescriptionMpi.evaluate("{propdir:Mixed,me}|{listprops:Mixed,me,[ab]*}|"
+                        + "{listprops:Mixed,me,star\\\\*}", DescriptionMpiTest::identity, properties));
+        assertThrows(IllegalArgumentException.class,
+                () -> DescriptionMpi.evaluate("{propdir:missing}", DescriptionMpiTest::identity));
+    }
+
+    @Test
+    public void discoveryPatternMatchingSharesTheInvocationWorkBudget() {
+        DescriptionMpi.Property properties = new DescriptionMpi.Property() {
+            public String read(String operation, String path, String target) { return ""; }
+
+            public List<String> listDirectory(String path, String target) {
+                return List.of("/x/" + "a".repeat(701), "/x/" + "b".repeat(701), "/x/" + "c".repeat(701));
+            }
+        };
+        assertThrows(IllegalArgumentException.class, () -> DescriptionMpi.evaluate(
+                "{listprops:x,this," + "?".repeat(700) + "z}", DescriptionMpiTest::identity, properties));
     }
 }

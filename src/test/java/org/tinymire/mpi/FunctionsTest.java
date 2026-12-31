@@ -11,7 +11,10 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
+import java.util.Random;
 import org.junit.Test;
+import org.tinymire.mpi.emulated.EmulatedWorld;
 
 public class FunctionsTest {
     private final TestWorld town = new TestWorld();
@@ -43,6 +46,81 @@ public class FunctionsTest {
     public void propertyReadsCanInheritButStrictReadsCannot() {
         town.properties.set(TestWorld.ROOM, "_weather", "rain");
         assertEquals("rain|", town.output("{prop:_weather}|{prop!:_weather}"));
+    }
+
+    @Test
+    public void propertyDiscoveryUsesDirectDirectoriesAndLegacyPatterns() {
+        town.properties.set(BOX, "mixed/Alpha", "a");
+        town.properties.set(BOX, "mixed/beta/leaf", "b");
+        town.properties.set(BOX, "mixed/cat", "c");
+        town.properties.set(BOX, "mixed/star*", "d");
+        town.properties.set(BOX, "mixed/@hidden", "hidden");
+        town.properties.set(TestWorld.ROOM, "inherited/child", "outside");
+        assertEquals("1|1|0|0|0", town.output(
+                "{propdir:/}|{propdir:MIXED/}|{propdir:mixed/alpha}|{propdir:inherited}|{propdir:missing}"));
+        assertEquals("MIXED/alpha\rMIXED/beta\rMIXED/cat\rMIXED/star*",
+                town.output("{listprops:MIXED}"));
+        assertEquals("/mixed/alpha\r/mixed/beta", town.output("{listprops:/mixed/,this,[ab]*}"));
+        assertEquals("mixed/cat", town.output("{listprops:mixed,this,`{cat|dog}`}"));
+        assertEquals("mixed/star*", town.output("{listprops:mixed,this,star\\\\*}"));
+        assertEquals("", town.output("{listprops:mixed,this,mixed/*}"));
+        assertEquals("/mixed", town.output("{listprops:,this,mixed}"));
+        assertTrue(town.run("{listprops:mixed/@hidden}").aborted());
+        assertEquals("a", town.boxProp("mixed/Alpha"));
+    }
+
+    @Test
+    public void propertyDiscoveryEnforcesLegacyOutputLimit() {
+        town.properties.set(BOX, "p/" + "x".repeat(508), "a");
+        assertEquals("p/" + "x".repeat(508), town.output("{listprops:p}"));
+        town.properties.set(BOX, "p/" + "y".repeat(509), "b");
+        assertTrue(town.run("{listprops:p}").aborted());
+    }
+
+    @Test
+    public void propertyDiscoveryReportsUnsupportedStores() {
+        PropertyStore store = new PropertyStore() {
+            protected Optional<String> read(int dbref, String path) { return Optional.empty(); }
+            protected void write(int dbref, String path, String value) { }
+            protected void remove(int dbref, String path) { }
+        };
+        MpiWorld original = EmulatedWorld.of(town.objects, town.properties);
+        MpiEngine engine = new MpiEngine(new MpiWorld(original.objects(), original.matcher(),
+                original.authority(), store, original.permissions()), new Random(1));
+        RunResult result = engine.run(MpiRequest.of("{listprops:test}", BUILDER, BOX));
+        assertTrue(result.aborted());
+        assertTrue(result.linesFor(BUILDER).getFirst().contains("discovery is unavailable"));
+    }
+
+    @Test
+    public void standaloneDiscoveryFiltersImplicitDirectoriesByPolicy() {
+        town.properties.set(BOX, "public/allowed/leaf", "a");
+        town.properties.set(BOX, "public/blocked/leaf", "b");
+        MpiWorld original = EmulatedWorld.of(town.objects, town.properties);
+        PermissionPolicy delegate = original.permissions();
+        boolean[] readable = {true};
+        PermissionPolicy policy = new PermissionPolicy() {
+            public boolean mayRead(int perms, int dbref) { return readable[0] && delegate.mayRead(perms, dbref); }
+            public boolean mayWrite(int perms, int dbref) { return delegate.mayWrite(perms, dbref); }
+            public boolean mayReadProperty(int perms, int dbref, String path) {
+                return !path.equalsIgnoreCase("public/blocked") && delegate.mayReadProperty(perms, dbref, path);
+            }
+            public boolean mayWriteProperty(int perms, int dbref, String path) {
+                return delegate.mayWriteProperty(perms, dbref, path);
+            }
+            public int permsForStoredCode(int holder, String path, int trigger) {
+                return delegate.permsForStoredCode(holder, path, trigger);
+            }
+            public boolean mustNameSpeaker(int player, int trigger, int target, String message) {
+                return delegate.mustNameSpeaker(player, trigger, target, message);
+            }
+        };
+        MpiEngine engine = new MpiEngine(new MpiWorld(original.objects(), original.matcher(),
+                original.authority(), original.properties(), policy), new Random(1));
+        assertEquals("public/allowed", engine.run(MpiRequest.of("{listprops:public}", BUILDER, BOX)).output());
+        readable[0] = false;
+        assertTrue(engine.run(MpiRequest.of("{listprops:public}", BUILDER, BOX)).aborted());
+        assertTrue(engine.run(MpiRequest.of("{propdir:public}", BUILDER, BOX)).aborted());
     }
 
     @Test

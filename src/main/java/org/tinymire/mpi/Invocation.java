@@ -39,7 +39,8 @@ final class Invocation {
             "COMMAS", "LCOMMON", "LREMOVE", "LSORT", "LUNION", "LUNIQUE", "SMATCH",
             "SECS", "TIME", "DATE", "TZOFFSET", "FTIME", "CONVTIME", "CONVSECS",
             "TIMESTR", "LTIMESTR", "STIMESTR",
-            "PROP", "PROP!", "INDEX", "INDEX!", "LIST", "CONCAT", "SELECT", "RAND", "TIMESUB",
+            "PROP", "PROP!", "PROPDIR", "LISTPROPS", "INDEX", "INDEX!", "LIST", "CONCAT",
+            "SELECT", "RAND", "TIMESUB",
             "NAME", "REF", "PRINT", "EXENV");
 
     static final class Variable {
@@ -166,6 +167,14 @@ final class Invocation {
 
     String descriptionListSelect(String path, String target, int position) {
         return descriptionProperty.listSelect(path, target, position);
+    }
+
+    boolean descriptionIsDirectory(String path, String target) {
+        return descriptionProperty.isDirectory(path, target);
+    }
+
+    List<String> descriptionListDirectory(String path, String target) {
+        return descriptionProperty.listDirectory(path, target);
     }
 
     String boundedResult(String text, Context ctx) {

@@ -1478,6 +1478,146 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
+    public void descriptionPropertyDiscoveryFiltersAndHonorsReceiverGrants() throws Exception {
+        loadFixture();
+        UUID room = objectId("Start/Limbo");
+        UUID explorer = actor();
+        UUID wizard = objectId("Wizard");
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ('%s', '/Public/Alpha', 'STRING', 'a'),
+                    ('%s', '/Public/folder/leaf', 'STRING', 'b'),
+                    ('%s', '/Public/_secret', 'STRING', 'hidden'),
+                    ('%s', '/hiddenOnly/_secret', 'STRING', 'hidden'),
+                    ('%s', '/inherited/child', 'STRING', 'not inherited');
+                UPDATE object_properties SET prop_text=
+                    '{propdir:PUBLIC,me}|{propdir:public/alpha,me}|{propdir:hiddenOnly,me}|'
+                    || '{listprops:PUBLIC,me}|{listprops:/public/,me,[af]*}|{propdir:inherited,me}|'
+                    || '{listprops:,me,Public}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(explorer, explorer, explorer, explorer, room, room));
+        assertEquals("1|0|0|PUBLIC/Alpha\rPUBLIC/folder|/public/Alpha\r/public/folder|0|/Public",
+                world.look(explorer).description());
+        execute(admin, """
+                UPDATE object_properties SET prop_text='{listprops:public/_secret,me}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer))
+                .getMessage().contains("denied"));
+        execute(admin, """
+                INSERT INTO property_access_grants (target_id, recipient_id, operation, prop_path, subtree,
+                    restricted, granted_by) VALUES ('%s', '%s', 'READ', '/Public/_secret', false, false, '%s');
+                UPDATE object_properties SET prop_text='{listprops:Public,me}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(explorer, room, wizard, room));
+        assertEquals("Public/_secret\rPublic/Alpha\rPublic/folder", world.look(explorer).description());
+    }
+
+    @Test
+    public void descriptionDiscoveryRechecksDisclosedPropertyPermissions() throws Exception {
+        loadFixture();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                    VALUES ('%s', '/listed/one', 'STRING', 'visible');
+                UPDATE object_properties SET prop_text='{listprops:listed}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room, room));
+        DatabaseAuthorization delegate = new DatabaseAuthorization();
+        AtomicInteger checks = new AtomicInteger();
+        WorldAuthorization policy = new WorldAuthorization() {
+            public boolean allows(UUID actor, UUID target, String action) {
+                return delegate.allows(actor, target, action);
+            }
+
+            public boolean allows(Connection connection, UUID actor, UUID target, String action) throws SQLException {
+                return delegate.allows(connection, actor, target, action);
+            }
+
+            public WorldAuthorization forScript(boolean wizardAuthority) {
+                assertFalse(wizardAuthority);
+                return new WorldAuthorization() {
+                    public boolean allows(UUID actor, UUID target, String action) { return false; }
+
+                    public boolean allowsMethodProperty(Connection connection, UUID principal, UUID receiver,
+                            UUID target, String path, String action) throws SQLException {
+                        if (path.equals("/listed/one") && checks.incrementAndGet() > 1) return false;
+                        return delegate.forScript(false).allowsMethodProperty(
+                                connection, principal, receiver, target, path, action);
+                    }
+                };
+            }
+        };
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> new ObjectMethods(admin, policy).describe(actor(), room)).getMessage().contains("revoked"));
+        assertEquals(2, checks.get());
+        checks.set(0);
+        execute(admin, """
+                UPDATE object_properties SET prop_text='{propdir:listed}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room));
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> new ObjectMethods(admin, policy).describe(actor(), room)).getMessage().contains("revoked"));
+        assertEquals(2, checks.get());
+    }
+
+    @Test
+    public void descriptionDiscoveryFiltersAndRechecksImplicitDirectoryPaths() throws Exception {
+        loadFixture();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ('%s', '/listed/blocked/leaf', 'STRING', 'x'),
+                    ('%s', '/listed/allowed/leaf', 'STRING', 'y')
+                """.formatted(room, room));
+        AtomicInteger checks = new AtomicInteger();
+        WorldAuthorization policy = new WorldAuthorization() {
+            public boolean allows(UUID actor, UUID target, String action) { return true; }
+            public WorldAuthorization forScript(boolean wizardAuthority) { return this; }
+            public boolean allowsMethodProperty(Connection connection, UUID principal, UUID receiver,
+                    UUID target, String path, String action) {
+                if (path.equals("/listed/blocked")) return false;
+                return !path.equals("/listed/allowed") || checks.incrementAndGet() == 1;
+            }
+        };
+        DescriptionProperties properties = new DescriptionProperties(admin, policy, room, actor(), room);
+        assertEquals(List.of("/listed/allowed"), properties.listDirectory("listed", "this"));
+        assertTrue(assertThrows(IllegalArgumentException.class, properties::recheck).getMessage().contains("revoked"));
+        assertEquals(2, checks.get());
+    }
+
+    @Test
+    public void descriptionDiscoveryCountsOnlyReadablePathsAgainstProbeLimit() throws Exception {
+        loadFixture();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                INSERT INTO object_properties(object_id, prop_path, prop_type, prop_text)
+                SELECT '%s', '/bulk/' || lpad(n::text, 4, '0'), 'STRING', ''
+                FROM generate_series(1, 2047) n;
+                INSERT INTO object_properties(object_id, prop_path, prop_type, prop_text)
+                SELECT '%s', '/bulk/_hidden' || n, 'STRING', ''
+                FROM generate_series(1, 10) n
+                """.formatted(room, room));
+        WorldAuthorization policy = new WorldAuthorization() {
+            public boolean allows(UUID actor, UUID target, String action) { return true; }
+            public WorldAuthorization forScript(boolean wizardAuthority) { return this; }
+            public boolean allowsMethodProperty(Connection connection, UUID principal, UUID receiver,
+                    UUID target, String path, String action) {
+                return path.equals("/bulk") || path.startsWith("/bulk/") && !path.contains("/_");
+            }
+        };
+        assertEquals(2047, new DescriptionProperties(admin, policy, room, actor(), room)
+                .listDirectory("bulk", "this").size());
+        execute(admin, """
+                INSERT INTO object_properties(object_id, prop_path, prop_type, prop_text)
+                VALUES ('%s', '/bulk/2048', 'STRING', '')
+                """.formatted(room));
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> new DescriptionProperties(admin, policy, room, actor(), room)
+                        .listDirectory("bulk", "this")).getMessage().contains("read limit"));
+    }
+
+    @Test
     public void descriptionRechecksPropertyAccessBeforeReturning() throws Exception {
         loadFixture();
         UUID room = objectId("Start/Limbo");

@@ -105,6 +105,57 @@ final class DescriptionProperties {
         return "";
     }
 
+    boolean isDirectory(String path, String selector) throws SQLException {
+        return directory(path, selector, PropertyDirectories.Operation.IS_DIR).directory();
+    }
+
+    List<String> listDirectory(String path, String selector) throws SQLException {
+        return directory(path, selector, PropertyDirectories.Operation.LIST_DIR).paths();
+    }
+
+    private PropertyDirectories.Result directory(String path, String selector, PropertyDirectories.Operation operation)
+            throws SQLException {
+        UUID object = target(selector);
+        Set<Read> authorizedDuringQuery = new HashSet<>();
+        WorldAuthorization methodAuthorization = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID actor, UUID target, String action) {
+                throw new IllegalStateException("Property authorization requires a database connection.");
+            }
+
+            @Override
+            public boolean allowsProperty(Connection connection, UUID actor, UUID target, String property, String action)
+                    throws SQLException {
+                boolean allowed = authorization.forScript(false).allowsMethodProperty(
+                        connection, principal, receiver, target, property, action);
+                if (allowed) {
+                    if (++readCount > MAX_READS) {
+                        throw new IllegalArgumentException("MPI property read limit exceeded.");
+                    }
+                    Read read = new Read(target, property, false);
+                    reads.add(read);
+                    authorizedDuringQuery.add(read);
+                }
+                return allowed;
+            }
+        };
+        try {
+            PropertyDirectories.Result result = PropertyDirectories.query(
+                    connection, principal, object, operation, path, "*", methodAuthorization);
+            if (operation != PropertyDirectories.Operation.LIST_DIR) return result;
+            List<String> children = new ArrayList<>();
+            for (String child : result.paths()) {
+                if (authorizedDuringQuery.contains(new Read(object, child, false))
+                        || methodAuthorization.allowsProperty(connection, principal, object, child, "read_property")) {
+                    children.add(child);
+                }
+            }
+            return new PropertyDirectories.Result(false, List.copyOf(children));
+        } catch (ScriptPermissionException e) {
+            throw new IllegalArgumentException("MPI property access denied.", e);
+        }
+    }
+
     private String index(UUID object, String path, boolean strict) throws SQLException {
         Optional<Value> pointer = strict ? property(object, path) : inherited(object, path);
         if (pointer.isEmpty() || pointer.get().text().isEmpty()) return "";

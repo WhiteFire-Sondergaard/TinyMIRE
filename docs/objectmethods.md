@@ -277,6 +277,29 @@ an empty string for a missing value. USER accounts are not targets.
 The relevant authorization or gate is checked again before returning;
 property values themselves are not snapshotted across reads.
 
+`{propdir:path[,object]}` tests whether the target directly has any readable
+descendants below the path. `{listprops:path[,object[,pattern]]}` lists its
+readable immediate children as carriage-return-separated paths, including
+implicit directories; it does not search the environment. The optional pattern
+uses MPI's `{smatch}` wildcard rules on each child name, not the whole path.
+The requested directory's spelling and leading slash are retained in results;
+an empty root path produces paths beginning with `/`. Case-insensitive property
+identity determines the children. As in the current local `muck_master`
+`src/mfuns.c`, each addition is rejected if the current UTF-8 output plus the
+next path and two bytes for a separator and terminator would exceed 512 bytes.
+MPI matching shares the invocation's pattern-work limit.
+
+Discovery applies strict property authority, including receiver grants, and
+rejects an inaccessible requested directory while excluding unreadable
+descendants and immediate child paths, including implicit directories. Its
+permitted directory and property checks are rechecked before
+returning; a directory test records the readable descendant that established
+its result. Building a directory listing checks readable properties on the
+target, including properties outside the requested directory, against the
+shared 2048-probe limit and the directory service's tree limits. This can
+fail before the 512-byte output limit. Unlike legacy `propdir`, this test does
+not reveal a directory whose only descendants are unreadable.
+
 `{list:path[,object]}` joins lines with carriage returns, and `{concat:...}`
 joins them as prose. A native ARRAY at the inherited root takes precedence,
 including an empty ARRAY. Otherwise counts are tried as `path#`, then `path/#`;

@@ -96,7 +96,7 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `lexec` | No | Yes | Interpreter property-list execution only. |
 | `links` | No | No | Object relationships. |
 | `list` | Partial | Yes | Description reads authorized legacy lists or ARRAYs, joined with carriage returns; no implicit evaluation. |
-| `listprops` | No | No | Property enumeration. |
+| `listprops` | Partial | Yes | Direct, authorized immediate children; legacy wildcard matching and output limit. Standalone stores must support enumeration. |
 | `lit` | Yes | Yes | Returns literal argument text. |
 | `lmember` | Yes | Yes | Case-insensitive text-list membership. |
 | `loc` | No | Yes | Interpreter object-store location only. |
@@ -133,7 +133,7 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `pronouns` | No | No | MPI pronoun substitution is not wired to the live pronoun service. |
 | `prop` | Partial | Yes | Authorized inherited description read; inaccessible ancestors are skipped. |
 | `prop!` | Partial | Yes | Authorized strict description read; no inheritance. |
-| `propdir` | No | No | Property-directory test. |
+| `propdir` | Partial | Yes | Tests for authorized direct descendants; standalone stores must support enumeration. |
 | `rand` | Partial | Yes | Selects a property-list entry randomly and parses it; not `lrand`. |
 | `ref` | Partial | Yes | Description accepts only `me` or `this`, returning a dbref. |
 | `right` | Yes | Yes | Width and fill are bounded. |
