@@ -240,10 +240,18 @@ public class MudServerTest {
                 assertFalse(result.startsWith("Test object"));
             }
             assertTrue(command(client, "look at object").startsWith("A useful object."));
-            assertTrue(command(client, "look at").startsWith("Test room\r\n"));
+            String missingRoomDescription = command(client, "look at");
+            assertTrue(missingRoomDescription.startsWith("Test room\r\n"));
+            assertFalse(missingRoomDescription.contains("You see nothing special."));
             assertTrue(command(client, "lookat").startsWith("Test room\r\n"));
             assertTrue(command(client, "look me")
                     .startsWith("You see nothing special.\r\nCarrying:\r\nA bag\r\n"));
+            assertTrue(command(client, "look empty-object")
+                    .startsWith("You see nothing special.\r\nContents:\r\nA coin\r\n"));
+            assertTrue(command(client, "look empty-room")
+                    .startsWith("Empty room\r\nYou see nothing special.\r\n"));
+            assertTrue(command(client, "look empty-detail").startsWith("You see nothing special.\r\n"));
+            assertTrue(command(client, "look whitespace").startsWith(" \r\n"));
             assertTrue(command(client, "look missing").contains("I don't see that here."));
         } finally {
             server.close();
@@ -631,6 +639,10 @@ public class MudServerTest {
                 case "", "here" -> new Look("Test room", ObjectType.ROOM, null, List.of());
                 case "object" -> new Look("Test object", ObjectType.THING, "A useful object.", List.of("A coin"));
                 case "me" -> new Look("Test", ObjectType.PERSONA, null, List.of("A bag"));
+                case "empty-object" -> new Look("Empty object", ObjectType.THING, "", List.of("A coin"));
+                case "empty-room" -> new Look("Empty room", ObjectType.ROOM, "", List.of());
+                case "empty-detail" -> new Look("Test room", ObjectType.ROOM, "", List.of(), true);
+                case "whitespace" -> new Look("Space", ObjectType.THING, " ", List.of());
                 default -> throw new IllegalArgumentException("I don't see that here.");
             };
         }

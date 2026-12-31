@@ -190,23 +190,25 @@ including `on here`, use ordinary room-look authorization instead.
 
 The room display contains its name, description, and visible contents.
 Ordinary objects show their description without a name prefix; if no
-description is present, they show `You see nothing special.` An explicitly
-empty description stays empty. The `Contents:` header, or `Carrying:` for a
-persona, appears only when there are visible entries. The viewer is excluded
-from the room's contents. Existing collection and identity permissions govern
-which names are shown; a DARK room can hide its contents. `look` does not yet
-display room outcomes or obvious exits; use `@exits` where permitted.
-Connection and movement use the same room presentation.
+description is present, they show `You see nothing special.` An empty
+description result displays the same message for any target, including a
+room or detail. A missing room description is omitted. The `Contents:` header,
+or `Carrying:` for a persona, appears only when there are visible entries.
+The viewer is excluded from the room's contents. Existing collection and
+identity permissions govern which names are shown; a DARK room can hide its
+contents. `look` does not yet display room outcomes or obvious exits; use
+`@exits` where permitted. Connection and movement use the same room
+presentation.
 
 The internal
 [`describe` method](objectmethods.md#implemented-first-slice-local-describe)
 checks the local request and evaluates the `STRING` property `/_/de`, or the
 matched detail, using restricted MPI. This does not grant direct property
 access. A missing description is omitted by the method; a non-`STRING`
-description or MPI failure is an error. Empty detail strings display as empty
-text. General MPI world operations and scripts are not executed. Looking at
-objects inside containers, remote descriptions, and look events are not
-implemented.
+description or MPI failure is an error. The method retains empty strings;
+the fallback message is presentation. General MPI world operations and scripts
+are not executed. Looking at objects inside containers, remote descriptions,
+and look events are not implemented.
 
 ## `home`
 

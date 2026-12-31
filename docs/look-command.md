@@ -308,9 +308,10 @@ claim dependencies are implemented before they exist.
   separate `at` behavior until remote descriptions are implemented.
 - Renders room names, descriptions, and visible contents in the legacy order.
   Does not prepend a name for ordinary things, personas, scripts, or exits.
-  Displays the ordinary-object missing-description fallback. Emits a contents
-  header only when something is visible, using `Carrying:` for personas and
-  `Contents:` otherwise.
+  Displays the ordinary-object missing-description fallback, and uses the
+  same message for an empty description result on any target. Emits a
+  contents header only when something is visible, using `Carrying:` for
+  personas and `Contents:` otherwise.
 - Replaces the prototype's `Persona:`, `Room:`, and `Exits:` presentation
   for explicit and automatic room looks. Legacy `cmd-look` does not itself
   build an obvious-exit list, but room success-message code can; preserve
@@ -355,20 +356,41 @@ claim dependencies are implemented before they exist.
 - An exact detail match should beat a partial object match, including an
   ambiguous or inaccessible partial object match. Slice 2 currently resolves
   objects first even when their match is partial; update that behavior and
-  test it alongside explicit-container matching. Other collision precedence
-  remains to be decided.
+  test it alongside explicit-container matching. A visible exact object match
+  wins over an exact detail match; DARK objects invisible to the viewer do
+  not block a detail or contribute to ambiguity.
 - Preserve the useful `_remote_look?` and `_remote_desc` workflows where
   they fit explicit access policies. Define local-container, child, detail,
   remote-reference, and owner/control checks separately. A remote
   description does not imply access to ordinary description or inventory.
-- For the future remote-description variant, select a nonempty
-  `_remote_desc` before evaluation. If it evaluates to an empty string, the
-  description method returns that empty string and `look` displays
-  `You see nothing special.` instead of falling back to `_/de`. If the
-  property is absent or empty before evaluation, use the ordinary description
-  only when its separate authorization permits it. Evaluation errors remain
-  errors, not fallback descriptions. This does not change current ordinary
-  description or detail rendering.
+- A container's hidden-contents setting, including the DARK room effect,
+  hides its contents listing but does not itself prevent an authorized
+  direct look at a named object inside. Separately, DARK things and exits
+  are intended to be visible in listings and lookable only by their owner
+  or an unquelled wizard. This restriction also applies to identity through
+  shared object-information APIs, and explicit grants do not bypass it.
+  For a group-owned object, the group owner counts as its owner. Contents
+  lists must omit such invisible objects even when returning UUID handles;
+  specific addressing may still obtain a UUID without granting identity or
+  look access. Do not implement legacy DARK-on-persona effects. These
+  object-level rules are not yet implemented. A successful direct look at
+  an object inside a hidden container necessarily reveals that association,
+  but does not grant general inventory or relationship access.
+- Proposed description selection: use the ordinary description when the
+  target is directly in the viewer's inventory or current room. When the
+  target is in any other container the viewer is authorized to look into,
+  try `_remote_desc`, regardless of whether that container is a persona or
+  thing and regardless of the command's `at` spelling. The meaning and
+  interaction of container visibility and look authorization remain open.
+- The future remote-description method selects and evaluates a nonempty
+  `_remote_desc`, or falls back to evaluating `_/de` when that property is
+  absent or empty before evaluation. Authorized invocation does not require
+  the caller to read either property directly, and the caller need not know
+  which source was used. The method returns its evaluated string unchanged;
+  `look` displays `You see nothing special.` if that result is empty, without
+  a second evaluation or fallback, as it does for other empty description
+  results. Evaluation errors remain errors. Allowing owners to override method
+  behavior is a future design goal, not an implemented service.
 - Legacy inside-container presentation (`_/ide`, name and contents, no
   outcome) is a future case if the object model allows personas inside
   ordinary things. Do not reintroduce VEHICLE semantics implicitly.

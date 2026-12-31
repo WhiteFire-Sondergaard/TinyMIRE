@@ -724,11 +724,11 @@ final class MudServer implements Closeable {
         try {
             World.Look result = world.look(player.actor, target);
             if (result.type() == World.ObjectType.ROOM && !result.detail()) player.sendLine(safeText(result.name()));
-            if (result.description() != null) {
+            if (result.description() != null && !result.description().isEmpty()) {
                 for (String line : result.description().split("\\r\\n|\\r|\\n", -1)) {
                     player.sendLine(safeText(line));
                 }
-            } else if (result.type() != World.ObjectType.ROOM) {
+            } else if (result.description() != null || result.type() != World.ObjectType.ROOM) {
                 player.sendLine("You see nothing special.");
             }
             if (!result.contents().isEmpty()) {

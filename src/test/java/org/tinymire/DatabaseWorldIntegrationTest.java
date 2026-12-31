@@ -6392,8 +6392,9 @@ public class DatabaseWorldIntegrationTest {
         execute(admin, """
                 INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
                 VALUES ('%s', '/_details/Blue Glass;Window', 'STRING', 'A {add:1,2} pane.'),
-                  ('%s', '/_details/hair', 'STRING', 'Blue hair.');
-                """.formatted(roomId, objectId("Wizard")));
+                  ('%s', '/_details/hair', 'STRING', 'Blue hair.'),
+                  ('%s', '/_/de', 'STRING', '{null:test}');
+                """.formatted(roomId, objectId("Wizard"), objectId("Wizard")));
         ServerConfig config = new ServerConfig(List.of(
                 new ServerConfig.ListenerConfig("local", "127.0.0.1", 0, null)), 3);
         MudServer server = new MudServer(config, world);
@@ -6426,6 +6427,7 @@ public class DatabaseWorldIntegrationTest {
                 assertTrue(command(client, "lookat").startsWith("Start/Limbo\r\n"));
                 assertTrue(command(client, "look me").startsWith("You see nothing special.\r\n"));
                 assertTrue(command(client, "read north").startsWith("You see nothing special.\r\n"));
+                assertTrue(command(client, "look Wizard").startsWith("You see nothing special.\r\n"));
                 String detail = command(client, "look wINdow");
                 assertTrue(detail.startsWith("A 3 pane.\r\n"));
                 assertFalse(detail.contains("Start/Limbo"));

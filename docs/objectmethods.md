@@ -189,15 +189,19 @@ return convention yet. The call proceeds as follows:
 4. `look` rechecks its receiver and renders the result with visible contents,
    or just the description for a detail.
    Missing means no method result, and an empty string remains present.
-   Errors and limit failures discard buffered output and do not fall back to
-   raw text.
+   `look` presents an empty result as `You see nothing special.` Errors and
+   limit failures discard buffered output and do not fall back to raw text.
 
 **Future remote-description direction:** The description method should return
-the evaluated string unchanged, including an empty string. When a nonempty
-`_remote_desc` evaluates to empty, `look` will display its usual
-`You see nothing special.` message; presentation does not replace the method
-result. Source selection, ordinary-description fallback, and authorization
-remain part of the unfinished [container slice](look-command.md#slice-3-containers-and-remote-descriptions).
+the evaluated string unchanged, including an empty string. It selects a
+nonempty `_remote_desc`, falling back to `_/de` when that property is absent
+or empty before evaluation; the caller need not know which source was used.
+For any description request, `look` displays its usual
+`You see nothing special.` message when the result is empty; presentation
+does not replace the method result. Making remote behavior overridable is a
+future design goal; method bindings do not exist yet. Source selection and
+authorization remain part of the unfinished
+[container slice](look-command.md#slice-3-containers-and-remote-descriptions).
 
 The evaluator permits `{print}`, `{name:me}`, `{name:this}`, `{ref:me}`,
 `{ref:this}`, and the implemented internal arithmetic, comparisons, text,

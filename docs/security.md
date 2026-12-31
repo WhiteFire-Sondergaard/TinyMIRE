@@ -188,6 +188,17 @@ separate command to list occupants is a possible workflow, not an implemented
 service. Local identity remains readable, so probing an object handle can
 reveal proximity even when its location and the room's contents are hidden.
 
+**Planned, not yet implemented:** DARK on a THING or EXIT will restrict that
+object's identity, listings, and look access to its owner or an unquelled
+wizard. For a group-owned object, the group owner counts as its owner;
+explicit grants will not bypass the restriction. Contents lists will omit
+invisible DARK objects, including their UUID handles. Specific addressing may
+still yield a UUID without granting identity or look access. No legacy
+DARK-on-persona effects are planned. This object-level rule is distinct from
+DARK on a room or a container's hide-contents setting. The latter hides
+listings but is not itself a veto on an otherwise authorized direct look at a
+named object. See the [look plan](look-command.md#slice-3-containers-and-remote-descriptions).
+
 Unparse returns a dbref-only representation without identity access. With
 identity access, it returns the name; control, a flag-read grant, or
 link-destination, exit-destination, or room-parent permission also permits
