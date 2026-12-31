@@ -17,6 +17,11 @@ final class LocalLook {
 
     static World.Look look(Connection connection, WorldAuthorization authorization, UUID actor, String target)
             throws SQLException {
+        return look(connection, authorization, actor, target, null);
+    }
+
+    static World.Look look(Connection connection, WorldAuthorization authorization, UUID actor, String target,
+            World.LookCommand command) throws SQLException {
         ObjectMethods methods = new ObjectMethods(connection, authorization);
         Selection selection = methods.coordinated(() -> {
             DatabaseWorld.requirePersona(connection, actor, false);
@@ -72,10 +77,11 @@ final class LocalLook {
         });
         ObjectMethods.Frame frame = selection.frame();
         Optional<String> description = selection.detail() != null
-                ? Optional.of(methods.describeDetail(actor, frame.receiver(), selection.detail(), selection.remote()))
+                ? Optional.of(methods.describeDetail(actor, frame.receiver(), selection.detail(), selection.remote(),
+                        command))
                 : selection.container() != null
-                ? methods.describeRemote(actor, frame.receiver(), selection.container())
-                : methods.describe(actor, frame.receiver());
+                ? methods.describeRemote(actor, frame.receiver(), selection.container(), command)
+                : methods.describe(actor, frame.receiver(), command);
         return methods.coordinated(() -> {
             if (selection.detail() == null) methods.authorize(actor, frame.receiver(), frame, selection.container());
             else methods.authorizeDetail(actor, frame.receiver(), frame, selection.remote());

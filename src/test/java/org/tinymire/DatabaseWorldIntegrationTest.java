@@ -1227,6 +1227,118 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
+    public void descriptionReceivesCommandContextAndLegacyVariables() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                UPDATE object_properties SET prop_text='{exenv:origin.kind,status}|{exenv:invocation.kind}|'
+                  || '{exenv:initiator}|{exenv:receiver}|{exenv:command.line}|'
+                  || '{exenv:command.arguments,status}|{&how}|{&cmd}|{&arg}'
+                WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room));
+        String identities = "|description|#" + dbref(explorer) + "|#" + dbref(room) + "|";
+        assertEquals("unavailable" + identities + "|unavailable|(@Desc)||",
+                world.look(explorer).description());
+        World.LookCommand command = new World.LookCommand(new World.CommandInput("LoOk  here", false, false),
+                "LoOk", " here");
+        assertEquals("available" + identities + "LoOk  here|available|(@Desc)|LoOk| here",
+                world.look(explorer, "here", command).description());
+        World.LookCommand truncated = new World.LookCommand(new World.CommandInput("look here", true, false),
+                "look", "here");
+        assertEquals("available" + identities + "|unavailable|(@Desc)||",
+                world.look(explorer, "here", truncated).description());
+        World.LookCommand rejected = new World.LookCommand(new World.CommandInput("look here", false, true),
+                "look", "here");
+        assertEquals("available" + identities + "|unavailable|(@Desc)||",
+                world.look(explorer, "here", rejected).description());
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                VALUES ('%s', '/_details/gate', 'STRING', '{&how}');
+                """.formatted(room));
+        assertEquals("(@detail)", world.look(explorer, "gate", command).description());
+    }
+
+    @Test
+    public void descriptionContextChecksAndRechecksPrincipalDisclosure() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, "UPDATE object_properties SET prop_text='{exenv:authority.principal,status}'"
+                + " WHERE object_id='" + room + "' AND lower(prop_path)='/_/de'");
+        DatabaseAuthorization delegate = new DatabaseAuthorization();
+        AtomicInteger checks = new AtomicInteger();
+        WorldAuthorization changing = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID actor, UUID target, String action) {
+                return delegate.allows(actor, target, action);
+            }
+
+            @Override
+            public boolean allows(Connection connection, UUID actor, UUID target, String action) throws SQLException {
+                return delegate.allows(connection, actor, target, action);
+            }
+
+            @Override
+            public WorldAuthorization forScript(boolean wizardAuthority) {
+                assertFalse(wizardAuthority);
+                WorldAuthorization scoped = delegate.forScript(false);
+                return new WorldAuthorization() {
+                    @Override
+                    public boolean allows(UUID actor, UUID target, String action) {
+                        return scoped.allows(actor, target, action);
+                    }
+
+                    @Override
+                    public boolean allows(Connection connection, UUID actor, UUID target, String action)
+                            throws SQLException {
+                        if (target.equals(room) && action.equals("flag.ordinary")) {
+                            return checks.incrementAndGet() == 1;
+                        }
+                        return scoped.allows(connection, actor, target, action);
+                    }
+                };
+            }
+        };
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> new ObjectMethods(admin, changing).describe(explorer, room))
+                .getMessage().contains("principal access was revoked"));
+        assertEquals(2, checks.get());
+        checks.set(1);
+        assertEquals(Optional.of("withheld"), new ObjectMethods(admin, changing).describe(explorer, room));
+    }
+
+    @Test(timeout = 10000)
+    public void descriptionContextWorksThroughTelnet() throws Exception {
+        loadFixture();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                UPDATE object_properties SET prop_text='{exenv:command.line,status}|{&cmd}|{&arg}'
+                WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room));
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), world);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                failure.set(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            assertTrue(command(client, "connect Wizard ignored").contains("unavailable||\r\n"));
+            assertTrue(command(client, "LoOk  here").contains("available|LoOk| here\r\n"));
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+        assertEquals(null, failure.get());
+    }
+
+    @Test
     public void descriptionReadsAndEvaluatesLegacyAndNativePropertyLists() throws Exception {
         loadFixture();
         UUID room = objectId("Start/Limbo");

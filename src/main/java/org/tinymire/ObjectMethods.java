@@ -4,13 +4,17 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.tinymire.mpi.DescriptionMpi;
+import org.tinymire.mpi.MpiEnvironment;
+import org.tinymire.mpi.MpiRequest;
 
 final class ObjectMethods {
     record Frame(UUID initiator, UUID requester, UUID receiver, UUID principal, long ownerGeneration) { }
-    private record Start(Frame frame, Optional<String> source) { }
+    private record Start(Frame frame, Optional<String> source, MpiEnvironment environment) { }
 
     private static final class NameUse {
         boolean requester;
@@ -39,11 +43,20 @@ final class ObjectMethods {
     }
 
     Optional<String> describe(UUID requester, UUID receiver) throws SQLException {
-        return describe(requester, receiver, "/_/de", false, false, null);
+        return describe(requester, receiver, null);
+    }
+
+    Optional<String> describe(UUID requester, UUID receiver, World.LookCommand command) throws SQLException {
+        return describe(requester, receiver, "/_/de", false, false, null, command);
     }
 
     Optional<String> describeRemote(UUID requester, UUID receiver, UUID container) throws SQLException {
-        return describe(requester, receiver, "/_/de", false, false, container);
+        return describeRemote(requester, receiver, container, null);
+    }
+
+    Optional<String> describeRemote(UUID requester, UUID receiver, UUID container, World.LookCommand command)
+            throws SQLException {
+        return describe(requester, receiver, "/_/de", false, false, container, command);
     }
 
     String describeDetail(UUID requester, UUID receiver, String path) throws SQLException {
@@ -51,24 +64,29 @@ final class ObjectMethods {
     }
 
     String describeDetail(UUID requester, UUID receiver, String path, boolean remote) throws SQLException {
+        return describeDetail(requester, receiver, path, remote, null);
+    }
+
+    String describeDetail(UUID requester, UUID receiver, String path, boolean remote, World.LookCommand command)
+            throws SQLException {
         if (!DetailLookup.approvedPath(path)) throw new IllegalArgumentException("Invalid detail path.");
         coordinated(() -> {
             authorizeDetail(requester, receiver, null, remote);
             return null;
         });
-        return describe(requester, receiver, path, true, remote, null)
+        return describe(requester, receiver, path, true, remote, null, command)
                 .orElseThrow(() -> new IllegalArgumentException("Detail is no longer available."));
     }
 
     private Optional<String> describe(UUID requester, UUID receiver, String sourcePath, boolean detail, boolean remote,
-            UUID container)
+            UUID container, World.LookCommand command)
             throws SQLException {
         Start start = coordinated(() -> {
             Frame frame = authorizeDescription(requester, receiver, null, detail, remote, container);
             Optional<String> source = container == null ? Optional.empty()
                     : staticDescription(receiver, "/_/rde");
             if (source.isEmpty() || source.orElseThrow().isEmpty()) source = staticDescription(receiver, sourcePath);
-            return new Start(frame, source);
+            return new Start(frame, source, environment(frame, command, detail, remote, container));
         });
         Frame frame = start.frame();
         NameUse nameUse = new NameUse();
@@ -76,7 +94,11 @@ final class ObjectMethods {
                 frame.principal(), frame.requester(), frame.receiver());
         Optional<String> result;
         try {
-            result = start.source().map(source -> DescriptionMpi.evaluate(source, (operation, target) -> {
+            boolean validCommand = command != null && !command.input().truncated() && !command.input().rejected();
+            result = start.source().map(source -> DescriptionMpi.evaluate(
+                    new MpiRequest(source, 0, 1, validCommand ? command.arguments() : "",
+                            detail ? "(@detail)" : "(@Desc)", validCommand ? command.name() : ""),
+                    (operation, target) -> {
                 try {
                     return coordinated(() -> identity(frame, operation, target, nameUse, detail, remote, container));
                 } catch (SQLException e) {
@@ -91,7 +113,7 @@ final class ObjectMethods {
                 } catch (SQLException e) {
                     throw new DatabaseFailure(e);
                 }
-            }));
+            }, start.environment()));
         } catch (DatabaseFailure e) {
             throw e.failure;
         }
@@ -100,10 +122,66 @@ final class ObjectMethods {
             if (nameUse.requester && !canReadRequesterName(frame)) {
                 throw new IllegalArgumentException("Requester name access was revoked.");
             }
+            if (start.environment().principalVisible() && !canReadPrincipal(frame)) {
+                throw new IllegalArgumentException("Description principal access was revoked.");
+            }
             properties.recheck();
             return null;
         });
         return result;
+    }
+
+    private boolean canReadPrincipal(Frame frame) throws SQLException {
+        return frame.receiver().equals(frame.principal())
+                || information(frame).canRelationships(frame.receiver()) && information(frame).canIdentity(frame.principal());
+    }
+
+    private MpiEnvironment environment(Frame frame, World.LookCommand command, boolean detail, boolean remote,
+            UUID container)
+            throws SQLException {
+        Map<String, MpiEnvironment.Value> fields = new HashMap<>();
+        fields.put("invocation.kind", MpiEnvironment.Value.available("description"));
+        String requester = dbref(frame.requester());
+        fields.put("initiator", MpiEnvironment.Value.available(requester));
+        fields.put("requester", MpiEnvironment.Value.available(requester));
+        fields.put("receiver", MpiEnvironment.Value.available(dbref(frame.receiver())));
+        fields.put("script", MpiEnvironment.Value.absent(MpiEnvironment.Status.NOT_APPLICABLE));
+        fields.put("script.owner", MpiEnvironment.Value.absent(MpiEnvironment.Status.NOT_APPLICABLE));
+        fields.put("script.revisionid", MpiEnvironment.Value.absent(MpiEnvironment.Status.NOT_APPLICABLE));
+        if (command != null) {
+            fields.put("origin.kind", MpiEnvironment.Value.available("command"));
+            fields.put("invocation.caller", MpiEnvironment.Value.absent(MpiEnvironment.Status.NOT_APPLICABLE));
+            fields.put("command.name", MpiEnvironment.Value.available(command.name()));
+            fields.put("command.truncated", MpiEnvironment.Value.available(command.input().truncated() ? "1" : "0"));
+            fields.put("command.rejected", MpiEnvironment.Value.available(command.input().rejected() ? "1" : "0"));
+            if (!command.input().truncated() && !command.input().rejected()) {
+                fields.put("command.line", MpiEnvironment.Value.available(command.input().line()));
+                fields.put("command.arguments", MpiEnvironment.Value.available(command.arguments()));
+            }
+        }
+        return new MpiEnvironment(fields, () -> {
+            try {
+                return coordinated(() -> {
+                    authorizeDescription(frame.requester(), frame.receiver(), frame, detail, remote, container);
+                    return canReadPrincipal(frame)
+                            ? MpiEnvironment.Value.available(dbref(frame.principal()))
+                            : MpiEnvironment.Value.absent(MpiEnvironment.Status.WITHHELD);
+                });
+            } catch (SQLException e) {
+                throw new DatabaseFailure(e);
+            }
+        });
+    }
+
+    private String dbref(UUID object) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT dbref FROM objects WHERE id=? AND object_type <> 'USER'")) {
+            query.setObject(1, object);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) throw new SQLException("Description context identity is unavailable.");
+                return "#" + rows.getLong(1);
+            }
+        }
     }
 
     private Frame authorizeDescription(UUID requester, UUID receiver, Frame expected, boolean detail, boolean remote,

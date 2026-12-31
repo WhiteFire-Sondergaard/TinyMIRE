@@ -365,13 +365,13 @@ or unavailable input and avoid automatically propagating or logging private
 text. Exit argument parsing is implemented for the current Lua exit path;
 other invocation types and JavaScript context exposure remain future work.
 
-MPI should retain legacy context variables and reference meanings. New
-context operations should use short, familiar names such as `origin`,
-`caller`, `trigger`, `program`, and `event`, without equating MPI's `this`
-with a potentially different event trigger or reusing `how` for a new
-meaning. New built-in names can shadow existing MPI macros and require a
-compatibility review. MPI syntax, missing-value representation, object
-references and projection of future contexts remain open.
+MPI retains legacy context variables and reference meanings. Its description
+path exposes a read-only `{exenv:field}` snapshot with a status option and
+dbref-valued objects; see [local describe](objectmethods.md#implemented-first-slice-local-describe).
+The user reports no `exenv` match in a decompressed live-world snapshot;
+other worlds may still have a conflicting macro. Do not equate MPI's `this`
+with a potentially different event trigger or reuse `how` for a new meaning.
+Projection and disclosure of future contexts remain open.
 
 ### Entry points, libraries, and ergonomics
 

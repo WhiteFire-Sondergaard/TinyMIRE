@@ -188,3 +188,8 @@ The standalone interpreter has no built-in `print`, although a supplied world
 can define a property macro by that name. Other reported world macros such as
 `gender`, `sex`, `species`, `minidle`, and `rpflag` are not currently supplied
 by the description evaluator.
+
+Description MPI also supplies `{exenv:field[,status]}` for read-only access
+to its invocation snapshot. It is not a legacy built-in and is not available
+in the standalone interpreter. See the [description contract](objectmethods.md#implemented-first-slice-local-describe)
+for fields, status values, and disclosure rules.

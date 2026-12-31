@@ -1,5 +1,6 @@
 package org.tinymire.mpi;
 
+import java.util.Map;
 import java.util.Objects;
 
 /** Restricted MPI evaluation for a single description. */
@@ -23,10 +24,17 @@ public final class DescriptionMpi {
     }
 
     public static String evaluate(String source, Identity identity, Property property) {
-        Objects.requireNonNull(source, "source");
+        return evaluate(MpiRequest.of(source, 0, 1), identity, property, new MpiEnvironment(Map.of()));
+    }
+
+    public static String evaluate(MpiRequest request, Identity identity, Property property,
+            MpiEnvironment environment) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(request.source(), "source");
         Objects.requireNonNull(identity, "identity");
         Objects.requireNonNull(property, "property");
+        Objects.requireNonNull(environment, "environment");
         MpiEngine engine = MpiEngine.descriptionEngine();
-        return new Invocation(engine, MpiRequest.of(source, 0, 1), identity, property).runDescription(source);
+        return new Invocation(engine, request, identity, property, environment).runDescription(request.source());
     }
 }

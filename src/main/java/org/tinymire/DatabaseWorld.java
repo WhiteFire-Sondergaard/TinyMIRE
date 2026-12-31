@@ -1445,8 +1445,13 @@ final class DatabaseWorld implements World {
 
     @Override
     public Look look(UUID actor, String target) throws SQLException {
+        return look(actor, target, null);
+    }
+
+    @Override
+    public Look look(UUID actor, String target, LookCommand command) throws SQLException {
         try (Connection connection = database.connect()) {
-            return LocalLook.look(connection, authorization, actor, target);
+            return LocalLook.look(connection, authorization, actor, target, command);
         }
     }
 

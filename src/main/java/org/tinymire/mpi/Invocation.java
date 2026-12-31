@@ -37,7 +37,7 @@ final class Invocation {
             "STRLEN", "MIDSTR", "INSTR", "SUBST", "STRIP", "TOLOWER", "TOUPPER",
             "RIGHT", "LEFT", "CENTER", "MKLIST", "COUNT", "SUBLIST", "LRAND", "LMEMBER",
             "SECS", "TIME", "DATE",
-            "PROP", "PROP!", "INDEX", "INDEX!", "LIST", "CONCAT", "NAME", "REF", "PRINT");
+            "PROP", "PROP!", "INDEX", "INDEX!", "LIST", "CONCAT", "NAME", "REF", "PRINT", "EXENV");
 
     private static final class Variable {
         final String name;
@@ -67,19 +67,21 @@ final class Invocation {
     private final List<Notification> notifications = new ArrayList<>();
     private final DescriptionMpi.Identity descriptionIdentity;
     private final DescriptionMpi.Property descriptionProperty;
+    private final MpiEnvironment environment;
     private final StringBuilder printed = new StringBuilder();
     private int recursion;
     private int instructions;
 
     Invocation(MpiEngine engine, MpiRequest request) {
-        this(engine, request, null, null);
+        this(engine, request, null, null, null);
     }
 
     Invocation(MpiEngine engine, MpiRequest request, DescriptionMpi.Identity descriptionIdentity,
-            DescriptionMpi.Property descriptionProperty) {
+            DescriptionMpi.Property descriptionProperty, MpiEnvironment environment) {
         this.engine = engine;
         this.descriptionIdentity = descriptionIdentity;
         this.descriptionProperty = descriptionProperty;
+        this.environment = environment;
         defineVariable("how", request.how());
         defineVariable("cmd", request.cmd());
         defineVariable("arg", request.arg());
@@ -310,7 +312,8 @@ final class Invocation {
     private boolean isBuiltin(String name) {
         return isVariableReference(name) || (!name.isEmpty()
                 && (functions().containsKey(LegacyText.upper(name))
-                    || descriptionIdentity != null && name.equalsIgnoreCase("PRINT")));
+                    || descriptionIdentity != null
+                        && (name.equalsIgnoreCase("PRINT") || name.equalsIgnoreCase("EXENV"))));
     }
 
     private static boolean isVariableReference(String name) {
@@ -330,6 +333,10 @@ final class Invocation {
                 checked(printed.toString(), context);
                 return "";
             }, true, false, false, 1, 1);
+        } else if (descriptionIdentity != null && key.equals("EXENV")) {
+            spec = new FunctionSpec(key, (mpi, context, args) ->
+                    environment.read(args.getFirst(), args.size() > 1 ? args.get(1) : ""),
+                    true, false, true, 1, 2);
         } else if (descriptionIdentity != null && (key.equals("NAME") || key.equals("REF"))) {
             spec = new FunctionSpec(key, (mpi, context, args) ->
                     descriptionIdentity.resolve(key, args.getFirst()), true, false, true, 1, 1);

@@ -22,7 +22,7 @@ legacy functions, request/result types, dbref-facing interfaces, and an
 in-memory legacy emulator for tests. A separate restricted invocation evaluates
 authorized `/_/de`, `/_/rde`, and local details with internal functions,
 buffered `{print}`, `me`/`this` identity access, and authorized read-only
-property access. It does not use
+property access, and a read-only `{exenv}` invocation snapshot. It does not use
 the emulator's world or permissions. See
 [local describe](objectmethods.md#implemented-first-slice-local-describe) for
 the allowlist and limits. General MPI world adapters are not implemented.
@@ -466,6 +466,75 @@ limits at and beyond their thresholds, concurrent isolation, notification
 ordering, recipient privacy, denied access, cancellation, and partial
 failure. Record intentional divergences and unsupported features in migration
 reports rather than labeling the whole language compatible.
+
+### Candidate implementation slices
+
+These are development groupings, not a commitment to implement every function
+or to allow every operation in descriptions. Prioritize using representative
+description and holiday-event content, and divide groups further when their
+underlying services or policies differ. The
+[function status inventory](mpi-function-status.md) distinguishes standalone
+reference code from functions available in live descriptions.
+
+1. **Property macros and reusable code:** `_msgmacs/`, `exec`, `exec!`, and
+   `lexec`. Characterize legacy lookup and evaluation, then define eligible
+   code sources and their authority. Some standalone reference code exists.
+2. **List, text, and pattern operations:** `commas`, `fold`, `lcommon`,
+   `lremove`, `lsort`, `lunion`, `lunique`, and `smatch`. These need
+   implementation and tests for legacy matching, evaluation, and limits.
+3. **Remaining property-list operations:** `rand`, `select`, and `timesub`,
+   along with remaining `list` and `concat` differences. `rand` has
+   standalone reference code. Preserve whether selected text is returned as
+   data or evaluated.
+4. **Object identity and relationships:** extend `name` and `ref` where
+   authorized, and consider `dbeq`, `type`, `owner`, `loc`, `contents`,
+   `exits`, and related operations. Standalone code is available for several;
+   live matching, visibility, dbrefs, and authorization need integration.
+5. **Appearance and pronouns:** `pronouns` and world macros such as `gender`,
+   `sex`, and `species`. Check actual macro definitions and the existing
+   pronoun service rather than assuming these are all built-ins.
+6. **Time and object metadata:** `convsecs`, `convtime`, `ftime`, `timestr`,
+   `created`, `modified`, and related functions. Time conversion and access
+   to object metadata can be separate slices.
+7. **Property discovery and changes:** `propdir`, `listprops`, `store`, and
+   `delprop`. Separate enumeration from mutation and authorize each operation;
+   standalone mutation code is a reference, not a live permission policy.
+8. **Messaging:** `tell` and `otell` have standalone reference code, but need
+   authorized delivery, recipient and identity rules, and failure semantics.
+   Notifications remain distinct from description `print` output.
+9. **Presence, locks, and authority queries:** `awake`, `online`, `idle`,
+   `locked`, `testlock`, `controls`, and related functions. These depend on
+   different services and disclosure policies and need not be one release.
+10. **Scheduling and cross-program actions:** `delay`, `kill`, `muf`, and
+    `force`. These depend on larger scheduling, authority, and interoperability
+    decisions; MPI support does not imply a MUF runtime.
+
+Miscellaneous functions such as `version`, `muckname`, `debug`, `debugif`,
+and `fox` can be prioritized separately when useful. Even a function with
+standalone code needs compatibility and live-authorization checks before
+being enabled in another execution context.
+
+### Invocation defaults and read-only context
+
+Invocation context is a separate work area from function availability.
+Legacy `how`, `cmd`, and `arg` remain mutable MPI variables, not trusted
+provenance. Descriptions now supply initial values and the read-only
+`{exenv:field}` snapshot described in
+[local describe](objectmethods.md#implemented-first-slice-local-describe).
+Characterize legacy values for remaining entry paths and nested execution;
+the current description defaults are not a contract for every path.
+
+Extend the **read-only** MPI view of the structured, server-managed execution
+context as more paths exist. Distinguish origin, immediate caller,
+trigger, receiver, executing code, effective principal, event, and requester
+where applicable; do not conflate MPI `this` with an event trigger.
+Establish which fields may be disclosed, how missing or withheld information
+and dbrefs are represented, and how context propagates through nested calls
+and future scheduled work. A visible value must not grant authority, and
+changing or shadowing an MPI variable must not change the trusted context.
+Review new operation names for collisions with existing macros. The shared
+direction and remaining language-specific questions are documented in
+[invocation context direction](extensions.md#invocation-context-direction).
 
 ## Decisions still needed
 

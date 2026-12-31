@@ -128,6 +128,32 @@ public class MudServerTest {
     }
 
     @Test(timeout = 10000)
+    public void lookPassesOriginalCommandContext() throws Exception {
+        TestWorld world = new TestWorld();
+        MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 2), world);
+        Thread serverThread = new Thread(() -> {
+            try {
+                server.serve();
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+        serverThread.start();
+        try (Socket client = connect(server)) {
+            readUntil(client, "Connect with: connect <persona> <password>\r\n");
+            command(client, "connect Test ignored");
+            assertEquals(null, world.lastLookCommand);
+            command(client, "LoOk  here");
+            assertEquals(new World.LookCommand(new World.CommandInput("LoOk  here", false, false),
+                    "LoOk", " here"), world.lastLookCommand);
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+        assertFalse(serverThread.isAlive());
+    }
+
+    @Test(timeout = 10000)
     public void homeIsProtectedAndRejectsArguments() throws Exception {
         MudServer server = new MudServer(new ServerConfig("127.0.0.1", 0, 1), new TestWorld("home"));
         AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -606,6 +632,7 @@ public class MudServerTest {
         private volatile boolean otherWizard;
         private volatile boolean failWizardCheck;
         private volatile boolean failBuild;
+        private volatile LookCommand lastLookCommand;
 
         private TestWorld() {
             this(null);
@@ -645,6 +672,12 @@ public class MudServerTest {
                 case "whitespace" -> new Look("Space", ObjectType.THING, " ", List.of());
                 default -> throw new IllegalArgumentException("I don't see that here.");
             };
+        }
+
+        @Override
+        public Look look(UUID actor, String target, LookCommand command) {
+            lastLookCommand = command;
+            return look(actor, target);
         }
 
         @Override

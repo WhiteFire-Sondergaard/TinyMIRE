@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Map;
 import org.junit.Test;
 
 public class DescriptionMpiTest {
@@ -76,5 +77,26 @@ public class DescriptionMpiTest {
         String nested = "{if:1,".repeat(27) + "ok" + "}".repeat(27);
         assertThrows(IllegalArgumentException.class,
                 () -> DescriptionMpi.evaluate(nested, DescriptionMpiTest::identity));
+    }
+
+    @Test
+    public void executionContextIsReadOnlyDataWithExplicitStatuses() {
+        MpiEnvironment environment = new MpiEnvironment(Map.of(
+                "command.arguments", MpiEnvironment.Value.available("{add:2,3}"),
+                "command.name", MpiEnvironment.Value.available(""),
+                "authority.principal", MpiEnvironment.Value.absent(MpiEnvironment.Status.WITHHELD)));
+        DescriptionMpi.Property properties = (operation, path, target) -> "";
+        String source = "{exenv:command.arguments}|{exenv:command.name,status}|"
+                + "{exenv:authority.principal}|{exenv:authority.principal,status}|"
+                + "{exenv:event,status}|{with:cmd,changed,{exenv:command.arguments}}";
+        assertEquals("{add:2,3}|available||withheld|unavailable|{add:2,3}",
+                DescriptionMpi.evaluate(MpiRequest.of(source, 0, 1), DescriptionMpiTest::identity,
+                        properties, environment));
+        assertEquals("5", DescriptionMpi.evaluate(MpiRequest.of("{eval:{exenv:command.arguments}}", 0, 1),
+                DescriptionMpiTest::identity, properties, environment));
+        for (String invalid : new String[] {"{exenv:command.typo}", "{exenv:command.name,wrong}"}) {
+            assertThrows(IllegalArgumentException.class, () -> DescriptionMpi.evaluate(
+                    MpiRequest.of(invalid, 0, 1), DescriptionMpiTest::identity, properties, environment));
+        }
     }
 }

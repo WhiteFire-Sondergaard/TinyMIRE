@@ -206,7 +206,7 @@ does not replace the method result. Making remote behavior overridable is a
 future design goal; method bindings do not exist yet. See the
 [container slice](look-command.md#slice-3-containers-and-remote-descriptions-implemented).
 
-The evaluator permits `{print}`, `{name:me}`, `{name:this}`, `{ref:me}`,
+The evaluator permits `{print}`, `{exenv}`, `{name:me}`, `{name:this}`, `{ref:me}`,
 `{ref:this}`, and the implemented internal arithmetic, comparisons, text,
 list, variable, local-function, control-flow, random, and clock functions.
 Only `me` and `this` are accepted identity targets.
@@ -219,6 +219,37 @@ The available internal names are:
 | Variables and iteration | `v`, `with`, `set`, `inc`, `dec`, `func`, `while`, `for`, `foreach`, `filter`, `parse` |
 | Text and lists | `strlen`, `midstr`, `instr`, `subst`, `strip`, `tolower`, `toupper`, `right`, `left`, `center`, `mklist`, `count`, `sublist`, `lmember`, `nl` |
 | Clock | `secs`, `time`, `date` |
+
+`{exenv:field}` reads a server-supplied invocation snapshot as text;
+`{exenv:field,status}` returns `available`, `notApplicable`, `unavailable`,
+or `withheld`. Field names and `status` are case-insensitive. An unavailable,
+inapplicable, or withheld value returns `""`; an available empty value also
+returns `""`, but its status is `available`. Unknown fields or options are
+errors. Arguments are evaluated, but the result is data and is not implicitly
+evaluated as MPI. Object values are `#dbref` strings and do not grant access.
+
+| Field | Current description behavior |
+|---|---|
+| `invocation.kind` | `description` for descriptions and details. |
+| `initiator`, `requester`, `receiver` | The current requester's dbref for the first two; the described object's dbref for the last. |
+| `authority.principal` | Effective principal's dbref when the receiver is its own principal, or the principal may read the receiver's relationships and the principal's identity; otherwise withheld. The identity is pinned at the start; disclosure is decided and cached on first access, then rechecked before returning if disclosed. |
+| `origin.kind` | `command` for an explicit `look` command; unavailable for automatic room displays and direct world calls. |
+| `invocation.caller` | Not applicable for explicit `look`; otherwise unavailable. |
+| `command.line`, `command.name`, `command.arguments` | The accepted line, entered command name or abbreviation, and text after one separating space, respectively, for explicit `look`. Line and arguments are unavailable if input was truncated or rejected. No command is invented for automatic displays or direct world calls. |
+| `command.truncated`, `command.rejected` | `1` or `0` for explicit `look`; unavailable otherwise. |
+| `script`, `script.owner`, `script.revisionId` | Not applicable: this path evaluates a property, not a script object. |
+| `origin.chain`, `invocation.trigger`, `location`, `authority.mode`, `process.id`, `event` | Currently unavailable. In particular, the receiver is not assumed to be a trigger. |
+
+The legacy variables remain independently mutable. In this path `how` starts
+as `(@Desc)` for descriptions and `(@detail)` for details; `cmd` and `arg`
+start as the entered command name and argument text for a complete explicit
+`look`, or empty when that input is unavailable. The inspected legacy
+`muck_master` `src/look.c` uses these `how` strings for its corresponding
+paths, while `src/game.c` sets command globals before matching. Legacy
+`match_all_exits` may subsequently change those globals for object looks;
+the current explicit-command values are not a claim of exact reproduction
+of those matching side effects. Remote-description and automatic-look
+legacy contexts need further characterization.
 
 `{print}` accumulates output in order and prefixes the final result:
 `A{print:B}C{print:D}E` produces `BDACE`. Source and combined output are

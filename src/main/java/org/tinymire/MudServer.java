@@ -353,7 +353,9 @@ final class MudServer implements Closeable {
                 String target = argument;
                 if (target.equalsIgnoreCase("at")) target = "";
                 else if (target.regionMatches(true, 0, "at ", 0, 3)) target = target.substring(3).trim();
-                showLook(player, target);
+                showLook(player, target, new World.LookCommand(
+                        new World.CommandInput(input.text(), input.truncated(), input.rejected()),
+                        verb, space < 0 ? "" : line.substring(space + 1)));
                 break;
             case "go":
                 if (argument.isEmpty()) {
@@ -721,12 +723,12 @@ final class MudServer implements Closeable {
     }
 
     private void showRoom(Player player) throws IOException {
-        showLook(player, "");
+        showLook(player, "", null);
     }
 
-    private void showLook(Player player, String target) throws IOException {
+    private void showLook(Player player, String target, World.LookCommand command) throws IOException {
         try {
-            World.Look result = world.look(player.actor, target);
+            World.Look result = world.look(player.actor, target, command);
             if (result.type() == World.ObjectType.ROOM && !result.detail()) player.sendLine(safeText(result.name()));
             if (result.description() != null && !result.description().isEmpty()) {
                 for (String line : result.description().split("\\r\\n|\\r|\\n", -1)) {

@@ -28,6 +28,7 @@ interface World {
     }
     record ScriptDraft(UUID id, String name, ScriptLanguage language, String source) { }
     record CommandInput(String line, boolean truncated, boolean rejected) { }
+    record LookCommand(CommandInput input, String name, String arguments) { }
     record ScriptInput(String text, boolean truncated, boolean rejected) { }
     interface ScriptInteraction {
         void output(String text) throws IOException;
@@ -49,6 +50,9 @@ interface World {
     Optional<UUID> authenticate(String name, String password, InetAddress address) throws SQLException;
     boolean isWizard(UUID persona) throws SQLException;
     Look look(UUID actor, String target) throws SQLException;
+    default Look look(UUID actor, String target, LookCommand command) throws SQLException {
+        return look(actor, target);
+    }
     default Look look(UUID actor) throws SQLException {
         return look(actor, "");
     }
