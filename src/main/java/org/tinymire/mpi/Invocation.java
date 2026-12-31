@@ -37,8 +37,10 @@ final class Invocation {
             "STRLEN", "MIDSTR", "INSTR", "SUBST", "STRIP", "TOLOWER", "TOUPPER",
             "RIGHT", "LEFT", "CENTER", "MKLIST", "COUNT", "SUBLIST", "LRAND", "LMEMBER",
             "COMMAS", "LCOMMON", "LREMOVE", "LSORT", "LUNION", "LUNIQUE", "SMATCH",
-            "SECS", "TIME", "DATE",
-            "PROP", "PROP!", "INDEX", "INDEX!", "LIST", "CONCAT", "NAME", "REF", "PRINT", "EXENV");
+            "SECS", "TIME", "DATE", "TZOFFSET", "FTIME", "CONVTIME", "CONVSECS",
+            "TIMESTR", "LTIMESTR", "STIMESTR",
+            "PROP", "PROP!", "INDEX", "INDEX!", "LIST", "CONCAT", "SELECT", "RAND", "TIMESUB",
+            "NAME", "REF", "PRINT", "EXENV");
 
     static final class Variable {
         final String name;
@@ -152,6 +154,18 @@ final class Invocation {
 
     boolean isDescription() {
         return descriptionIdentity != null;
+    }
+
+    int descriptionListCount(String path, String target) {
+        return descriptionProperty.listCount(path, target);
+    }
+
+    String descriptionListItem(String path, String target, int position) {
+        return descriptionProperty.listItem(path, target, position);
+    }
+
+    String descriptionListSelect(String path, String target, int position) {
+        return descriptionProperty.listSelect(path, target, position);
     }
 
     String boundedResult(String text, Context ctx) {

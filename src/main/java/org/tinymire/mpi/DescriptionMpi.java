@@ -13,6 +13,23 @@ public final class DescriptionMpi {
     @FunctionalInterface
     public interface Property {
         String read(String operation, String path, String target);
+
+        default int listCount(String path, String target) {
+            throw new IllegalArgumentException("MPI description property-list access is unavailable.");
+        }
+
+        default String listItem(String path, String target, int position) {
+            throw new IllegalArgumentException("MPI description property-list access is unavailable.");
+        }
+
+        default String listSelect(String path, String target, int position) {
+            for (int attempts = 0; attempts < 1000; attempts++) {
+                String item = listItem(path, target, position);
+                if (!item.isEmpty() || position <= 0) return item;
+                position--;
+            }
+            return "";
+        }
     }
 
     private DescriptionMpi() { }

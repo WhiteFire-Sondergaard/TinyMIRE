@@ -26,7 +26,7 @@ public final class MpiEngine {
 
     /**
      * @param random the source for {dice}, {rand} and {lrand}
-     * @param clock the source for {secs}, {time} and {date}; its zone is the server's local time
+     * @param clock the source for time functions; its zone is the server's local time
      * @param maxCommands how many function calls one run may make
      */
     public MpiEngine(MpiWorld world, RandomGenerator random, Clock clock, int maxCommands) {

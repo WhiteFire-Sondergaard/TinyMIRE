@@ -24,7 +24,7 @@ final class DescriptionProperties {
             World.ObjectType.PERSONA, World.ObjectType.GROUP, World.ObjectType.SCRIPT);
 
     private record Read(UUID object, String path, boolean inherited) { }
-    private record Value(PropertyCommand.Type type, String text) { }
+    private record Value(PropertyCommand.Type type, String text, List<String> elements) { }
 
     private final Connection connection;
     private final WorldAuthorization authorization;
@@ -53,6 +53,56 @@ final class DescriptionProperties {
             case "LIST", "CONCAT" -> list(object, normalized, operation.equals("CONCAT"));
             default -> throw new IllegalArgumentException("Unknown MPI property operation.");
         };
+    }
+
+    int listCount(String path, String selector) throws SQLException {
+        UUID object = target(selector);
+        String base = PropertyCommand.path(path);
+        Optional<Value> root = inherited(object, base);
+        if (root.isPresent() && root.get().type() == PropertyCommand.Type.ARRAY) {
+            return root.get().elements().size();
+        }
+        Optional<Integer> count = explicitListCount(object, base);
+        if (count.isPresent()) return count.get();
+        for (int position = 1; position <= MAX_LINES; position++) {
+            if (numberedItem(object, base, position).isEmpty()) return position - 1;
+        }
+        if (numberedItem(object, base, MAX_LINES + 1).isPresent()) {
+            throw new IllegalArgumentException("MPI property list limit exceeded.");
+        }
+        return MAX_LINES;
+    }
+
+    String listItem(String path, String selector, int position) throws SQLException {
+        UUID object = target(selector);
+        String base = PropertyCommand.path(path);
+        Optional<Value> root = inherited(object, base);
+        if (root.isPresent() && root.get().type() == PropertyCommand.Type.ARRAY) {
+            List<String> elements = root.get().elements();
+            return position > 0 && position <= elements.size() ? elements.get(position - 1) : "";
+        }
+        return numberedItem(object, base, position).map(Value::text).orElse("");
+    }
+
+    String listSelect(String path, String selector, int position) throws SQLException {
+        UUID object = target(selector);
+        String base = PropertyCommand.path(path);
+        Optional<Value> root = inherited(object, base);
+        if (root.isPresent() && root.get().type() == PropertyCommand.Type.ARRAY) {
+            List<String> elements = root.get().elements();
+            if (position <= 0) return "";
+            int first = Math.min(position, elements.size());
+            for (int index = first; index > 0 && (long) position - index < 1000; index--) {
+                if (!elements.get(index - 1).isEmpty()) return elements.get(index - 1);
+            }
+            return "";
+        }
+        for (int attempts = 0; attempts < 1000; attempts++) {
+            String item = numberedItem(object, base, position).map(Value::text).orElse("");
+            if (!item.isEmpty() || position <= 0) return item;
+            position--;
+        }
+        return "";
     }
 
     private String index(UUID object, String path, boolean strict) throws SQLException {
@@ -141,24 +191,26 @@ final class DescriptionProperties {
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) return Optional.empty();
                 PropertyCommand.Type type = PropertyCommand.Type.valueOf(rows.getString(1));
+                List<String> elements = List.of();
                 String text = switch (type) {
                     case ARRAY -> {
                         if (rows.getInt(3) > MAX_LINES) {
                             throw new IllegalArgumentException("MPI property list limit exceeded.");
                         }
-                        yield array(object, path);
+                        elements = array(object, path);
+                        yield String.join("\r", elements);
                     }
                     case DICTIONARY -> throw new IllegalArgumentException("MPI cannot read dictionary properties.");
                     case REFERENCE -> reference(rows.getString(2));
                     default -> rows.getString(2);
                 };
                 if (text == null) throw new IllegalArgumentException("MPI property value limit exceeded.");
-                return Optional.of(new Value(type, bounded(text)));
+                return Optional.of(new Value(type, bounded(text), elements));
             }
         }
     }
 
-    private String array(UUID object, String path) throws SQLException {
+    private List<String> array(UUID object, String path) throws SQLException {
         List<String> values = new ArrayList<>();
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT jsonb_typeof(item),
@@ -191,7 +243,7 @@ final class DescriptionProperties {
                 }
             }
         }
-        return String.join("\r", values);
+        return List.copyOf(values);
     }
 
     private String referenceString(String text) throws SQLException {
@@ -222,10 +274,23 @@ final class DescriptionProperties {
         if (root.isPresent() && root.get().type() == PropertyCommand.Type.ARRAY) {
             return join(List.of(root.get().text().split("\r", -1)), concat);
         }
+        Integer count = explicitListCount(object, base).orElse(null);
+        List<String> lines = new ArrayList<>();
+        for (int position = 1; count == null || position <= count; position++) {
+            Optional<Value> item = numberedItem(object, base, position);
+            if (count == null && item.isEmpty()) break;
+            if (position > MAX_LINES) throw new IllegalArgumentException("MPI property list limit exceeded.");
+            lines.add(item.map(Value::text).orElse(""));
+            bounded(String.join("\r", lines));
+        }
+        return join(lines, concat);
+    }
+
+    private Optional<Integer> explicitListCount(UUID object, String base) throws SQLException {
         Optional<Value> countValue = inherited(object, base + "#");
         if (countValue.isEmpty()) countValue = inherited(object, base + "/#");
-        Integer count = null;
         if (countValue.isPresent()) {
+            int count;
             try {
                 count = Integer.valueOf(countValue.get().text().strip());
             } catch (NumberFormatException e) {
@@ -234,20 +299,17 @@ final class DescriptionProperties {
             if (count < 0 || count > MAX_LINES) {
                 throw new IllegalArgumentException("MPI property list limit exceeded.");
             }
+            return Optional.of(count);
         }
-        List<String> lines = new ArrayList<>();
-        for (int position = 1; count == null || position <= count; position++) {
-            Optional<Value> item = Optional.empty();
-            for (String path : List.of(base + "#/" + position, base + "/" + position, base + position)) {
-                item = inherited(object, path);
-                if (item.isPresent()) break;
-            }
-            if (count == null && item.isEmpty()) break;
-            if (position > MAX_LINES) throw new IllegalArgumentException("MPI property list limit exceeded.");
-            lines.add(item.map(Value::text).orElse(""));
-            bounded(String.join("\r", lines));
+        return Optional.empty();
+    }
+
+    private Optional<Value> numberedItem(UUID object, String base, int position) throws SQLException {
+        for (String path : List.of(base + "#/" + position, base + "/" + position, base + position)) {
+            Optional<Value> item = inherited(object, path);
+            if (item.isPresent()) return item;
         }
-        return join(lines, concat);
+        return Optional.empty();
     }
 
     private static String join(List<String> lines, boolean concat) {

@@ -30,6 +30,22 @@ final class LegacyText {
         return negative ? -value : value;
     }
 
+    /** C atol-style prefix parsing with a checked 64-bit result. */
+    static long atol(String text) {
+        int pos = skipWhitespace(text, 0);
+        boolean negative = false;
+        if (pos < text.length() && (text.charAt(pos) == '+' || text.charAt(pos) == '-')) {
+            negative = text.charAt(pos) == '-';
+            pos++;
+        }
+        long value = 0;
+        while (pos < text.length() && isDigit(text.charAt(pos))) {
+            value = Math.subtractExact(Math.multiplyExact(value, 10), text.charAt(pos) - '0');
+            pos++;
+        }
+        return negative ? value : Math.negateExact(value);
+    }
+
     /**
      * db.c number(): optional leading whitespace and sign, then only digits.
      * Like the original, "" and "-" count as numbers; callers check for "" first.

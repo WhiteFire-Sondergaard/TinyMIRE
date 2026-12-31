@@ -22,6 +22,20 @@ public class DescriptionMpiTest {
     }
 
     @Test
+    public void timeConversionsAreAvailableInDescriptions() {
+        assertEquals("1970-01-01 05:30|1 min, 1 sec|1h", DescriptionMpi.evaluate(
+                "{ftime:%Y-%m-%d %H:%M,19800,0}|{ltimestr:61}|{stimestr:3601}",
+                DescriptionMpiTest::identity));
+        assertThrows(IllegalArgumentException.class, () -> DescriptionMpi.evaluate(
+                "{ftime:%Y,64801,0}", DescriptionMpiTest::identity));
+        String format = "%A".repeat(682);
+        assertEquals("Monday".repeat(682) + "xxx", DescriptionMpi.evaluate(
+                "{ftime:" + format + "xxx,0,1704067200}", DescriptionMpiTest::identity));
+        assertThrows(IllegalArgumentException.class, () -> DescriptionMpi.evaluate(
+                "{ftime:" + format + "xxxx,0,1704067200}", DescriptionMpiTest::identity));
+    }
+
+    @Test
     public void evaluatesInternalFunctionsAndExplicitlyEvaluatesPropertyText() {
         DescriptionMpi.Property properties = (operation, path, target) -> switch (path) {
             case "_wearing" -> "coat";
@@ -116,5 +130,31 @@ public class DescriptionMpiTest {
         assertEquals("ABa and b", DescriptionMpi.evaluate(
                 "{commas:{mklist:a,b}, and ,v,{print:{toupper:{&v}}}{&v}}",
                 DescriptionMpiTest::identity));
+    }
+
+    @Test
+    public void propertyListSelectorsUseTheAdapterAndOnlyPostparseSelectedFunctions() {
+        DescriptionMpi.Property properties = new DescriptionMpi.Property() {
+            public String read(String operation, String path, String target) {
+                throw new AssertionError(operation);
+            }
+
+            public int listCount(String path, String target) {
+                assertEquals("me", target);
+                return 1;
+            }
+
+            public String listItem(String path, String target, int position) {
+                assertEquals("me", target);
+                return position == 1 ? "{add:2,3}" : "";
+            }
+        };
+        assertEquals("{add:2,3}|5|5", DescriptionMpi.evaluate(
+                "{select:2,items,me}|{rand:items,me}|{timesub:1,0,items,me}",
+                DescriptionMpiTest::identity, properties));
+        assertThrows(IllegalArgumentException.class, () -> DescriptionMpi.evaluate(
+                "{rand:items}", DescriptionMpiTest::identity));
+        assertThrows(IllegalArgumentException.class, () -> DescriptionMpi.evaluate(
+                "{timesub:0,0,items,me}", DescriptionMpiTest::identity, properties));
     }
 }

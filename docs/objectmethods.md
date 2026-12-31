@@ -218,7 +218,7 @@ The available internal names are:
 | Logic and control | `eq`, `ne`, `gt`, `lt`, `ge`, `le`, `not`, `and`, `or`, `xor`, `if`, `default`, `lit`, `eval`, `null` |
 | Variables and iteration | `v`, `with`, `set`, `inc`, `dec`, `func`, `while`, `for`, `foreach`, `filter`, `parse`, `fold` |
 | Text and lists | `strlen`, `midstr`, `instr`, `subst`, `strip`, `tolower`, `toupper`, `right`, `left`, `center`, `mklist`, `count`, `sublist`, `lmember`, `commas`, `lcommon`, `lremove`, `lsort`, `lunion`, `lunique`, `smatch`, `nl` |
-| Clock | `secs`, `time`, `date` |
+| Clock and durations | `secs`, `time`, `date`, `tzoffset`, `ftime`, `convtime`, `convsecs`, `timestr`, `ltimestr`, `stimestr` |
 
 `{exenv:field}` reads a server-supplied invocation snapshot as text;
 `{exenv:field,status}` returns `available`, `notApplicable`, `unavailable`,
@@ -296,6 +296,25 @@ explicitly parses the selected content under the same authority and limits;
 `{index:path}` and `{index!:path}` read a property naming another property
 and, matching legacy semantics, automatically parse the second value.
 Only evaluate content whose writers are trusted with that authority.
+
+`{select:index,path[,object]}` searches downward from the requested index for
+the first nonempty entry, checking at most 1000 positions, and returns it as
+data without evaluating it. Numbered lists can include zero or negative
+positions; nonpositive starting indices check only that exact position.
+`{rand:path[,object]}` selects a random entry, and
+`{timesub:period,offset,path[,object]}` selects an entry using epoch seconds,
+a period in seconds, and a seconds offset. Both evaluate the selected text
+as MPI under the same authority and limits. They fail on an empty or missing
+list, and `timesub` requires a positive period.
+
+For these selectors, an inherited native ARRAY takes precedence over numbered
+properties. Its entries are one-based ARRAY elements, even if an element
+contains carriage returns. `select` skips empty elements when searching
+downward; zero or negative indices return empty without checking numbered
+properties. `rand` and `timesub` may select an empty element. The existing
+`list`/`concat` behavior, including returning empty text for a missing list
+and rejecting invalid counts, is unchanged. The property-read limit can stop
+a sparse search before the 1000-position legacy bound.
 
 For example, in a room you control:
 

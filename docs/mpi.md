@@ -305,7 +305,7 @@ not a general MPI world adapter or a shared property-list reader.
 | `tell`, `otell` | Send notifications as side effects and return text; identity, audience, CR splitting, and permissions matter. |
 | `online`, `awake`, `idle`, `ontime` | Presence and connection metadata; access must respect persona privacy. |
 | `secs`, `time`, `date`, `ftime`, `tzoffset` | Current time, formatted date/time, and server time-zone information. |
-| `convsecs`, `convtime`, `timestr`, `ltimestr`, `stimestr` | Parse, convert, or format times and durations; legacy format and timezone quirks need fixtures. |
+| `convsecs`, `convtime`, `timestr`, `ltimestr`, `stimestr` | Parse, convert, or format times and durations; see the function inventory for time-zone rules and intentional differences. |
 | `delay`, `kill` | Schedule work and cancel queued processes; require a scheduler, quotas, lifecycle, and authority rules. |
 | `muf` | Call a legacy MUF program under legacy checks. TinyMIRE does not run MUF. |
 | `muckname`, `version`, `fox`, `isnum` | Server name, version, novelty output, and a numeric predicate. |
@@ -321,7 +321,7 @@ not a general MPI world adapter or a shared property-list reader.
 | Result evaluation | The registry postparses `rand` and `timesub` as well as `eval` and `index` variants. | A list item can execute MPI even where a casual reading suggests data retrieval. |
 | Reference matching | The inspected raw matcher starts with player-relative matching and then trigger-relative remote matching; help gives a different simplified order. `mesg_dbref_raw` in `src/msgparse.c`. | Record ambiguous and remote matches in differential tests rather than assuming either description covers all cases. |
 | Reference display | `ref` produces `#number`, but functions using `ref2str` render players as `*name`. `src/mfuns2.c:282`, `src/msgparse.c:634`. | Reference representations vary by operation; map legacy numbers and names explicitly. |
-| Time offsets | Help describes offsets in seconds. `time` and `date` multiply their optional integer offset by 3600; `ftime` applies its offset only in the two-argument path in this checkout. `src/mfuns.c:1191`. | Check deployed usage before specifying units or reproducing the three-argument behavior. |
+| Time offsets | Help describes offsets in seconds. `time` and `date` multiply their optional integer offset by 3600; `ftime` applies its offset only in the two-argument path in this checkout. `src/mfuns.c:1191`. | TinyMIRE `ftime` deliberately accepts seconds east of UTC in both forms; its `time` and `date` retain their existing hour-shift behavior. Warn users migrating timezone arguments. |
 | Scheduling | `delay` preparses its expression before scheduling, and the scheduled result is evaluated again; literal quoting can defer code. `include/mfunlist.h`, `src/mfuns2.c:1240`, `src/timequeue.c`. | Scheduling is not simply “evaluate this expression later”; authority and side effects can occur at both stages. |
 
 The source's number predicate and C conversions have unusual corner cases;
@@ -483,10 +483,11 @@ reference code from functions available in live descriptions.
    `lremove`, `lsort`, `lunion`, `lunique`, and `smatch` are implemented in
    both the standalone interpreter and descriptions. See the function
    inventory for evaluation, limits, and known differences.
-3. **Remaining property-list operations:** `rand`, `select`, and `timesub`,
-   along with remaining `list` and `concat` differences. `rand` has
-   standalone reference code. Preserve whether selected text is returned as
-   data or evaluated.
+3. **Property-list operations:** `rand`, `select`, and `timesub` are available
+   in descriptions and the standalone interpreter. `select` returns data;
+   `rand` and `timesub` evaluate their selected value. Description ARRAY
+   selection and remaining `list` and `concat` differences are described in
+   the [description contract](objectmethods.md#implemented-first-slice-local-describe).
 4. **Object identity and relationships:** extend `name` and `ref` where
    authorized, and consider `dbeq`, `type`, `owner`, `loc`, `contents`,
    `exits`, and related operations. Standalone code is available for several;
@@ -494,9 +495,11 @@ reference code from functions available in live descriptions.
 5. **Appearance and pronouns:** `pronouns` and world macros such as `gender`,
    `sex`, and `species`. Check actual macro definitions and the existing
    pronoun service rather than assuming these are all built-ins.
-6. **Time and object metadata:** `convsecs`, `convtime`, `ftime`, `timestr`,
-   `created`, `modified`, and related functions. Time conversion and access
-   to object metadata can be separate slices.
+6. **Time and object metadata:** Time and duration conversions are implemented;
+   see the [function inventory](mpi-function-status.md) for format and
+   compatibility details. Object metadata functions such as `created`,
+   `modified`, `lastused`, and `usecount` remain separate future work: decide
+   timestamp maintenance and read permissions before exposing them.
 7. **Property discovery and changes:** `propdir`, `listprops`, `store`, and
    `delprop`. Separate enumeration from mutation and authorize each operation;
    standalone mutation code is a reference, not a live permission policy.
@@ -514,6 +517,12 @@ Miscellaneous functions such as `version`, `muckname`, `debug`, `debugif`,
 and `fox` can be prioritized separately when useful. Even a function with
 standalone code needs compatibility and live-authorization checks before
 being enabled in another execution context.
+
+When a user-facing MPI guide is written, include a prominent migration warning
+that TinyMIRE's `ftime` timezone argument is seconds east of UTC and applies
+in both forms; the inspected legacy implementation uses different units and
+ignores the timezone when a timestamp is supplied. Also note the corrected
+multi-unit `ltimestr` output.
 
 ### Invocation defaults and read-only context
 

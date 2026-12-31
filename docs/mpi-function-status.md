@@ -46,8 +46,8 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `contains` | No | No | Containment relationship. |
 | `contents` | No | Yes | Interpreter object-store operation only; no live description access. |
 | `controls` | No | Yes | Interpreter authority adapter only. |
-| `convsecs` | No | No | Time conversion. |
-| `convtime` | No | No | Time conversion. |
+| `convsecs` | Yes | Yes | Epoch seconds to server-local date and time. |
+| `convtime` | Yes | Yes | Server-local date and time to epoch seconds. |
 | `count` | Yes | Yes | Counts items in an MPI text list. |
 | `created` | No | No | Object creation time. |
 | `date` | Partial | Yes | Optional offset is in hours; legacy server timezone adjustment is not modeled. |
@@ -73,7 +73,7 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `force` | No | No | Command execution as another object. |
 | `foreach` | Yes | Yes | Iterates over a text list; bounded iterations. |
 | `fox` | No | No | Legacy novelty function. |
-| `ftime` | No | No | Formatted time. |
+| `ftime` | Partial | Yes | Supports legacy format codes; explicit offset uses seconds east of UTC. |
 | `fullname` | No | Yes | Interpreter object-store name only. |
 | `func` | Partial | Yes | Invocation-local functions work; description property macros are unavailable. |
 | `ge` | Yes | Yes | Numeric or case-insensitive text comparison. |
@@ -105,7 +105,7 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `lremove` | Yes | Yes | Case-insensitive list difference, removing duplicates. |
 | `lsort` | Yes | Yes | Legacy alphanumeric order or an evaluated comparison expression. |
 | `lt` | Yes | Yes | Numeric or case-insensitive text comparison. |
-| `ltimestr` | No | No | Duration formatting. |
+| `ltimestr` | Yes | Yes | Full duration breakdown; fixes the inspected legacy multi-unit bug. |
 | `lunion` | Yes | Yes | Case-insensitive union, retaining first occurrences. |
 | `lunique` | Yes | Yes | Case-insensitive list deduplication. |
 | `max` | Yes | Yes | Uses numeric or case-insensitive text comparison. |
@@ -134,15 +134,15 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `prop` | Partial | Yes | Authorized inherited description read; inaccessible ancestors are skipped. |
 | `prop!` | Partial | Yes | Authorized strict description read; no inheritance. |
 | `propdir` | No | No | Property-directory test. |
-| `rand` | No | Yes | Interpreter property-list random selection and result parsing only; not `lrand`. |
+| `rand` | Partial | Yes | Selects a property-list entry randomly and parses it; not `lrand`. |
 | `ref` | Partial | Yes | Description accepts only `me` or `this`, returning a dbref. |
 | `right` | Yes | Yes | Width and fill are bounded. |
 | `secs` | Yes | Yes | Current epoch seconds from the interpreter clock. |
-| `select` | No | No | Select a property-list entry. |
+| `select` | Partial | Yes | Searches downward for a nonempty property-list entry; returns data. |
 | `set` | Yes | Yes | Changes an invocation-local variable, not a property. |
 | `sign` | Yes | Yes | Integer sign. |
 | `smatch` | Yes | Yes | Legacy-style wildcards with a shared matching-work limit. |
-| `stimestr` | No | No | Duration formatting. |
+| `stimestr` | Yes | Yes | Most significant duration unit. |
 | `store` | No | Yes | Interpreter property-store write only; description writes are unavailable. |
 | `strip` | Yes | Yes | Strips text using the current Java implementation. |
 | `strlen` | Yes | Yes | Counts Java UTF-16 code units, not UTF-8 bytes. |
@@ -152,12 +152,12 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `tell` | No | Yes | Interpreter returns notifications separately; not connected to live messaging. |
 | `testlock` | No | No | Lock test; legacy polarity needs care. |
 | `time` | Partial | Yes | Optional offset is in hours; legacy server timezone adjustment is not modeled. |
-| `timestr` | No | No | Duration formatting. |
-| `timesub` | No | No | Time-based property-list selection. |
+| `timestr` | Yes | Yes | Abbreviated duration. |
+| `timesub` | Partial | Yes | Selects a property-list entry by time and parses it. |
 | `tolower` | Yes | Yes | Uses Java case conversion. |
 | `toupper` | Yes | Yes | Uses Java case conversion. |
 | `type` | No | Yes | Interpreter object-store type only. |
-| `tzoffset` | No | No | Server timezone offset. |
+| `tzoffset` | Yes | Yes | Current server-zone offset in seconds east of UTC. |
 | `usecount` | No | No | Object usage metadata. |
 | `v` | Yes | Yes | Reads an invocation-local variable. |
 | `version` | No | Yes | Interpreter returns a fixed MPI version string. |
@@ -172,6 +172,43 @@ rechecks, but not every legacy conversion or world operation. In particular,
 `index` and `index!` automatically evaluate the second property's value.
 See the [description contract](objectmethods.md#implemented-first-slice-local-describe)
 for the exact list precedence, supported types, limits and failure behavior.
+Description `rand` and `timesub` fail on missing or empty lists; `select`
+does not require a count and searches at most 1000 positions, subject to the
+property-read budget. Native ARRAYs use one-based element positions, including
+elements containing carriage returns; an ARRAY takes precedence over numbered
+properties even for nonpositive `select` indices.
+`timesub` uses Java long arithmetic for epoch calculations; this need not
+reproduce overflow in a legacy server's native `long`.
+
+The time conversions use the engine clock's zone, normally the server's
+local zone, with English names for legacy date formats. `{ftime:format}`
+formats the current local time. `{ftime:format,tz[,secs]}` instead treats
+`tz` as a fixed offset in **seconds east of UTC**, from -64800 through 64800,
+and applies it to the current time or the supplied epoch seconds. `%Z`
+therefore reports a GMT offset for explicit offsets rather than inferring a
+named zone. `{tzoffset}` returns the server zone's current offset, including
+daylight saving. An explicit offset does not follow daylight-saving changes.
+
+`ftime` supports `%%`, `%a`, `%A`, `%b`, `%B`, `%c`, `%C`, `%d`, `%D`,
+`%e`, `%h`, `%H`, `%I`, `%j`, `%k`, `%l`, `%m`, `%M`, `%p`, `%r`, `%R`,
+`%S`, `%T`, `%U`, `%w`, `%W`, `%x`, `%X`, `%y`, `%Y`, and `%Z` as in the
+legacy time-format manual. Unknown codes remain literal.
+`convtime` accepts `HH:MM:SS MM/DD/YY` in the server zone, with years 70–99
+mapping to 1970–1999 and 00–69 to 2000–2069. It normalizes days beyond the
+end of a month; Java's zone rules move nonexistent local times forward and
+choose the earlier offset for ambiguous local times. Seconds use 64-bit
+conversion rather than a platform-dependent C `long` for `convsecs` and
+the `ftime` timestamp; durations use the interpreter's 32-bit conversion.
+Overflowing 64-bit values fail explicitly.
+
+**Migration warning:** the inspected legacy `ftime` code treats the
+two-argument timezone as hours with an additional server-zone adjustment,
+and ignores the timezone entirely in the three-argument form. TinyMIRE
+intentionally uses seconds east of UTC in both forms. Existing MPI using
+`ftime` with a timezone may need changes. The inspected `ltimestr` code also
+omits units after the first; TinyMIRE outputs the documented full breakdown.
+The existing `{time:offset}` and `{date:offset}` behavior is unchanged:
+they shift server-local time by an integer number of hours.
 
 `commas`, `fold`, and custom `lsort` expressions run in the current
 invocation, sharing its variables, authorization, output, and budgets.

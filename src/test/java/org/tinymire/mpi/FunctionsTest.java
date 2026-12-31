@@ -6,6 +6,10 @@ import static org.tinymire.mpi.TestWorld.BOX;
 import static org.tinymire.mpi.TestWorld.BUILDER;
 import static org.tinymire.mpi.TestWorld.VISITOR;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import org.junit.Test;
 
@@ -75,6 +79,82 @@ public class FunctionsTest {
         assertEquals("B\ra", town.output("{lcommon:{mklist:a,b},{mklist:B,a,A,c}}"));
         assertEquals("a\rc", town.output("{lremove:{mklist:a,b,A,c},{mklist:B}}"));
         assertEquals("One\rtwo", town.output("{lunique:{mklist:One,two,ONE}}"));
+    }
+
+    @Test
+    public void propertyListSelectorsPreserveLegacyEvaluationAndSparseIndices() {
+        TestWorld fixed = new TestWorld(Clock.fixed(Instant.ofEpochSecond(15), ZoneOffset.UTC));
+        fixed.properties.set(BOX, "_sparse#/0", "zero");
+        fixed.properties.set(BOX, "_sparse#/-3", "negative");
+        fixed.properties.set(BOX, "_sparse#/1", "one");
+        fixed.properties.set(BOX, "_sparse/5", "{add:2,3}");
+        fixed.properties.set(BOX, "_single#", "1");
+        fixed.properties.set(BOX, "_single#/1", "{add:2,3}");
+        fixed.properties.set(BOX, "_clock#", "4");
+        for (int i = 1; i <= 4; i++) fixed.properties.set(BOX, "_clock#/" + i, "item" + i);
+        assertEquals("{add:2,3}|one|zero|negative", fixed.output(
+                "{select:8,_sparse}|{select:4,_sparse}|{select:0,_sparse}|{select:-3,_sparse}"));
+        assertEquals("{add:2,3}|", fixed.output("{select:1000,_single}|{select:1001,_single}"));
+        assertEquals("5|5|item4|item2", fixed.output(
+                "{rand:_single}|{timesub:10,0,_single}|{timesub:20,0,_clock}|{timesub:20,-20,_clock}"));
+        assertTrue(fixed.run("{rand:_missing}").aborted());
+        assertTrue(fixed.run("{timesub:0,0,_single}").aborted());
+        assertTrue(fixed.run("{timesub:10,0,_missing}").aborted());
+    }
+
+    @Test
+    public void timeConversionsUseServerZoneAndExplicitOffsets() {
+        ZoneId zone = ZoneId.of("America/Los_Angeles");
+        TestWorld winter = new TestWorld(Clock.fixed(Instant.parse("2024-01-15T20:05:06Z"), zone));
+        TestWorld summer = new TestWorld(Clock.fixed(Instant.parse("2024-07-15T20:05:06Z"), zone));
+        assertEquals("-28800|-25200", winter.output("{tzoffset}") + "|" + summer.output("{tzoffset}"));
+        assertEquals("12:05:06|01/15/24|14:05:06|01/14/24",
+                winter.output("{time}|{date}|{time:2}|{date:-20}"));
+        assertEquals("2024-01-15 12:05:06 PST|2024-07-15 13:05:06 PDT",
+                winter.output("{ftime:%Y-%m-%d %H:%M:%S %Z}") + "|"
+                        + summer.output("{ftime:%Y-%m-%d %H:%M:%S %Z}"));
+        assertEquals("21:05|1970-01-01 01:00|1970-01-01 05:30|1969-12-31 16:00",
+                winter.output("{ftime:%H:%M,3600}|{ftime:%Y-%m-%d %H:%M,3600,0}|"
+                        + "{ftime:%Y-%m-%d %H:%M,19800,0}|{ftime:%Y-%m-%d %H:%M,-28800,0}"));
+        assertEquals("1970-01-01 18:00|1969-12-31 06:00", winter.output(
+                "{ftime:%Y-%m-%d %H:%M,64800,0}|{ftime:%Y-%m-%d %H:%M,-64800,0}"));
+        assertEquals("Wed Dec 31 16:00:00 1969|28800|3155760000",
+                winter.output("{convsecs:0}|{convtime:00:00:00 01/01/70}|"
+                        + "{convtime:16:00:00 12/31/69}"));
+        assertEquals("1704067200", new TestWorld(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC))
+                .output("{convtime:00:00:00 01/01/24}"));
+        assertEquals("1710064799|1710066600|1730622600", winter.output(
+                "{convtime:01:59:59 03/10/24}|{convtime:02:30:00 03/10/24}|"
+                        + "{convtime:01:30:00 11/03/24}"));
+        assertEquals("1709380800", new TestWorld(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC))
+                .output("{convtime:12:00:00 02/31/24}"));
+        assertTrue(winter.run("{ftime:%Y,64801,0}").aborted());
+        assertTrue(winter.run("{ftime:%Y,-64801,0}").aborted());
+        assertTrue(winter.run("{ftime:%Y,4294967296,0}").aborted());
+        assertTrue(winter.run("{ftime:%Y,18446744073709551616,0}").aborted());
+        assertTrue(winter.run("{convsecs:9223372036854775807}").aborted());
+        assertTrue(winter.run("{convsecs:18446744073709551616}").aborted());
+        assertTrue(winter.run("{convtime:24:00:00 01/01/24}").aborted());
+        assertTrue(winter.run("{convtime:not a date}").aborted());
+    }
+
+    @Test
+    public void timeFormatsAndDurationsFollowTheDocumentedLegacyVocabulary() {
+        TestWorld fixed = new TestWorld(Clock.fixed(Instant.parse("2024-01-01T00:05:06Z"), ZoneOffset.UTC));
+        assertEquals("Mon Monday Jan January| 1 01  0 12 001|01/01/24 00:05:06|"
+                + "12:05:06 AM 00:05 00:05:06|00 1 01|% %q %",
+                fixed.output("{ftime:%a %A %b %B}|{ftime:%e %d %k %l %j}|{ftime:%c}|"
+                        + "{ftime:%r %R %T}|{ftime:%U %w %W}|{ftime:%% %q %}"));
+        assertEquals("Monday January  1, 2024|01/01/24 01/01/24 Jan|12 01 05 AM 06 24",
+                fixed.output("{ftime:%C}|{ftime:%D %x %h}|{ftime:%I %m %M %p %S %y}"));
+        assertEquals("00:00|01:01|9d 12:56|00:00",
+                fixed.output("{timestr:0}|{timestr:3661}|{timestr:824160}|{timestr:-1}"));
+        assertEquals("0s|59s|1m|1h|1d", fixed.output(
+                "{stimestr:0}|{stimestr:59}|{stimestr:60}|{stimestr:3600}|{stimestr:86400}"));
+        assertEquals("0 secs|1 sec|1 min, 1 sec|1 week, 2 days, 10 hours, 52 mins, 52 secs|-1 secs",
+                fixed.output("{ltimestr:0}|{ltimestr:1}|{ltimestr:61}|"
+                        + "{ltimestr:816772}|{ltimestr:-1}"));
+        assertTrue(fixed.run("{ftime:" + "%A".repeat(900) + "}").aborted());
     }
 
     @Test

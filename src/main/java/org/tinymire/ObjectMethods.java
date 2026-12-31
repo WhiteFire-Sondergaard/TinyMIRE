@@ -104,14 +104,36 @@ final class ObjectMethods {
                 } catch (SQLException e) {
                     throw new DatabaseFailure(e);
                 }
-            }, (operation, path, target) -> {
-                try {
-                    return coordinated(() -> {
-                        authorizeDescription(frame.requester(), frame.receiver(), frame, detail, remote, container);
-                        return properties.read(operation, path, target);
-                    });
-                } catch (SQLException e) {
-                    throw new DatabaseFailure(e);
+            }, new DescriptionMpi.Property() {
+                @Override
+                public String read(String operation, String path, String target) {
+                    return access(() -> properties.read(operation, path, target));
+                }
+
+                @Override
+                public int listCount(String path, String target) {
+                    return access(() -> properties.listCount(path, target));
+                }
+
+                @Override
+                public String listItem(String path, String target, int position) {
+                    return access(() -> properties.listItem(path, target, position));
+                }
+
+                @Override
+                public String listSelect(String path, String target, int position) {
+                    return access(() -> properties.listSelect(path, target, position));
+                }
+
+                private <T> T access(Checked<T> action) {
+                    try {
+                        return coordinated(() -> {
+                            authorizeDescription(frame.requester(), frame.receiver(), frame, detail, remote, container);
+                            return action.run();
+                        });
+                    } catch (SQLException e) {
+                        throw new DatabaseFailure(e);
+                    }
                 }
             }, start.environment()));
         } catch (DatabaseFailure e) {

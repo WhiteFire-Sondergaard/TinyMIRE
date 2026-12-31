@@ -1233,10 +1233,11 @@ public class DatabaseWorldIntegrationTest {
         execute(admin, """
                 UPDATE object_properties SET prop_text=
                   '{commas:{mklist:coat,hat}, and ,item,{toupper:{&item}}}|'
-                  || '{fold:a,b,{mklist:1,2,3},{add:{&a},{&b}}}|{smatch:cat,c?t}'
+                  || '{fold:a,b,{mklist:1,2,3},{add:{&a},{&b}}}|{smatch:cat,c?t}|'
+                  || '{ftime:%%Y,0,0}|{ltimestr:61}'
                 WHERE object_id='%s' AND lower(prop_path)='/_/de'
                 """.formatted(room));
-        assertEquals("COAT and HAT|6|1", world.look(actor()).description());
+        assertEquals("COAT and HAT|6|1|1970|1 min, 1 sec", world.look(actor()).description());
     }
 
     @Test
@@ -1385,6 +1386,58 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
+    public void descriptionSelectsLegacyAndNativePropertyListEntries() throws Exception {
+        loadFixture();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ('%s', '/_sparse#/0', 'STRING', 'zero'),
+                    ('%s', '/_sparse#/-3', 'STRING', 'negative'),
+                    ('%s', '/_sparse#/1', 'STRING', 'one'),
+                    ('%s', '/_sparse/5', 'STRING', '{add:2,3}'),
+                    ('%s', '/_native#/0', 'STRING', 'not an array element'),
+                    ('%s', '/_native#/-1', 'STRING', 'not an array element'),
+                    ('%s', '/_single#', 'STRING', '1'),
+                    ('%s', '/_single#/1', 'STRING', '{add:2,3}');
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
+                    VALUES ('%s', '/_native', 'ARRAY',
+                        jsonb_build_array('first' || chr(13) || 'line', '', '{add:2,3}', 'last'));
+                UPDATE object_properties SET prop_text=
+                    '{select:8,_sparse}|{select:0,_sparse}|{select:-3,_sparse}|'
+                    || '{select:1,_native}|{select:2,_native}|{select:3,_native}|'
+                    || '{select:20,_native}|{select:0,_native}|{select:-1,_native}|'
+                    || '{rand:_single}|{timesub:1,0,_single,this}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room, room, room, room, room, room, room, room, room, room));
+        assertEquals("{add:2,3}|zero|negative|first\rline|first\rline|{add:2,3}|last|||5|5",
+                world.look(actor()).description());
+        execute(admin, "UPDATE object_properties SET prop_text='{select:1003,_native}|{select:1004,_native}'"
+                + " WHERE object_id='" + room + "' AND lower(prop_path)='/_/de'");
+        assertEquals("last|", world.look(actor()).description());
+
+        execute(admin, """
+                UPDATE object_properties SET prop_text='{store:bad,_x}'
+                    WHERE object_id='%s' AND prop_path='/_single#/1';
+                UPDATE object_properties SET prop_text='{select:1,_single}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room, room));
+        assertEquals("{store:bad,_x}", world.look(actor()).description());
+        execute(admin, "UPDATE object_properties SET prop_text='{rand:_single}' WHERE object_id='"
+                + room + "' AND lower(prop_path)='/_/de'");
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(actor()))
+                .getMessage().contains("unavailable"));
+
+        execute(admin, """
+                UPDATE object_properties SET prop_json='[]'::jsonb
+                    WHERE object_id='%s' AND prop_path='/_native';
+                UPDATE object_properties SET prop_text='{rand:_native}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room, room));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(actor()))
+                .getMessage().contains("Failed list read"));
+    }
+
+    @Test
     public void descriptionPropertyReadsUseMatchingInheritanceAndNonWizardAuthority() throws Exception {
         loadFixture();
         UUID room = objectId("Start/Limbo");
@@ -1479,11 +1532,12 @@ public class DatabaseWorldIntegrationTest {
                 UPDATE objects SET owner_id='%s' WHERE id='%s';
                 INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
                     ('%s', '/_ownedlist/1', 'STRING', 'own'),
-                    ((SELECT id FROM objects WHERE dbref=0), '/_other', 'STRING', 'private');
-                UPDATE object_properties SET prop_text='{list:_ownedlist}|{prop:_other}|{prop:_missing}'
+                    ((SELECT id FROM objects WHERE dbref=0), '/_other', 'STRING', 'private'),
+                    ((SELECT id FROM objects WHERE dbref=0), '/_otherlist#/1', 'STRING', 'private');
+                UPDATE object_properties SET prop_text='{list:_ownedlist}|{prop:_other}|{prop:_missing}|{select:1,_otherlist}'
                     WHERE object_id='%s' AND lower(prop_path)='/_/de'
                 """.formatted(explorer, room, room, room));
-        assertEquals("own||", world.look(explorer).description());
+        assertEquals("own|||", world.look(explorer).description());
     }
 
     @Test
@@ -1519,6 +1573,9 @@ public class DatabaseWorldIntegrationTest {
                 WHERE object_id='%s' AND lower(prop_path)='/_/de'
                 """.formatted(room, room));
         assertEquals("x\r".repeat(511) + "x", world.look(explorer).description());
+        execute(admin, "UPDATE object_properties SET prop_text='{select:512,native}|{rand:native}|"
+                + "{timesub:1,0,native}' WHERE object_id='" + room + "' AND lower(prop_path)='/_/de'");
+        assertEquals("x|x|x", world.look(explorer).description());
         execute(admin, """
                 UPDATE object_properties SET prop_json=(SELECT jsonb_agg('x'::text) FROM generate_series(1, 513))
                 WHERE object_id='%s' AND prop_path='/native'
