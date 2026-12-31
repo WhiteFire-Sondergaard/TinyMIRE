@@ -8,7 +8,11 @@ import java.util.Optional;
 import java.util.UUID;
 
 interface World {
-    record Look(String name, ObjectType type, String description, List<String> contents) { }
+    record Look(String name, ObjectType type, String description, List<String> contents, boolean detail) {
+        Look(String name, ObjectType type, String description, List<String> contents) {
+            this(name, type, description, contents, false);
+        }
+    }
     record RoomAudience(UUID room, String speaker, List<UUID> recipients) { }
     record HomeMove(RoomAudience departure, RoomAudience arrival) { }
     enum ScriptLanguage { JS, LUA, MUF, MPI }

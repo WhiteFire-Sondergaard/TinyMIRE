@@ -11,9 +11,10 @@ this table when the registry, function bodies or description allowlist change.
 The columns distinguish two different execution paths:
 
 - **Description** is the live, restricted MPI evaluator used by `look` for
-  a local receiver's `/_/de`. `Yes` means the name is permitted; `Partial`
-  highlights important restrictions or differences; `No` means it is not
-  available in that evaluator. Permission checks and errors still apply.
+  a local receiver's `/_/de` or a current-room detail. `Yes` means the name
+  is permitted; `Partial` highlights important restrictions or differences;
+  `No` means it is not available in that evaluator. Permission checks and
+  errors still apply.
 - **Interpreter** indicates whether the standalone Java `MpiEngine` has a
   registered function body. `Yes` does **not** mean it is wired to the live
   world: world operations depend on a supplied `MpiWorld`, and the repository's

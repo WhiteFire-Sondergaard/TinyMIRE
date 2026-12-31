@@ -121,6 +121,7 @@ To select a different persona, disconnect and reconnect.
 ```text
 look
 look [at] <local-object>
+look [at] <room-detail>
 look here
 look me
 lookat <local-object>
@@ -139,6 +140,25 @@ the target to be local. An exit attached to a nearby object, an inherited
 environment exit, and an object inside another container are not local targets
 for this command. Ambiguous names are reported rather than choosing a match.
 
+When no object matches, `look` searches details on the current room. For
+example, a room controller can create a detail with two names:
+
+```text
+@set here=/_details/blue window;glass:A stained glass window.
+look glass
+```
+
+Detail names and aliases are case-insensitive; partial names match the
+beginning of an alias or a word after a space. An object match takes
+precedence, including an ambiguous object match. Detail namespaces are
+searched in order: exact `/_thing/<name>`, then `/_details/<aliases>`,
+then `/_look/t-<aliases>`. In each alias namespace, exact matches beat
+partial matches; multiple properties at the winning level are ambiguous.
+A higher-priority namespace takes precedence even if its match is partial.
+Only direct entries are details; slashes in detail names and reference,
+registration, or `*player` syntax do not select a detail. A detail displays
+its description without the room name or contents.
+
 The room display contains its name, description, and visible contents.
 Ordinary objects show their description without a name prefix; if no
 description is present, they show `You see nothing special.` An explicitly
@@ -151,11 +171,12 @@ Connection and movement use the same room presentation.
 
 The internal
 [`describe` method](objectmethods.md#implemented-first-slice-local-describe)
-checks the local request and evaluates the `STRING` property `/_/de` using restricted
-MPI. This does not grant direct property access. A missing description is
-omitted by the method; a non-`STRING` description or MPI failure is an error.
-General MPI world operations and scripts are not executed. Details, looking
-inside remote containers, and look events are not implemented.
+checks the local request and evaluates the `STRING` property `/_/de`, or the
+matched room detail, using restricted MPI. This does not grant direct property
+access. A missing description is omitted by the method; a non-`STRING`
+description or MPI failure is an error. Empty detail strings display as empty
+text. General MPI world operations and scripts are not executed. Details on
+other objects, looking inside containers, and look events are not implemented.
 
 ## `home`
 
@@ -578,7 +599,8 @@ same as `@set`. Text after `=` is preserved, including spaces, colons, and
 additional equals signs. An empty message deletes the property and its
 descendants; `^42` stores an integer, just as with `@set`.
 Only descriptions are currently displayed; the other messages are stored
-but not evaluated during movement. MPI and scripts are not evaluated.
+but not evaluated during movement. Descriptions use restricted MPI, not
+scripts.
 
 Descriptions use `/_/de`, not the former `/_/desc`. Existing disposable
 worlds must move descriptions to the corrected property explicitly; there is

@@ -723,7 +723,7 @@ final class MudServer implements Closeable {
     private void showLook(Player player, String target) throws IOException {
         try {
             World.Look result = world.look(player.actor, target);
-            if (result.type() == World.ObjectType.ROOM) player.sendLine(safeText(result.name()));
+            if (result.type() == World.ObjectType.ROOM && !result.detail()) player.sendLine(safeText(result.name()));
             if (result.description() != null) {
                 for (String line : result.description().split("\\r\\n|\\r|\\n", -1)) {
                     player.sendLine(safeText(line));

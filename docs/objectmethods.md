@@ -151,7 +151,10 @@ service, not automatically to a formatting method.
 `STRING` property `/_/de` and visible contents. The internal built-in
 `ObjectMethods.describe(requester, receiver)` checks the current `look`
 policy rather than granting direct property access, then evaluates the
-description with restricted MPI. A missing description has no method result;
+description with restricted MPI. For a selected current-room detail, the
+internal detail variant evaluates the matched direct property from an approved
+detail namespace under the room's authority and the same checks. A missing
+ordinary description has no method result;
 the command supplies a fallback for non-rooms. A non-`STRING` description
 is an error.
 See [built-in commands](builtin-commands.md#look),
@@ -159,9 +162,10 @@ See [built-in commands](builtin-commands.md#look),
 [design](design.md#descriptions-and-mpi-migration).
 
 The server-defined `describe` contract has no explicit arguments beyond the
-requester and receiver UUIDs. Its Java result is `Optional<String>`; it has no
-response stream or guest-language return convention yet. The call proceeds as
-follows:
+requester and receiver UUIDs. Its Java result is `Optional<String>`; the
+internal detail variant also takes the selected property path and requires
+the current room. Neither has a response stream or guest-language return
+convention yet. The call proceeds as follows:
 
 1. `look` selects the current room, requester, or an object directly in the
    room or carried by the requester, and submits the server-identified
@@ -180,7 +184,8 @@ follows:
    permissions, and the receiver's ownership generation before returning.
    In-game changes coordinate with those checks. A transfer away and back
    still invalidates the call.
-4. `look` rechecks its receiver and renders the result with visible contents.
+4. `look` rechecks its receiver and renders the result with visible contents,
+   or just the description for a detail.
    Missing means no method result, and an empty string remains present.
    Errors and limit failures discard buffered output and do not fall back to
    raw text.

@@ -425,7 +425,9 @@ public class DatabaseWorldIntegrationTest {
                 VALUES ('%s', '/_shared', 'STRING', 'remote');
                 UPDATE object_properties SET prop_text='{prop:_shared}'
                 WHERE object_id='%s' AND lower(prop_path)='/_/de';
-                """.formatted(explorer, garden, garden, explorer, room, garden));
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                VALUES ('%s', '/_details/gate', 'STRING', '{prop:_shared}');
+                """.formatted(explorer, garden, garden, explorer, room, garden, garden));
         UUID script = publishJavaScript("SharedEnvprop", explorer, wizard, "").frame().revision().script();
         world.saveScript(explorer, script, World.ScriptLanguage.LUA, """
                 local value=world:object('%s'):prop_env('/_shared')
@@ -439,10 +441,12 @@ public class DatabaseWorldIntegrationTest {
         LuaRuntime runtime = new LuaRuntime(enabled, new ScriptExecutionCoordinator(config), Path.of(library));
         assertEquals("missing\n", runtime.execute(context).standard());
         assertEquals("", world.look(explorer).description());
+        assertEquals("", world.look(explorer, "gate").description());
         world.capabilityCommand(wizard, "gatecreate", "envprop",
                 "source site * object:#" + dbref(room) + " exact /_shared allow");
         assertEquals("remote\n", runtime.execute(context).standard());
         assertEquals("remote", world.look(explorer).description());
+        assertEquals("remote", world.look(explorer, "gate").description());
         assertThrows(ScriptPermissionException.class,
                 () -> enabled.readScriptProperty(context, room, "/_shared"));
 
@@ -451,6 +455,7 @@ public class DatabaseWorldIntegrationTest {
                         + " exact /_shared deny");
         assertEquals("remote\n", runtime.execute(context).standard());
         assertEquals("", world.look(explorer).description());
+        assertEquals("", world.look(explorer, "gate").description());
         world.capabilityCommand(wizard, "gatecreate", "envprop",
                 "accept site object:#" + dbref(garden) + " object:#" + dbref(room)
                         + " exact /_shared mandatory_allow");
@@ -630,6 +635,134 @@ public class DatabaseWorldIntegrationTest {
         assertTrue(world.look(explorer).contents().isEmpty());
         assertEquals("Lantern case", world.look(explorer, "Lantern case").name());
         assertFalse(world.look(wizard).contents().isEmpty());
+    }
+
+    @Test
+    public void localLookMatchesRoomDetailsAndResolvesAmbiguity() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                  ('%1$s', '/_thing/old', 'STRING', 'legacy first'),
+                  ('%1$s', '/_details/old', 'STRING', 'modern second'),
+                  ('%1$s', '/_details/Stained Glass;Window', 'STRING', 'A {add:1,2} pane.'),
+                  ('%1$s', '/_details/window box;box', 'STRING', 'box'),
+                  ('%1$s', '/_details/blue door;portal', 'STRING', 'door'),
+                  ('%1$s', '/_details/red door;PORTAL', 'STRING', 'other door'),
+                  ('%1$s', '/_details/archway', 'STRING', 'modern partial'),
+                  ('%1$s', '/_details/repeated;repeated', 'STRING', 'one detail'),
+                  ('%1$s', '/_details/mir', 'STRING', 'shadowed by objects'),
+                  ('%1$s', '/_look/t-arch', 'STRING', 'legacy exact'),
+                  ('%1$s', '/_look/t-mural;painting', 'STRING', 'a mural'),
+                  ('%1$s', '/_details/nested/secret', 'STRING', 'not a detail'),
+                  ('%1$s', '/@secret', 'STRING', 'private');
+                INSERT INTO objects (dbref, object_type, name, owner_id, location_id) VALUES
+                  (60, 'THING', 'Mirror one', '%2$s', '%1$s'),
+                  (61, 'THING', 'Mirror two', '%2$s', '%1$s');
+                INSERT INTO things (object_id, home_id)
+                SELECT id, '%1$s' FROM objects WHERE dbref IN (60, 61);
+                """.formatted(room, explorer));
+
+        assertEquals("legacy first", world.look(explorer, "OLD").description());
+        assertEquals("A 3 pane.", world.look(explorer, "wInDoW").description());
+        assertEquals("A 3 pane.", world.look(explorer, "GLAS").description());
+        assertEquals("modern partial", world.look(explorer, "arch").description());
+        assertEquals("a mural", world.look(explorer, "PAINT").description());
+        assertEquals("one detail", world.look(explorer, "repeated").description());
+        World.Look detail = world.look(explorer, "window");
+        assertTrue(detail.detail());
+        assertTrue(detail.contents().isEmpty());
+        for (String ambiguous : List.of("portal", "door", "win", "mir")) {
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer, ambiguous))
+                    .getMessage().contains("which one"));
+        }
+        for (String missing : List.of("secret", "/@secret", "/_details/window", "nested/secret", "not present")) {
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer, missing))
+                    .getMessage().contains("don't see"));
+        }
+        assertFalse(new DatabaseAuthorization().allowsProperty(admin, explorer, room,
+                "/_details/Stained Glass;Window", "read_property"));
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> new ObjectMethods(admin, new DatabaseAuthorization()).describeDetail(explorer, room, "/@secret"))
+                .getMessage().contains("Invalid detail path"));
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> new ObjectMethods(admin, new DatabaseAuthorization())
+                        .describeDetail(explorer, room, "/_details/nested/secret"))
+                .getMessage().contains("Invalid detail path"));
+    }
+
+    @Test
+    public void localDetailsUseObjectPrecedenceAndDescriptionPolicy() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                  ('%1$s', '/_details/Wizard', 'STRING', 'not the object'),
+                  ('%1$s', '/_details/fault', 'STRING', '{prop!:/@secret,this}'),
+                  ('%1$s', '/_details/empty', 'STRING', ''),
+                  ('%1$s', '/@secret', 'STRING', 'private');
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_integer)
+                VALUES ('%1$s', '/_details/wrongtype', 'INTEGER', 42);
+                """.formatted(room));
+        assertFalse(world.look(explorer, "Wizard").detail());
+        assertEquals("", world.look(explorer, "empty").description());
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(explorer, "fault"))
+                .getMessage().contains("access denied"));
+        assertTrue(assertThrows(SQLException.class, () -> world.look(explorer, "wrongtype"))
+                .getMessage().contains("STRING"));
+        WorldAuthorization denied = (requester, receiver, action) -> !action.equals("look");
+        assertTrue(assertThrows(SQLException.class,
+                () -> new DatabaseWorld(database, denied).look(explorer, "empty"))
+                .getMessage().contains("Policy denied"));
+    }
+
+    @Test
+    public void localDetailRechecksRoomBeforeReturning() throws Exception {
+        loadFixture();
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        UUID garden = objectId("Garden");
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                VALUES ('%s', '/_details/window', 'STRING', '{name:this}');
+                """.formatted(room));
+        DatabaseAuthorization delegate = new DatabaseAuthorization();
+        AtomicInteger checks = new AtomicInteger();
+        WorldAuthorization moving = new WorldAuthorization() {
+            @Override
+            public boolean allows(UUID actor, UUID target, String action) {
+                return delegate.allows(actor, target, action);
+            }
+
+            @Override
+            public boolean allows(Connection connection, UUID actor, UUID target, String action) throws SQLException {
+                if (action.equals("look") && checks.incrementAndGet() == 4) {
+                    try (PreparedStatement update = connection.prepareStatement(
+                            "UPDATE objects SET location_id=? WHERE id=?")) {
+                        update.setObject(1, garden);
+                        update.setObject(2, actor);
+                        update.executeUpdate();
+                    }
+                }
+                return delegate.allows(connection, actor, target, action);
+            }
+
+            @Override
+            public boolean hasCapability(Connection connection, UUID principal, String capability, UUID target)
+                    throws SQLException {
+                return delegate.hasCapability(connection, principal, capability, target);
+            }
+
+            @Override
+            public WorldAuthorization forScript(boolean wizardAuthority) {
+                return delegate.forScript(wizardAuthority);
+            }
+        };
+        assertTrue(assertThrows(SQLException.class,
+                () -> new DatabaseWorld(database, moving).look(explorer, "window"))
+                .getMessage().contains("local receiver"));
     }
 
     @Test
@@ -6110,6 +6243,10 @@ public class DatabaseWorldIntegrationTest {
             assertTrue(rows.next());
             roomId = rows.getString(1);
         }
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                VALUES ('%s', '/_details/Blue Glass;Window', 'STRING', 'A {add:1,2} pane.');
+                """.formatted(roomId));
         ServerConfig config = new ServerConfig(List.of(
                 new ServerConfig.ListenerConfig("local", "127.0.0.1", 0, null)), 3);
         MudServer server = new MudServer(config, world);
@@ -6142,6 +6279,10 @@ public class DatabaseWorldIntegrationTest {
                 assertTrue(command(client, "lookat").startsWith("Start/Limbo\r\n"));
                 assertTrue(command(client, "look me").startsWith("You see nothing special.\r\n"));
                 assertTrue(command(client, "read north").startsWith("You see nothing special.\r\n"));
+                String detail = command(client, "look wINdow");
+                assertTrue(detail.startsWith("A 3 pane.\r\n"));
+                assertFalse(detail.contains("Start/Limbo"));
+                assertFalse(detail.contains("Contents:"));
                 assertTrue(command(client, "look #0").contains("I don't see that here."));
                 assertTrue(command(other, "connect Explorer ignored").contains("Start/Limbo"));
                 assertTrue(command(wizard, "connect Wizard ignored").contains("Start/Limbo"));

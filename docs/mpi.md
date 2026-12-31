@@ -20,8 +20,9 @@ The upstream MIT notice is preserved in
 The `org.tinymire.mpi` package includes the parser, function registry, common
 legacy functions, request/result types, dbref-facing interfaces, and an
 in-memory legacy emulator for tests. A separate restricted invocation evaluates
-local-receiver `/_/de` with internal functions, buffered `{print}`, `me`/`this`
-identity access, and authorized read-only property access. It does not use
+local-receiver `/_/de` and current-room details with internal functions,
+buffered `{print}`, `me`/`this` identity access, and authorized read-only
+property access. It does not use
 the emulator's world or permissions. See
 [local describe](objectmethods.md#implemented-first-slice-local-describe) for
 the allowlist and limits. General MPI world adapters are not implemented.

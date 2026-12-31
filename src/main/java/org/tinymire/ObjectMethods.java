@@ -39,9 +39,33 @@ final class ObjectMethods {
     }
 
     Optional<String> describe(UUID requester, UUID receiver) throws SQLException {
+        return describe(requester, receiver, "/_/de");
+    }
+
+    String describeDetail(UUID requester, UUID receiver, String path) throws SQLException {
+        if (!DetailLookup.approvedPath(path)) throw new IllegalArgumentException("Invalid detail path.");
+        coordinated(() -> {
+            authorize(requester, receiver, null);
+            try (PreparedStatement query = connection.prepareStatement("""
+                    SELECT 1 FROM objects actor JOIN objects room ON room.id=actor.location_id
+                    WHERE actor.id=? AND room.id=? AND room.object_type='ROOM'
+                    """)) {
+                query.setObject(1, requester);
+                query.setObject(2, receiver);
+                try (ResultSet rows = query.executeQuery()) {
+                    if (!rows.next()) throw new IllegalArgumentException("Detail requires the current room.");
+                }
+            }
+            return null;
+        });
+        return describe(requester, receiver, path)
+                .orElseThrow(() -> new IllegalArgumentException("Detail is no longer available."));
+    }
+
+    private Optional<String> describe(UUID requester, UUID receiver, String sourcePath) throws SQLException {
         Start start = coordinated(() -> {
             Frame frame = authorize(requester, receiver, null);
-            return new Start(frame, staticDescription(receiver));
+            return new Start(frame, staticDescription(receiver, sourcePath));
         });
         Frame frame = start.frame();
         NameUse nameUse = new NameUse();
@@ -185,12 +209,13 @@ final class ObjectMethods {
         }
     }
 
-    private Optional<String> staticDescription(UUID receiver) throws SQLException {
+    private Optional<String> staticDescription(UUID receiver, String path) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT prop_type, prop_text FROM object_properties
-                WHERE object_id=? AND lower(prop_path)='/_/de'
+                WHERE object_id=? AND lower(prop_path)=lower(?)
                 """)) {
             query.setObject(1, receiver);
+            query.setString(2, path);
             try (ResultSet rows = query.executeQuery()) {
                 if (!rows.next()) return Optional.empty();
                 if (!rows.getString(1).equals("STRING")) {

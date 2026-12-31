@@ -1,7 +1,8 @@
 # Look command: legacy behavior and implementation slices
 
-**Status:** Legacy source study and implementation plan. Slice 1 is implemented;
-later slices remain proposals, not a settled security or event API. Slices are reviewable increments, not a
+**Status:** Legacy source study and implementation plan. Slices 1 and 2
+(local room details) are implemented; later slices remain proposals, not a
+settled security or event API. Slices are reviewable increments, not a
 commitment to reproduce every legacy detail.
 
 ## Evidence and scope
@@ -323,20 +324,21 @@ claim dependencies are implemented before they exist.
   ordinary-object name behavior differs as above; missing, denied, ambiguous,
   hidden, empty-contents, and visible-contents cases are tested.
 
-### Slice 2: Details
+### Slice 2: Details (local rooms implemented)
 
-- Support local room details, then details on explicit containers when
-  container syntax is available. Preserve `_details/` aliases and useful
-  partial matching; investigate `_thing/` and `_look/t-` compatibility and
-  precedence for migration. Match detail names and aliases case-insensitively
-  for exact and partial matches, including word-boundary matches. Define
-  collision and ambiguity handling with fixtures.
-- Resolve only approved detail namespaces, not arbitrary `[.@]*` paths.
-  Describe a detail as receiver-owned behavior with explicit call and
-  evaluation policy; selecting a detail must not expose unrelated properties.
-- Acceptance: object-versus-detail precedence; mixed-case exact, alias, and
-  partial matches; ambiguous partials; missing details; protected-property
-  probes; and evaluation errors.
+- Local room details use exact `_thing/`, then `_details/`, then `_look/t-`
+  precedence. The latter two support semicolon-separated aliases and
+  case-insensitive exact, alias-prefix, and space-delimited word-prefix
+  matches. Exact matches beat partial matches within each namespace;
+  multiple matching properties at the winning level are ambiguous. Object
+  matches and object ambiguity take precedence over details.
+- Only direct entries in those namespaces are eligible, not arbitrary
+  `[.@]*` paths. The room's existing `describe` authority, restricted MPI,
+  permissions, and rechecks apply; displaying a detail does not grant direct
+  property access. Rendering omits the room name and contents.
+- Details on explicit containers remain for the container syntax in slice 3.
+- Tests cover precedence, mixed-case and ambiguous matches, protected paths,
+  evaluation and policy failures, gate use, and room rechecks.
 
 ### Slice 3: Containers and remote descriptions
 
