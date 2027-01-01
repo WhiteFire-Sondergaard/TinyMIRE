@@ -37,6 +37,7 @@ final class DescriptionProperties {
     private final UUID receiver;
     private final Set<Read> reads = new LinkedHashSet<>();
     private final Set<Read> executions = new LinkedHashSet<>();
+    private final Set<Read> macros = new LinkedHashSet<>();
     private UUID executionTarget;
     private int probeCount;
 
@@ -236,11 +237,67 @@ final class DescriptionProperties {
                 throw new IllegalArgumentException("Description property execution permission was revoked.");
             }
         }
+        for (Read macro : macros) {
+            if (!ExecutionPropertyGate.allows(connection, ExecutionPropertyGate.Policy.MACRO,
+                    principal, receiver, macro.object(), macro.path())) {
+                throw new IllegalArgumentException("Description macro execution permission was revoked.");
+            }
+        }
     }
 
     UUID executionTarget() { return executionTarget; }
 
     void executionTarget(UUID target) { executionTarget = target; }
+
+    Optional<String> findMacro(String name) throws SQLException {
+        String path = PropertyCommand.path("_msgmacs/" + name);
+        if (!path.startsWith("/_msgmacs/")) return Optional.empty();
+        UUID owner;
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT CASE WHEN object_type='PERSONA' THEN id ELSE owner_id END"
+                + " FROM objects WHERE id=? AND object_type <> 'USER'")) {
+            query.setObject(1, executionTarget);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) throw new SQLException("MPI macro lookup target is unavailable.");
+                owner = rows.getObject(1, UUID.class);
+                if (owner == null) throw new SQLException("MPI macro lookup owner is unavailable.");
+            }
+        }
+        Set<UUID> visited = new HashSet<>();
+        Optional<String> result = macroCandidate(owner, path, visited);
+        if (result.isPresent()) return result;
+        Set<UUID> ancestors = new HashSet<>();
+        for (UUID current = executionTarget; current != null;) {
+            if (!ancestors.add(current) || ancestors.size() > MAX_ANCESTORS) {
+                throw new IllegalArgumentException("MPI macro inheritance limit or cycle.");
+            }
+            result = macroCandidate(current, path, visited);
+            if (result.isPresent()) return result;
+            current = location(current);
+        }
+        try (PreparedStatement query = connection.prepareStatement("SELECT global_room_id FROM world_settings");
+                ResultSet rows = query.executeQuery()) {
+            if (!rows.next()) throw new SQLException("Global environment is not configured.");
+            UUID global = rows.getObject(1, UUID.class);
+            if (global == null) throw new SQLException("Global environment is not configured.");
+            return macroCandidate(global, path, visited);
+        }
+    }
+
+    private Optional<String> macroCandidate(UUID object, String path, Set<UUID> visited) throws SQLException {
+        if (!visited.add(object)) return Optional.empty();
+        probe();
+        if (!ExecutionPropertyGate.allows(connection, ExecutionPropertyGate.Policy.MACRO,
+                principal, receiver, object, path)) return Optional.empty();
+        Optional<Value> value = fetch(object, path);
+        if (value.isEmpty()) return Optional.empty();
+        Value selected = value.get();
+        if ((selected.type() == PropertyCommand.Type.INTEGER && selected.text().equals("0"))
+                || (selected.type() == PropertyCommand.Type.FLOAT && Double.parseDouble(selected.text()) == 0.0)
+                || selected.text().isEmpty()) return Optional.empty();
+        macros.add(new Read(object, path, true));
+        return Optional.of(selected.text());
+    }
 
     private UUID target(String selector) throws SQLException {
         String name = selector.strip();

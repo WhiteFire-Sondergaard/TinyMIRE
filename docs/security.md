@@ -535,7 +535,7 @@ Lua envprop and inherited MPI description reads use a separate shared
 source-eligibility and consumer-acceptance gate, not ordinary direct
 property-read authority. See [policy gates](policy-gates.md) for their
 management, audit, and precedence. Description property execution enforces
-the separate `mpi.property` gate; property macro execution is not implemented.
+`mpi.property`; property macro lookup enforces the separate `mpi.macro` gate.
 
 Store principal and object-scope references using stable object UUIDs, not
 reusable dbrefs. Recycling a referenced object must never transfer a grant to

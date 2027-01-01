@@ -116,6 +116,11 @@ final class ObjectMethods {
                 }
 
                 @Override
+                public Optional<String> findMacro(String name) {
+                    return access(() -> properties.findMacro(name));
+                }
+
+                @Override
                 public DescriptionMpi.ListSource openList(String path, String target) {
                     DescriptionProperties.ListSource source = access(() -> properties.resolveList(path, target));
                     return new DescriptionMpi.ListSource() {

@@ -452,7 +452,7 @@ final class Invocation {
                 return Optional.of(function.body());
             }
         }
-        if (descriptionIdentity != null) return Optional.empty();
+        if (descriptionIdentity != null) return descriptionProperty.findMacro(name);
         String property = "_msgmacs/" + name;
         for (int holder : List.of(objects().owner(ctx.trigger()), ctx.trigger(), 0)) {
             if (objects().exists(holder)) {

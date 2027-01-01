@@ -1517,6 +1517,158 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
+    public void descriptionMacrosUsePrecedenceRawArgumentsAndTypedValues() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID room = objectId("Start/Limbo");
+        UUID global = objectId("Global Environment");
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ('%s', '/_msgmacs/greet', 'STRING', 'Owner {:1} {:1}'),
+                    ('%s', '/_msgmacs/greet', 'STRING', 'room'),
+                    ('%s', '/_msgmacs/fallback', 'STRING', 'global'),
+                    ('%s', '/_msgmacs/num', 'STRING', 'fallback'),
+                    ('%s', '/_msgmacs/arr', 'STRING', 'fallback');
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_integer) VALUES
+                    ('%s', '/_msgmacs/num', 'INTEGER', 0);
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_boolean) VALUES
+                    ('%s', '/_msgmacs/bool', 'BOOLEAN', false);
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json) VALUES
+                    ('%s', '/_msgmacs/arr', 'ARRAY', '["", ""]');
+                UPDATE object_properties SET prop_text=
+                    '{greet:{print:P}{add:2,3}}|{fallback}|{num}|{bool}|{arr}|'
+                    || '{func:greet,x,local {&x}}{greet:ok}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(wizard, room, global, room, room, wizard, wizard, wizard, room));
+        assertEquals("PPOwner 5 5|global|fallback|0|\r|local ok", world.look(actor()).description());
+
+        execute(admin, """
+                UPDATE object_properties SET prop_json='[null]'::jsonb
+                    WHERE object_id='%s' AND prop_path='/_msgmacs/arr';
+                UPDATE object_properties SET prop_text='{arr}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(wizard, room));
+        assertThrows(IllegalArgumentException.class, () -> world.look(actor()));
+
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_float)
+                    VALUES ('%s', '/_msgmacs/float', 'FLOAT', 0);
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ('%s', '/_msgmacs/float', 'STRING', 'nonzero fallback'),
+                    ('%s', '/_msgmacs/mut', 'STRING', '{store:after,_msgmacs/mut}{print:before}');
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_reference_id)
+                    VALUES ('%s', '/_msgmacs/refval', 'REFERENCE', '%s');
+                UPDATE object_properties SET prop_text='{float}|{refval}|{mut}{mut}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(wizard, room, room, wizard, global, room));
+        assertEquals("beforenonzero fallback|#" + dbref(global) + "|afterafter", world.look(actor()).description());
+    }
+
+    @Test
+    public void descriptionMacrosUseSeparateGatesAndRetainConsumerAuthority() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        String source = "#" + dbref(explorer);
+        String consumer = "#" + dbref(room);
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ('%s', '/_msgmacs/choice', 'STRING', 'outer'),
+                    ('%s', '/_msgmacs/choice', 'STRING', 'outer'),
+                    ('%s', '/_msgmacs/choice', 'STRING', 'nested'),
+                    ('%s', '/code', 'STRING', '{choice}'),
+                    ('%s', '/_msgmacs/write', 'STRING', '{store:x,secret}');
+                UPDATE object_properties SET prop_text='{choice}|{exec!:code,%s}|{choice}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(wizard, room, explorer, explorer, explorer, source, room));
+        world.capabilityCommand(wizard, "gatecreate", "mpi.property", "publish site * * exact /code allow");
+        world.capabilityCommand(explorer, "gatecreate", "mpi.property",
+                "source source * object:me exact /code allow");
+        world.capabilityCommand(wizard, "gatecreate", "mpi.property",
+                "accept consumer object:" + consumer + " object:" + source + " exact /code allow");
+        assertEquals("outer|outer|outer", world.look(explorer).description());
+
+        world.capabilityCommand(wizard, "gatecreate", "mpi.macro", "publish site * * tree /_msgmacs allow");
+        String sourceGrant = world.capabilityCommand(explorer, "gatecreate", "mpi.macro",
+                "source source * object:me tree /_msgmacs allow").getFirst().split(" ")[3];
+        assertEquals("outer|outer|outer", world.look(explorer).description());
+        world.capabilityCommand(wizard, "gatecreate", "mpi.macro",
+                "accept consumer object:" + consumer + " object:" + source + " tree /_msgmacs allow");
+        assertEquals("outer|nested|outer", world.look(explorer).description());
+        execute(admin, """
+                UPDATE object_properties SET prop_text='{prop:_msgmacs/choice,%s}|{exec!:code,%s}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(source, source, room));
+        assertEquals("outer|nested", world.look(explorer).description());
+        execute(admin, """
+                UPDATE object_properties SET prop_text='{choice}|{exec!:code,%s}|{choice}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(source, room));
+
+        String denied = world.capabilityCommand(wizard, "gatecreate", "mpi.macro",
+                "accept consumer object:" + consumer + " object:" + source + " exact /_msgmacs/choice deny")
+                .getFirst().split(" ")[3];
+        assertEquals("outer|outer|outer", world.look(explorer).description());
+        world.capabilityCommand(wizard, "gaterevoke", denied, "");
+
+        execute(admin, """
+                UPDATE object_properties SET prop_text='{write}'
+                    WHERE object_id='%s' AND prop_path='/code'
+                """.formatted(explorer));
+        assertThrows(IllegalArgumentException.class, () -> world.look(explorer));
+        try (PreparedStatement query = admin.prepareStatement(
+                "SELECT count(*) FROM object_properties WHERE object_id=? AND prop_path='/secret'")) {
+            query.setObject(1, explorer);
+            try (ResultSet rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                assertEquals(0, rows.getInt(1));
+            }
+        }
+
+        DescriptionProperties properties = new DescriptionProperties(admin, new DatabaseAuthorization(),
+                wizard, explorer, room);
+        properties.executionTarget(explorer);
+        assertEquals("nested", properties.findMacro("choice").orElseThrow());
+        String siteGrant = world.capabilityCommand(wizard, "gatecreate", "mpi.macro",
+                "source site * object:" + source + " exact /_msgmacs/choice allow")
+                .getFirst().split(" ")[3];
+        world.capabilityCommand(explorer, "gaterevoke", sourceGrant, "");
+        properties.recheck();
+        world.capabilityCommand(wizard, "gaterevoke", siteGrant, "");
+        assertThrows(IllegalArgumentException.class, properties::recheck);
+        execute(admin, "UPDATE object_properties SET prop_text='{choice}' WHERE object_id='"
+                + explorer + "' AND prop_path='/code'");
+        assertEquals("outer|outer|outer", world.look(explorer).description());
+    }
+
+    @Test
+    public void descriptionMacrosUseConfiguredGlobalAndRespectBuiltinAndWorkLimits() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id)
+                    VALUES (61, 'ROOM', 'Other Global', '%s');
+                INSERT INTO rooms (object_id) SELECT id FROM objects WHERE dbref=61;
+                UPDATE world_settings SET global_room_id=(SELECT id FROM objects WHERE dbref=61);
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ((SELECT id FROM objects WHERE dbref=61), '/_msgmacs/globalonly', 'STRING', 'configured'),
+                    ('%s', '/_msgmacs/again', 'STRING', '{again}'),
+                    ('%s', '/_msgmacs/tell', 'STRING', 'not a builtin');
+                UPDATE object_properties SET prop_text='{globalonly}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(wizard, room, room, room));
+        assertEquals("configured", world.look(actor()).description());
+        execute(admin, "UPDATE object_properties SET prop_text='{tell}' WHERE object_id='"
+                + room + "' AND lower(prop_path)='/_/de'");
+        assertThrows(IllegalArgumentException.class, () -> world.look(actor()));
+        execute(admin, "UPDATE object_properties SET prop_text='{again}' WHERE object_id='"
+                + room + "' AND lower(prop_path)='/_/de'");
+        assertThrows(IllegalArgumentException.class, () -> world.look(actor()));
+    }
+
+    @Test
     public void descriptionExecutesPropertiesWithNestedTargetsAndPinnedLists() throws Exception {
         loadFixture();
         UUID room = objectId("Start/Limbo");

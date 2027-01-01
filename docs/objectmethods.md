@@ -419,7 +419,7 @@ An opt-out removes only the relationship permission, not independently
 authorized identity access. In this local slice the requester is local
 to the receiver, so ordinary local identity access may still permit the name.
 
-Property macros, other property operations, notifications,
+Other property operations, notifications,
 nested methods, guest-language method calls, and general script execution are unavailable.
 Unsupported functions fail without evaluating their arguments or invoking the
 legacy test-world permissions. No Lua `object:describe()` entry point exists.
@@ -550,7 +550,7 @@ care by the description author; ordinary reading need not execute content.
 A future read-only execution context is worth considering separately, with
 rules for messaging and nested calls as well as writes.
 
-MPI `_msgmacs/` lookup needs a separate eligibility decision for executable
+MPI `_msgmacs/` lookup uses a separate eligibility decision for executable
 macro content: appropriate same-owner sources are eligible by default, while
 cross-owner sources require explicit authorization. A receiver owner may
 approve individual macro paths or subtrees for a particular object or for
@@ -562,8 +562,8 @@ and authorization to execute a macro are distinct. Cross-owner use requires
 source-side execution permission as well as consumer-side trust;
 consumer trust alone cannot authorize use of another owner's private macro.
 The separate `mpi.macro` and `mpi.property` gate policies can be managed;
-direct property execution enforces `mpi.property`, while macro lookup remains
-unimplemented. See
+direct property execution enforces `mpi.property`, while macro lookup enforces
+`mpi.macro`. See
 [execution gates](policy-gates.md#mpi-macro-and-property-execution).
 A consumer-side deny may exclude a macro source or path for an individual
 object or for objects owned by a named persona or group, despite broader
@@ -619,7 +619,7 @@ Apply the empty-value skip after conversion: both `[]` and `[""]` yield empty
 text and are skipped, while `["", ""]` yields a carriage return and is
 selected.
 
-**Lookup direction:** Preserve the inspected legacy precedence: built-in MPI
+**Lookup:** Descriptions use the inspected legacy precedence: built-in MPI
 functions, invocation-local functions, a macro on the source object's owner,
 then eligible macros on the source object and its ancestor environments,
 followed by the configured global environment. The owner therefore wins over
@@ -644,6 +644,16 @@ invoked method has its own function scope.
 Within one lookup, consider each object and macro path only once, at its
 earliest position in the search order, even if the object also appears later
 as an ancestor or the global environment.
+
+For example, an owner can define a macro and use it in a room they own:
+
+```text
+@set me=/_msgmacs/greet:Hello, {:1}!
+@set here=/_/de:{greet:traveler}
+```
+
+The description displays `Hello, traveler!`. Macro arguments are substituted
+as raw MPI text, so an argument used twice can be evaluated twice.
 
 Revoke cross-owner approvals specific to a macro source when it changes owner,
 rather than carrying trust in the old owner's writers to the new owner.
@@ -684,8 +694,8 @@ Discard buffered output and retain completed effects. Removing one approval
 does not invalidate the call if another still makes the same source eligible.
 An applicable consumer- or source-side deny can nevertheless make that
 source ineligible. Recheck the eligibility of macros selected during the
-description before each authorized side effect and before successful
-completion. A synchronous nested method also checks its callers' outstanding
+description before each authorized property mutation and before successful
+completion. A future synchronous nested method must also check its callers' outstanding
 macro eligibility obligations at these boundaries; this does not transfer
 their authority or output buffers. After a nested method returns successfully,
 its selected macros remain obligations of the outer description until that
@@ -702,8 +712,7 @@ begins. An authorized edit does not alter an expansion already in progress;
 a later expansion, including one in the same description, can select the
 updated text. Eligibility remains live throughout.
 
-Details of source-side execution grants and tracking and rechecking active
-expansions remain to be specified.
+Future method calls and other side effects need to extend these checks.
 
 ### Next steps
 
@@ -715,8 +724,8 @@ current exit-only execution and captured output are not a method-return API.
 These choices should be explicit before implementing that alternative.
 
 The restricted description evaluator does not use the test interpreter's
-in-memory legacy permission policy. General authorized world adapters, macro
-trust, and notification handling remain future work. Legacy description,
+in-memory legacy permission policy. General authorized world adapters and
+notification handling remain future work. Legacy description,
 detail, and action-message dispatch distinctions are recorded as
 [soft compatibility requirements](execution.md#legacy-property-execution-soft-compatibility-requirements);
 their program-reference syntax does not automatically authorize a method or

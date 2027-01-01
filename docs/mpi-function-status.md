@@ -75,7 +75,7 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `fox` | No | No | Legacy novelty function. |
 | `ftime` | Partial | Yes | Supports legacy format codes; explicit offset uses seconds east of UTC. |
 | `fullname` | No | Yes | Interpreter object-store name only. |
-| `func` | Partial | Yes | Invocation-local functions work; description property macros are unavailable. |
+| `func` | Partial | Yes | Invocation-local functions work alongside separately authorized property macros. |
 | `ge` | Yes | Yes | Numeric or case-insensitive text comparison. |
 | `gt` | Yes | Yes | Numeric or case-insensitive text comparison. |
 | `holds` | No | No | Direct containment relationship. |
@@ -241,9 +241,9 @@ when a negated character class is tested at the end of a string.
 
 `{&name}` reads an invocation-local variable through `sublist`; it is parser
 syntax rather than a separate registered function. `{func:...}` defines local
-functions for one invocation. Description evaluation does **not** load
-`_msgmacs/` property macros, although the standalone interpreter has its
-legacy-style property macro lookup against its supplied world.
+functions for one invocation. Description evaluation loads authorized
+`_msgmacs/` property macros using the `mpi.macro` gate. The standalone
+interpreter retains its legacy-style lookup against its supplied world.
 
 The legacy world's reported `print` is a macro, not one of the 128 registered
 built-ins. Description MPI supplies a special `{print:...}` that buffers

@@ -3,6 +3,7 @@ package org.tinymire.mpi;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /** Restricted MPI evaluation for a single description. */
 public final class DescriptionMpi {
@@ -28,6 +29,10 @@ public final class DescriptionMpi {
     @FunctionalInterface
     public interface Property {
         String read(String operation, String path, String target);
+
+        default Optional<String> findMacro(String name) {
+            return Optional.empty();
+        }
 
         default int listCount(String path, String target) {
             throw new IllegalArgumentException("MPI description property-list access is unavailable.");

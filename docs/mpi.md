@@ -170,7 +170,7 @@ See `msg_is_macro`, `msg_unparse_macro`, and `safegetprop_limited` in
 `src/msgparse.c`. This describes legacy behavior, not a proposed permission
 policy.
 
-**Future direction:** For description execution, an appropriate same-owner
+For description execution, an appropriate same-owner
 `_msgmacs/` source is eligible by default. An unapproved group-owned source
 also receives the ownership-based default for objects owned by that group and
 its owning persona, but not for ordinary members solely through membership.
@@ -199,15 +199,14 @@ that name it. Owner-scoped consumer denies match current ownership dynamically.
 Applicable macro denies also survive a group ownership transfer.
 Independent `mpi.macro` and `mpi.property` gate rules and decision evaluators
 are available for management. Description property execution enforces
-`mpi.property`; property macro lookup is not implemented. Owner-issued execution grants require a
+`mpi.property` and property macro lookup enforces `mpi.macro`. Owner-issued execution grants require a
 site-opened path; same-owner defaults include `@` paths. See
 [execution gates](policy-gates.md#mpi-macro-and-property-execution).
-Detailed eligibility and active-expansion tracking still need design. Loss of
-effective eligibility of a selected macro invalidates the consuming description.
-Recheck selected macros before authorized side effects and successful
-completion, including outstanding caller obligations in synchronous nested
-methods. Macros selected by a successfully returned nested method remain
-obligations until the outer description completes.
+Loss of effective eligibility of a selected macro invalidates the consuming
+description. Selected macros are rechecked before property mutations and
+successful completion. Outstanding caller obligations and propagation from
+synchronous nested methods remain future work; those methods are not yet
+implemented.
 Changing the environment lookup path alone does not invalidate an already
 selected macro that remains authorized; later expansions use a fresh lookup.
 Lookup skips unapproved or empty candidates but reports failures in an
@@ -520,9 +519,9 @@ underlying services or policies differ. The
 [function status inventory](mpi-function-status.md) distinguishes standalone
 reference code from functions available in live descriptions.
 
-1. **Property macros and reusable code:** `exec`, `exec!`, and `lexec` are
-   available in descriptions with property-execution gates. `_msgmacs/`
-   lookup and its separate macro authorization remain to be implemented.
+1. **Property macros and reusable code:** `exec`, `exec!`, `lexec`, and
+   `_msgmacs/` lookup are available in descriptions with separate gates.
+   Nested method calls and propagation of macro obligations remain future work.
 2. **List, text, and pattern operations:** `commas`, `fold`, `lcommon`,
    `lremove`, `lsort`, `lunion`, `lunique`, and `smatch` are implemented in
    both the standalone interpreter and descriptions. See the function

@@ -62,7 +62,7 @@ assume identical defaults, scope, precedence, or resolution behavior:
   source execution permission from consumer trust and have explicit denial
   and transfer rules. An execution grant does not confer ordinary
   property-read permission. Description property execution enforces
-  `mpi.property`; macro lookup remains unimplemented.
+  `mpi.property` and macro lookup enforces `mpi.macro`.
 
 These uses do not all share an engine or commands. In particular, a source
 approval for one use does not approve it for another. See the worked cases below and
@@ -318,7 +318,8 @@ destination of `index` and `index!`, and selected `rand` and `timesub`
 entries. Selected execution permissions are rechecked before mutations and
 successful completion. See the [description contract](objectmethods.md#implemented-first-slice-local-describe)
 for lookup and list details. [MPI macro](mpi.md#variables-macros-and-lists)
-lookup and its active-expansion and nested-method rechecks remain future work.
+lookup independently enforces `mpi.macro` and rechecks selected sources before
+property mutations and completion. Nested-method rechecks remain future work.
 
 ## Consistency and open questions
 
