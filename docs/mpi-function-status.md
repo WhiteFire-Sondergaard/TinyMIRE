@@ -157,7 +157,7 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `tolower` | Yes | Yes | Uses Java case conversion. |
 | `toupper` | Yes | Yes | Uses Java case conversion. |
 | `type` | No | Yes | Interpreter object-store type only. |
-| `tzoffset` | Yes | Yes | Current server-zone offset in seconds east of UTC. |
+| `tzoffset` | Yes | Yes | Server or named-zone offset in seconds east of UTC. |
 | `usecount` | No | No | Object usage metadata. |
 | `v` | Yes | Yes | Reads an invocation-local variable. |
 | `version` | No | Yes | Interpreter returns a fixed MPI version string. |
@@ -190,7 +190,21 @@ formats the current local time. `{ftime:format,tz[,secs]}` instead treats
 and applies it to the current time or the supplied epoch seconds. `%Z`
 therefore reports a GMT offset for explicit offsets rather than inferring a
 named zone. `{tzoffset}` returns the server zone's current offset, including
-daylight saving. An explicit offset does not follow daylight-saving changes.
+daylight saving. `{tzoffset:zone[,secs]}` returns the offset for a Java
+time-zone ID such as `America/New_York` at the current time or the supplied
+epoch seconds. The timestamp must be a signed 64-bit integer; invalid zones,
+invalid timestamps, and out-of-range instants fail. Zone rules include
+historical and daylight-saving transitions from the installed Java time-zone
+database. For example:
+
+```text
+{ftime:%Y-%m-%d %H:%M,{tzoffset:Asia/Kathmandu,1704067200},1704067200}
+```
+
+This returns `2024-01-01 05:45`. When formatting a different timestamp, pass
+that same timestamp to `tzoffset`; a previously computed fixed offset does not
+itself follow daylight-saving changes. `time` and `date` instead shift server
+time by whole hours and do not accept these offsets directly.
 
 `ftime` supports `%%`, `%a`, `%A`, `%b`, `%B`, `%c`, `%C`, `%d`, `%D`,
 `%e`, `%h`, `%H`, `%I`, `%j`, `%k`, `%l`, `%m`, `%M`, `%p`, `%r`, `%R`,

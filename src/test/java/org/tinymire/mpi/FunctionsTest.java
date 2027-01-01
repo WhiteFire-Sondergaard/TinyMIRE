@@ -291,6 +291,25 @@ public class FunctionsTest {
     }
 
     @Test
+    public void timezoneOffsetsUseNamedZoneRulesAtTheRequestedInstant() {
+        TestWorld winter = new TestWorld(Clock.fixed(Instant.parse("2024-01-15T20:05:06Z"), ZoneOffset.UTC));
+        TestWorld summer = new TestWorld(Clock.fixed(Instant.parse("2024-07-15T20:05:06Z"), ZoneOffset.UTC));
+        assertEquals("-18000|-14400", winter.output("{tzoffset:America/New_York}") + "|"
+                + summer.output("{tzoffset:America/New_York}"));
+        assertEquals("-18000|-14400|20700|0", winter.output(
+                "{tzoffset:America/New_York,1710053999}|{tzoffset:America/New_York,1710054000}|"
+                + "{tzoffset:Asia/Kathmandu,1704067200}|{tzoffset:UTC,-1}"));
+        assertEquals("-18000", winter.output("{tzoffset:{if:1,America/New_York,UTC}}"));
+        assertEquals("2024-01-01 05:45", winter.output(
+                "{ftime:%Y-%m-%d %H:%M,{tzoffset:Asia/Kathmandu,1704067200},1704067200}"));
+        assertTrue(winter.run("{tzoffset:Not/A_Zone}").aborted());
+        assertTrue(winter.run("{tzoffset:UTC,not-a-time}").aborted());
+        assertTrue(winter.run("{tzoffset:UTC,9223372036854775807}").aborted());
+        assertTrue(winter.run("{tzoffset:UTC,18446744073709551616}").aborted());
+        assertTrue(winter.run("{tzoffset:UTC,0,extra}").aborted());
+    }
+
+    @Test
     public void timeFormatsAndDurationsFollowTheDocumentedLegacyVocabulary() {
         TestWorld fixed = new TestWorld(Clock.fixed(Instant.parse("2024-01-01T00:05:06Z"), ZoneOffset.UTC));
         assertEquals("Mon Monday Jan January| 1 01  0 12 001|01/01/24 00:05:06|"

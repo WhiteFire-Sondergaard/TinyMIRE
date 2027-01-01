@@ -28,6 +28,11 @@ public class DescriptionMpiTest {
         assertEquals("1970-01-01 05:30|1 min, 1 sec|1h", DescriptionMpi.evaluate(
                 "{ftime:%Y-%m-%d %H:%M,19800,0}|{ltimestr:61}|{stimestr:3601}",
                 DescriptionMpiTest::identity));
+        assertEquals("2024-01-01 05:45", DescriptionMpi.evaluate(
+                "{ftime:%Y-%m-%d %H:%M,{tzoffset:Asia/Kathmandu,1704067200},1704067200}",
+                DescriptionMpiTest::identity));
+        assertThrows(IllegalArgumentException.class, () -> DescriptionMpi.evaluate(
+                "{tzoffset:Not/A_Zone}", DescriptionMpiTest::identity));
         assertThrows(IllegalArgumentException.class, () -> DescriptionMpi.evaluate(
                 "{ftime:%Y,64801,0}", DescriptionMpiTest::identity));
         String format = "%A".repeat(682);

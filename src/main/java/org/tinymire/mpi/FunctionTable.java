@@ -70,6 +70,8 @@ final class FunctionTable {
         if (!unlisted.isEmpty()) {
             throw new IllegalStateException("Implemented but missing from the legacy table: " + unlisted);
         }
+        // TinyMIRE extends the legacy zero-argument form.
+        specs.put("TZOFFSET", new FunctionSpec("TZOFFSET", bodies.get("TZOFFSET"), true, false, true, 0, 2));
         return Map.copyOf(specs);
     }
 

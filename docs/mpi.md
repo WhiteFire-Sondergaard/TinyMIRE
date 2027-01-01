@@ -348,7 +348,7 @@ not a general MPI world adapter or a shared property-list reader.
 |---|---|
 | `tell`, `otell` | Send notifications as side effects and return text; identity, audience, CR splitting, and permissions matter. |
 | `online`, `awake`, `idle`, `ontime` | Presence and connection metadata; access must respect persona privacy. |
-| `secs`, `time`, `date`, `ftime`, `tzoffset` | Current time, formatted date/time, and server time-zone information. |
+| `secs`, `time`, `date`, `ftime`, `tzoffset` | Current time, formatted date/time, and server or named time-zone offsets. |
 | `convsecs`, `convtime`, `timestr`, `ltimestr`, `stimestr` | Parse, convert, or format times and durations; see the function inventory for time-zone rules and intentional differences. |
 | `delay`, `kill` | Schedule work and cancel queued processes; require a scheduler, quotas, lifecycle, and authority rules. |
 | `muf` | Call a legacy MUF program under legacy checks. TinyMIRE does not run MUF. |

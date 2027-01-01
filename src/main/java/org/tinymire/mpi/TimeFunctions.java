@@ -33,7 +33,7 @@ final class TimeFunctions {
         into.put("SECS", (mpi, ctx, args) -> String.valueOf(mpi.now().toEpochSecond()));
         into.put("TIME", (mpi, ctx, args) -> localTime(mpi, args).format(TIME_FORMAT));
         into.put("DATE", (mpi, ctx, args) -> localTime(mpi, args).format(DATE_FORMAT));
-        into.put("TZOFFSET", (mpi, ctx, args) -> String.valueOf(mpi.now().getOffset().getTotalSeconds()));
+        into.put("TZOFFSET", TimeFunctions::tzoffset);
         into.put("FTIME", TimeFunctions::ftime);
         into.put("CONVSECS", TimeFunctions::convsecs);
         into.put("CONVTIME", TimeFunctions::convtime);
@@ -45,6 +45,19 @@ final class TimeFunctions {
     private static ZonedDateTime localTime(Invocation mpi, List<String> args) {
         ZonedDateTime now = mpi.now();
         return args.isEmpty() ? now : now.plusSeconds((long) SECONDS_PER_HOUR * atoi(args.get(0)));
+    }
+
+    private static String tzoffset(Invocation mpi, Context ctx, List<String> args) {
+        if (args.isEmpty()) return String.valueOf(mpi.now().getOffset().getTotalSeconds());
+        try {
+            ZoneId zone = ZoneId.of(args.getFirst().strip());
+            Instant instant = args.size() > 1
+                    ? Instant.ofEpochSecond(Long.parseLong(args.get(1).strip()))
+                    : mpi.now().toInstant();
+            return String.valueOf(zone.getRules().getOffset(instant).getTotalSeconds());
+        } catch (DateTimeException | NumberFormatException e) {
+            throw mpi.abort(ctx, "TZOFFSET", "Invalid timezone or timestamp.");
+        }
     }
 
     private static String ftime(Invocation mpi, Context ctx, List<String> args) {
