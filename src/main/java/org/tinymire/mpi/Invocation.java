@@ -165,12 +165,8 @@ final class Invocation {
         descriptionProperty.delete(path, target);
     }
 
-    int descriptionListCount(String path, String target) {
-        return descriptionProperty.listCount(path, target);
-    }
-
-    String descriptionListItem(String path, String target, int position) {
-        return descriptionProperty.listItem(path, target, position);
+    DescriptionMpi.ListSource descriptionListSource(String path, String target) {
+        return descriptionProperty.openList(path, target);
     }
 
     String descriptionListSelect(String path, String target, int position) {

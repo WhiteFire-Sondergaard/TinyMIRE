@@ -112,13 +112,12 @@ final class ObjectMethods {
                 }
 
                 @Override
-                public int listCount(String path, String target) {
-                    return access(() -> properties.listCount(path, target));
-                }
-
-                @Override
-                public String listItem(String path, String target, int position) {
-                    return access(() -> properties.listItem(path, target, position));
+                public DescriptionMpi.ListSource openList(String path, String target) {
+                    DescriptionProperties.ListSource source = access(() -> properties.resolveList(path, target));
+                    return new DescriptionMpi.ListSource() {
+                        public int count() { return access(() -> properties.listCount(source)); }
+                        public String item(int position) { return access(() -> properties.listItem(source, position)); }
+                    };
                 }
 
                 @Override

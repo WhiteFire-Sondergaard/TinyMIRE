@@ -1419,7 +1419,7 @@ public class DatabaseWorldIntegrationTest {
                     || '{rand:_single}|{timesub:1,0,_single,this}'
                     WHERE object_id='%s' AND lower(prop_path)='/_/de'
                 """.formatted(room, room, room, room, room, room, room, room, room, room));
-        assertEquals("{add:2,3}|zero|negative|first\rline|first\rline|{add:2,3}|last|||5|5",
+        assertEquals("one|zero|negative|first\rline|first\rline|{add:2,3}|last|||5|5",
                 world.look(actor()).description());
         execute(admin, "UPDATE object_properties SET prop_text='{select:1003,_native}|{select:1004,_native}'"
                 + " WHERE object_id='" + room + "' AND lower(prop_path)='/_/de'");
@@ -1445,6 +1445,105 @@ public class DatabaseWorldIntegrationTest {
                 """.formatted(room, room));
         assertTrue(assertThrows(IllegalArgumentException.class, () -> world.look(actor()))
                 .getMessage().contains("Failed list read"));
+    }
+
+    @Test
+    public void descriptionListsPinEligibleSourceAndFormatsIncludingArrays() throws Exception {
+        loadFixture();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                UPDATE objects SET owner_id=(SELECT owner_id FROM objects WHERE id='%s') WHERE dbref=0;
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ('%s', '/mixed/#', 'STRING', '3'),
+                    ('%s', '/mixed#/1', 'STRING', 'near one'),
+                    ('%s', '/mixed#/3', 'STRING', 'near three'),
+                    ('%s', '/mixed/2', 'STRING', 'wrong format'),
+                    ((SELECT id FROM objects WHERE dbref=0), '/mixed#/2', 'STRING', 'wrong ancestor'),
+                    ('%s', '/sparse#/5', 'STRING', 'new format'),
+                    ('%s', '/sparse/1', 'STRING', 'old format'),
+                    ('%s', '/countonly#', 'STRING', '2'),
+                    ((SELECT id FROM objects WHERE dbref=0), '/countonly#/1', 'STRING', 'ancestor'),
+                    ('%s', '/near#/1', 'STRING', 'near numbered'),
+                    ('%s', '/emptyline#/1', 'STRING', ''),
+                    ((SELECT id FROM objects WHERE dbref=0), '/emptyline#/1', 'STRING', 'ancestor line'),
+                    ((SELECT id FROM objects WHERE dbref=0), '/empty#/1', 'STRING', 'ancestor');
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json) VALUES
+                    ('%s', '/empty', 'ARRAY', '[]'),
+                    ((SELECT id FROM objects WHERE dbref=0), '/near', 'ARRAY', '["ancestor array"]');
+                UPDATE object_properties SET prop_text=
+                    '{list:mixed}|{concat:mixed}|{select:2,mixed}|{timesub:1,0,mixed}|'
+                    || '{select:5,sparse}|{select:1,sparse}|{list:countonly}|'
+                    || '{select:1,countonly}|{list:empty}|{list:near}|{list:emptyline}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room, room, room, room, room, room, room, room, room, room, room, room));
+        assertEquals("near one\r\rnear three|near one  near three|near one|near one|"
+                + "new format||\r|||near numbered|ancestor line", world.look(actor()).description());
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text)
+                    VALUES ('%s', '/mixed#', 'STRING', '1');
+                UPDATE object_properties SET prop_text='{list:mixed}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room, room));
+        assertEquals("near one", world.look(actor()).description());
+    }
+
+    @Test
+    public void descriptionListFormatDetectionFiltersAndRechecksAuthorization() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ('%s', '/choice#/5', 'STRING', 'higher'),
+                    ('%s', '/choice/1', 'STRING', 'lower'),
+                    ('%s', '/fallback#/1', 'STRING', 'denied near'),
+                    ((SELECT id FROM objects WHERE dbref=0), '/fallback#/1', 'STRING', 'eligible ancestor')
+                """.formatted(room, room, room));
+        String higher = world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "source site * object:#" + dbref(room) + " exact /choice#/5 allow").getFirst().split(" ")[3];
+        world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "source site * object:#" + dbref(room) + " exact /choice/1 allow");
+        world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "source site * object:#0 exact /fallback#/1 allow");
+        DescriptionProperties properties = new DescriptionProperties(admin, new DatabaseAuthorization(),
+                explorer, explorer, explorer);
+        assertEquals("higher", properties.listSelect("choice", "#" + dbref(room), 5));
+        DescriptionProperties markerOnly = new DescriptionProperties(admin, new DatabaseAuthorization(),
+                explorer, explorer, explorer);
+        assertEquals("", markerOnly.listSelect("choice", "#" + dbref(room), 1));
+        world.capabilityCommand(wizard, "gaterevoke", higher, "");
+        assertTrue(assertThrows(IllegalArgumentException.class, properties::recheck).getMessage().contains("revoked"));
+        assertTrue(assertThrows(IllegalArgumentException.class, markerOnly::recheck).getMessage().contains("revoked"));
+        DescriptionProperties afterRevocation = new DescriptionProperties(admin, new DatabaseAuthorization(),
+                explorer, explorer, explorer);
+        assertEquals("lower", afterRevocation.listSelect("choice", "#" + dbref(room), 5));
+        assertEquals("eligible ancestor", afterRevocation.listSelect("fallback", "#" + dbref(room), 1));
+    }
+
+    @Test
+    public void descriptionListSourceAndFormatRemainPinnedBetweenSelectorReads() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID room = objectId("Start/Limbo");
+        execute(admin, """
+                UPDATE objects SET owner_id='%s' WHERE dbref=0;
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ((SELECT id FROM objects WHERE dbref=0), '/pinned/#', 'STRING', '1'),
+                    ((SELECT id FROM objects WHERE dbref=0), '/pinned/1', 'STRING', 'selected')
+                """.formatted(wizard));
+        DescriptionProperties properties = new DescriptionProperties(admin, new DatabaseAuthorization(),
+                wizard, actor(), room);
+        DescriptionProperties.ListSource list = properties.resolveList("pinned", "this");
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ('%s', '/pinned#', 'STRING', '2'),
+                    ('%s', '/pinned#/1', 'STRING', 'nearer'),
+                    ((SELECT id FROM objects WHERE dbref=0), '/pinned#', 'STRING', '2'),
+                    ((SELECT id FROM objects WHERE dbref=0), '/pinned#/1', 'STRING', 'newer')
+                """.formatted(room, room));
+        assertEquals(1, properties.listCount(list));
+        assertEquals("selected", properties.listItem(list, 1));
     }
 
     @Test

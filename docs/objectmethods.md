@@ -320,12 +320,21 @@ permissions are rechecked. Each successful mutation commits independently;
 later evaluation errors discard output but do not undo earlier mutations.
 
 `{list:path[,object]}` joins lines with carriage returns, and `{concat:...}`
-joins them as prose. A native ARRAY at the inherited root takes precedence,
-including an empty ARRAY. Otherwise counts are tried as `path#`, then `path/#`;
-for each position, `path#/N`, `path/N`, and `pathN` are tried in that order.
-Counted gaps become empty lines; an uncounted list stops at its first empty or
-missing item. Mixed formats are resolved per position. A missing list returns
-empty text. This precedence differs from the Lua editor's format detection.
+joins them as prose. A native ARRAY at the list root takes precedence,
+including an empty ARRAY, over numbered properties on that same object. The
+nearest eligible object with an ARRAY, a nonempty count, or any nonempty
+numbered entry supplies the entire list; farther objects are not consulted.
+For numbered lists, the count is chosen independently as `path#`, then
+`path/#`, and one line format is chosen as `path#/N`, then `path/N`, then
+`pathN`. Any nonempty canonical integer position, including zero, a negative
+position, or a sparse later position, can establish the line format.
+Empty strings do not establish a source or format. A count alone still claims
+the source, even without numbered entries. Counted gaps become empty lines;
+an uncounted list stops at its first empty or missing item. A missing list
+returns empty text. This deliberately differs from legacy MPI's per-position,
+per-ancestor mixing and from the Lua editor's format detection.
+Checking eligible numbered paths during format detection also consumes the
+shared property-probe budget.
 Descriptions render carriage-return-separated lines separately over Telnet.
 
 Reads convert strings, integers, floats, booleans (`1`/`0`), and references
@@ -349,8 +358,8 @@ a period in seconds, and a seconds offset. Both evaluate the selected text
 as MPI under the same authority and limits. They fail on an empty or missing
 list, and `timesub` requires a positive period.
 
-For these selectors, an inherited native ARRAY takes precedence over numbered
-properties. Its entries are one-based ARRAY elements, even if an element
+For these selectors, an ARRAY on the selected source takes precedence over
+numbered properties on that source. Its entries are one-based elements, even if an element
 contains carriage returns. `select` skips empty elements when searching
 downward; zero or negative indices return empty without checking numbered
 properties. `rand` and `timesub` may select an empty element. The existing

@@ -176,7 +176,9 @@ Description `rand` and `timesub` fail on missing or empty lists; `select`
 does not require a count and searches at most 1000 positions, subject to the
 property-read budget. Native ARRAYs use one-based element positions, including
 elements containing carriage returns; an ARRAY takes precedence over numbered
-properties even for nonpositive `select` indices.
+properties on the selected source even for nonpositive `select` indices.
+Numbered list operations pin the nearest eligible source and a single line
+format; standalone `lexec` retains its existing lookup for now.
 `timesub` uses Java long arithmetic for epoch calculations; this need not
 reproduce overflow in a legacy server's native `long`.
 

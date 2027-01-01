@@ -123,6 +123,9 @@ public class FunctionsTest {
         RunResult deletion = engine.run(MpiRequest.of("{delprop:test}", BUILDER, BOX));
         assertTrue(deletion.aborted());
         assertTrue(deletion.linesFor(BUILDER).getFirst().contains("deletion is unavailable"));
+        RunResult list = engine.run(MpiRequest.of("{list:test}", BUILDER, BOX));
+        assertTrue(list.aborted());
+        assertTrue(list.linesFor(BUILDER).getFirst().contains("list discovery is unavailable"));
     }
 
     @Test
@@ -203,7 +206,7 @@ public class FunctionsTest {
         fixed.properties.set(BOX, "_single#/1", "{add:2,3}");
         fixed.properties.set(BOX, "_clock#", "4");
         for (int i = 1; i <= 4; i++) fixed.properties.set(BOX, "_clock#/" + i, "item" + i);
-        assertEquals("{add:2,3}|one|zero|negative", fixed.output(
+        assertEquals("one|one|zero|negative", fixed.output(
                 "{select:8,_sparse}|{select:4,_sparse}|{select:0,_sparse}|{select:-3,_sparse}"));
         assertEquals("{add:2,3}|", fixed.output("{select:1000,_single}|{select:1001,_single}"));
         assertEquals("5|5|item4|item2", fixed.output(
@@ -211,6 +214,39 @@ public class FunctionsTest {
         assertTrue(fixed.run("{rand:_missing}").aborted());
         assertTrue(fixed.run("{timesub:0,0,_single}").aborted());
         assertTrue(fixed.run("{timesub:10,0,_missing}").aborted());
+    }
+
+    @Test
+    public void propertyListsPinTheNearestSourceAndIndependentlyChooseFormats() {
+        town.properties.set(BOX, "mixed/#", "3");
+        town.properties.set(BOX, "mixed#/1", "near one");
+        town.properties.set(BOX, "mixed#/3", "near three");
+        town.properties.set(BOX, "mixed/2", "wrong format");
+        town.properties.set(TestWorld.ROOM, "mixed#/2", "wrong ancestor");
+        assertEquals("near one\r\rnear three|near one near three|near one|near one",
+                town.output("{list:mixed}|{concat:mixed}|{select:2,mixed}|{timesub:1,0,mixed}"));
+
+        town.properties.set(BOX, "mixed#", "1");
+        assertEquals("near one", town.output("{list:mixed}"));
+
+        town.properties.set(BOX, "sparse#/5", "new format");
+        town.properties.set(BOX, "sparse/1", "old format");
+        assertEquals("new format|", town.output("{select:5,sparse}|{select:1,sparse}"));
+        town.properties.set(BOX, "nonpositive#/-3", "negative");
+        town.properties.set(BOX, "nonpositive/1", "old format");
+        assertEquals("|negative", town.output("{select:1,nonpositive}|{select:-3,nonpositive}"));
+
+        town.properties.set(BOX, "countonly#", "2");
+        town.properties.set(TestWorld.ROOM, "countonly#/1", "ancestor");
+        assertEquals("|", town.output("{list:countonly}|{select:1,countonly}"));
+
+        town.properties.set(BOX, "partial#/1", "near");
+        town.properties.set(TestWorld.ROOM, "partial#/2", "ancestor");
+        assertEquals("near", town.output("{list:partial}"));
+
+        town.properties.set(BOX, "code#/1", "near");
+        town.properties.set(TestWorld.ROOM, "code#/2", "ancestor");
+        assertEquals("nearancestor", town.output("{lexec:code}"));
     }
 
     @Test

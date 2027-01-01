@@ -6,6 +6,11 @@ import java.util.Objects;
 
 /** Restricted MPI evaluation for a single description. */
 public final class DescriptionMpi {
+    public interface ListSource {
+        int count();
+        String item(int position);
+    }
+
     @FunctionalInterface
     public interface Identity {
         String resolve(String operation, String target);
@@ -21,6 +26,13 @@ public final class DescriptionMpi {
 
         default String listItem(String path, String target, int position) {
             throw new IllegalArgumentException("MPI description property-list access is unavailable.");
+        }
+
+        default ListSource openList(String path, String target) {
+            return new ListSource() {
+                public int count() { return listCount(path, target); }
+                public String item(int position) { return listItem(path, target, position); }
+            };
         }
 
         default String listSelect(String path, String target, int position) {

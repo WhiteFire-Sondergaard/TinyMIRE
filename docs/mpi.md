@@ -219,9 +219,17 @@ own function scopes. See
 
 Most MPI lists are strings separated by carriage returns, including the
 result of `{nl}`. Several operations accept another separator. Property lists
-can also be represented as numbered properties: lookup tries `name#/N`,
-`name/N`, and `nameN`; counts may come from `name#` or `name/#`, or be inferred
-from consecutive nonempty entries. `list`, `concat`, `lexec`, `rand`,
+can also be represented as numbered properties: legacy lookup tries `name#/N`,
+`name/N`, and `nameN` separately for each position and may mix ancestors;
+counts may come from `name#` or `name/#`, or be inferred from consecutive
+nonempty entries. TinyMIRE's `list`, `concat`, `select`, `rand`, and `timesub`
+instead pin the nearest eligible source and one line format, with count and
+line formats selected independently. See the
+[description contract](objectmethods.md#implemented-first-slice-local-describe)
+for the rules. The standalone interpreter's `lexec` still uses the old
+lookup pending executable-property design. Standalone stores must support
+property-path discovery for the new list operations.
+`list`, `concat`, `lexec`, `rand`,
 `select`, and `timesub` do not all join, select, or evaluate their entries in
 the same way. In particular, `select` searches downward for a nonempty
 entry and `rand`/`timesub` have registry-level result postparsing.
