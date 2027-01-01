@@ -900,3 +900,88 @@ policy persistence and administration, script identity and sandboxing,
 attribute disclosure, revocation of running work, audit/privacy tradeoffs,
 and failure behavior. These need decisions before authorization is exposed to
 players or privileged scripts.
+
+## Security implementation status and pending work
+
+This section tracks what has been nailed down versus what remains permissive,
+unimplemented, or handled outside the shared authorization interface. Update it
+when tightening existing features or adding new systems that need policy review.
+
+### Implemented / enforced areas
+
+- **Authentication and login abuse:** `USER` and legacy `PERSONA` bcrypt/Argon2id
+  verification, per-IP failure blocks, and per-IP/persona locks.
+- **Core authorization & capabilities:** `WorldAuthorization` / jCasbin policy
+  evaluation, `@capability` grants, object policies, live type defaults,
+  capability audit history, and `grant.manage` / `grant.view` / `policy.manage`.
+- **Property access & gates:** Prefix-based read/write rules, property grants,
+  invoker-scoped script grants, delegations, issuer audit, `envprop` and
+  `mpi.property` policy gates.
+- **Building, flags, searches, and ownership:** `@name`, `@chown`, mapped
+  flags (`WIZARD`, `QUELL`, `BUILDER`, `DARK`, `LINK_OK`, `ABODE`, `JUMP_OK`),
+  and visibility-filtered `@find` / `@owned` / `@contents` / `@entrances`.
+- **Script, library, and exit authority:** `SCRIPT_OWNER`, `EXIT_OWNER`, and
+  `INVOKER` modes, `script.publish_delegated`, `script.approved_library`,
+  `script.invoker_allowed`, `exit.manage_invoker`, program `W` suppression, and
+  re-checks during execution.
+- **Object-information visibility & `DARK`:** `ObjectInformation` matrix for
+  Lua, `inventory`, `@exits`, and `look`, plus `allowsRemoteLook` and
+  `ObjectMethods` local `describe` MPI restrictions.
+
+### Remaining permissive actions and pending systems
+
+- **Base actions still hardcoded to `"any"` or `"active"` in `DatabaseAuthorization`:**
+  `"look"`, `"move"`, `"examine"`, `"send_room_message"`,
+  `"receive_room_message"`, `"notify"`, and `"receive_notification"` all use
+  `"any"` (not even requiring `active` or `targetValid`), and `"invoke_script"`
+  uses `"active"`. Callers in `DatabaseWorld` (`roomAudience`, `goHome`,
+  `authorizeNotification`, `move`) and `ObjectExamination.examine` still invoke
+  the no-`Connection` `allows(actor, target, action)` overload, which passes all
+  `false` facts and only succeeds because `"any"` ignores facts. Tightening
+  these actions requires passing `Connection` at those call sites.
+- **Movement and `@lock` expressions:** `go <exit>`, `home`, and script exit
+  invocation have no lock evaluation, room entry restrictions, or bans; `@lock`
+  parsing, storage, and evaluation are not implemented.
+- **Messaging, notifications, and presence:** `say`, `pose`, `home`
+  announcements, and internal notifications have no blocking/ignoring, `HAVEN`
+  enforcement, whisper/DM privacy boundaries, or presence controls.
+- **`look` and `examine` base policies:** Local `look` layers `DARK`,
+  `allowsRemoteLook`, and property/MPI gates on top, but the base `"look"` and
+  `"examine"` actions remain `"any"`.
+- **Unmapped legacy flags and zones:** `STICKY`, `CHOWN_OK`, `HAVEN`, `MUCKER`,
+  and `ZONE` are accepted by `@set` but have no enforced permission semantics,
+  and zone-scoped grants/inheritance are deferred.
+- **General object methods:** Only the fixed built-in `describe` method exists;
+  general method-call, binding, and receiver-authority grant policies are not
+  implemented.
+- **Network and wizard login protections:** Plaintext Telnet is still allowed
+  for all accounts (including wizards), and `@ip` access-list management and
+  plaintext wizard-password invalidation are not implemented.
+
+### Built-ins and helpers with local or bypass security decisions
+
+Built-ins should route authorization through shared, permission-checked APIs
+rather than inventing ad hoc checks or privileged shortcuts. Known exceptions
+and workarounds to review:
+
+- **`ObjectExamination.examine`:** Calls the no-`Connection` `"examine"` check
+  (`"any"`), then branches locally on `ObjectInformation.controls`
+  (`flag.ordinary`) to decide between full details/properties and
+  `Owner: <name>`. For uncontrolled objects, any active persona can resolve a
+  remote non-`USER` `#dbref` or `#UUID` and read its owner without locality or
+  `object.read_identity`.
+- **`ObjectExamination.playerName` (`*name` lookup):** Checks `WIZARD` and
+  `!QUELL` flags directly in SQL instead of asking `WorldAuthorization`.
+- **`RegistrationLookup` (`$name`, `$#<group>:name`, `/_reg` trust):** Checks
+  `group_members` and `WIZARD` / `!QUELL` flags directly in SQL, and reads
+  `/_reg` entries without per-property `read_property` checks after source/group
+  trust checks.
+- **`RegistrationCommand` (global `@register` listing):** Skips
+  `allowsProperty` checks when listing the global `/_reg` directory (`!global`
+  guard).
+- **`Building.dig` without a parent:** Skips the `"create_room"` (`room.parent`)
+  authorization check when falling back to the nearest `ABODE` ancestor or
+  `global_room_id`.
+- **`PronounService` (intentional narrow exception):** Reads `gender`, `sex`,
+  `/%s`, `/%o`, `/%p`, `/%a`, `/%r`, and `/_pronoun_defaults` without requiring
+  direct property-read permission on those properties.
