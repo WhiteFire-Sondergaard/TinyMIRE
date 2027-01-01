@@ -61,7 +61,8 @@ assume identical defaults, scope, precedence, or resolution behavior:
 - **MPI execution:** Separate macro and direct-property policies distinguish
   source execution permission from consumer trust and have explicit denial
   and transfer rules. An execution grant does not confer ordinary
-  property-read permission. MPI operations are not wired to these policies yet.
+  property-read permission. Description property execution enforces
+  `mpi.property`; macro lookup remains unimplemented.
 
 These uses do not all share an engine or commands. In particular, a source
 approval for one use does not approve it for another. See the worked cases below and
@@ -311,12 +312,13 @@ Example decisions for a macro or direct-property source:
 The two sides support source object or current-owner selectors and
 case-insensitive component-bounded path/subtree selectors. Thus a rule for
 `_msgmacs/weather` does not match `_msgmacs/weatherball`. Ownership
-transfers use the existing gate revocation and surviving-deny rules. See
-[MPI macros](mpi.md#variables-macros-and-lists) for the intended
-active-expansion rechecks, lookup behavior, and consuming authority. Those
-runtime checks, including propagation through nested methods, are not yet
-connected to the evaluator; the new policy infrastructure alone does not
-enforce them.
+transfers use the existing gate revocation and surviving-deny rules.
+Descriptions enforce `mpi.property` for `exec`, `exec!`, `lexec`, the
+destination of `index` and `index!`, and selected `rand` and `timesub`
+entries. Selected execution permissions are rechecked before mutations and
+successful completion. See the [description contract](objectmethods.md#implemented-first-slice-local-describe)
+for lookup and list details. [MPI macro](mpi.md#variables-macros-and-lists)
+lookup and its active-expansion and nested-method rechecks remain future work.
 
 ## Consistency and open questions
 

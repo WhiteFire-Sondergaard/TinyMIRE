@@ -5,9 +5,11 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.tinymire.mpi.DescriptionMpi;
 import org.tinymire.mpi.MpiEnvironment;
@@ -19,6 +21,7 @@ final class ObjectMethods {
 
     private static final class NameUse {
         boolean requester;
+        final Set<UUID> identities = new HashSet<>();
     }
 
     @FunctionalInterface
@@ -101,7 +104,8 @@ final class ObjectMethods {
                             detail ? "(@detail)" : "(@Desc)", validCommand ? command.name() : ""),
                     (operation, target) -> {
                 try {
-                    return coordinated(() -> identity(frame, operation, target, nameUse, detail, remote, container));
+                    return coordinated(() -> identity(frame, operation, target, properties.executionTarget(),
+                            nameUse, detail, remote, container));
                 } catch (SQLException e) {
                     throw new DatabaseFailure(e);
                 }
@@ -117,6 +121,29 @@ final class ObjectMethods {
                     return new DescriptionMpi.ListSource() {
                         public int count() { return access(() -> properties.listCount(source)); }
                         public String item(int position) { return access(() -> properties.listItem(source, position)); }
+                    };
+                }
+
+                @Override
+                public DescriptionMpi.ListSource openExecutionList(String path, String target) {
+                    DescriptionProperties.ListSource source = access(() -> properties.resolveExecutionList(path, target));
+                    return new DescriptionMpi.ListSource() {
+                        public int count() { return access(() -> properties.listCount(source)); }
+                        public String item(int position) { return access(() -> properties.listItem(source, position)); }
+                        public String executableItem(int position) {
+                            return access(() -> properties.executeListItem(source, position));
+                        }
+                    };
+                }
+
+                @Override
+                public DescriptionMpi.Executable openExecutable(String operation, String path, String target) {
+                    DescriptionProperties.Executable code = access(() -> properties.resolveExecutable(operation, path, target));
+                    UUID previous = properties.executionTarget();
+                    properties.executionTarget(code.target());
+                    return new DescriptionMpi.Executable() {
+                        public String text() { return code.text(); }
+                        public void close() { properties.executionTarget(previous); }
                     };
                 }
 
@@ -186,6 +213,11 @@ final class ObjectMethods {
             DescriptionProperties properties) throws SQLException {
         if (nameUse.requester && !canReadRequesterName(frame)) {
             throw new IllegalArgumentException("Requester name access was revoked.");
+        }
+        for (UUID object : nameUse.identities) {
+            if (!information(frame).canIdentity(object)) {
+                throw new IllegalArgumentException("Description identity access was revoked.");
+            }
         }
         if (environment.principalVisible() && !canReadPrincipal(frame)) {
             throw new IllegalArgumentException("Description principal access was revoked.");
@@ -311,7 +343,7 @@ final class ObjectMethods {
         return frame;
     }
 
-    private String identity(Frame frame, String operation, String target, NameUse nameUse, boolean detail,
+    private String identity(Frame frame, String operation, String target, UUID executionTarget, NameUse nameUse, boolean detail,
             boolean remote, UUID container)
             throws SQLException {
         authorizeDescription(frame.requester(), frame.receiver(), frame, detail, remote, container);
@@ -320,7 +352,13 @@ final class ObjectMethods {
         if (!requester && !target.equalsIgnoreCase("this")) {
             throw new IllegalArgumentException("MPI description identity requires me or this.");
         }
-        UUID object = requester ? frame.requester() : frame.receiver();
+        UUID object = requester ? frame.requester() : executionTarget;
+        if (!requester && !object.equals(frame.receiver())) {
+            if (!information(frame).canIdentity(object)) {
+                throw new IllegalArgumentException("Execution target identity access denied.");
+            }
+            nameUse.identities.add(object);
+        }
         if (operation.equals("NAME")) {
             if (requester) {
                 if (!canReadRequesterName(frame)) {

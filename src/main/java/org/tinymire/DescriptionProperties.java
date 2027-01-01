@@ -26,7 +26,9 @@ final class DescriptionProperties {
 
     private record Read(UUID object, String path, boolean inherited) { }
     private record Value(PropertyCommand.Type type, String text, List<String> elements) { }
-    record ListSource(UUID object, String base, List<String> array, String count, int format) { }
+    private record ListFormat(int format, String executableMarker) { }
+    record ListSource(UUID object, String base, List<String> array, String count, int format, boolean execution) { }
+    record Executable(UUID target, String text) { }
 
     private final Connection connection;
     private final WorldAuthorization authorization;
@@ -34,6 +36,8 @@ final class DescriptionProperties {
     private final UUID requester;
     private final UUID receiver;
     private final Set<Read> reads = new LinkedHashSet<>();
+    private final Set<Read> executions = new LinkedHashSet<>();
+    private UUID executionTarget;
     private int probeCount;
 
     DescriptionProperties(Connection connection, WorldAuthorization authorization,
@@ -43,6 +47,7 @@ final class DescriptionProperties {
         this.principal = principal;
         this.requester = requester;
         this.receiver = receiver;
+        this.executionTarget = receiver;
     }
 
     String read(String operation, String path, String selector) throws SQLException {
@@ -75,8 +80,30 @@ final class DescriptionProperties {
             return position > 0 && position <= elements.size() ? elements.get(position - 1) : "";
         }
         if (source.object() == null || source.format() < 0) return "";
-        return property(source.object(), PropertyListFormat.path(source.base(), source.format(), position), true)
+        String path = PropertyListFormat.path(source.base(), source.format(), position);
+        return (source.execution() ? visibleForExecution(source.object(), path) : property(source.object(), path, true))
                 .map(Value::text).orElse("");
+    }
+
+    String executeListItem(ListSource source, int position) throws SQLException {
+        if (source.object() == null) return "";
+        if (source.array() != null) {
+            requireExecution(source.object(), source.base());
+            return position > 0 && position <= source.array().size() ? source.array().get(position - 1) : "";
+        }
+        if (source.format() < 0) return "";
+        String path = PropertyListFormat.path(source.base(), source.format(), position);
+        probe();
+        if (!mayExecute(source.object(), path)) {
+            if (EnvironmentPropertyGate.allows(connection, principal, receiver, source.object(), path)) {
+                reads.add(new Read(source.object(), path, true));
+                Optional<Value> value = fetch(source.object(), path);
+                if (value.isEmpty() || value.get().text().isEmpty()) return "";
+            }
+            throw new IllegalArgumentException("MPI property execution denied.");
+        }
+        executions.add(new Read(source.object(), path, true));
+        return fetch(source.object(), path).map(Value::text).orElse("");
     }
 
     String listSelect(String path, String selector, int position) throws SQLException {
@@ -190,7 +217,7 @@ final class DescriptionProperties {
         Optional<Value> pointer = strict ? property(object, path) : inherited(object, path);
         if (pointer.isEmpty() || pointer.get().text().isEmpty()) return "";
         String destination = PropertyCommand.path(pointer.get().text());
-        return (strict ? property(object, destination) : inherited(object, destination)).map(Value::text).orElse("");
+        return executable(object, destination, strict).map(Value::text).orElse("");
     }
 
     void recheck() throws SQLException {
@@ -203,11 +230,21 @@ final class DescriptionProperties {
                 throw new IllegalArgumentException("Description property access was revoked.");
             }
         }
+        for (Read read : executions) {
+            if (!ExecutionPropertyGate.allows(connection, ExecutionPropertyGate.Policy.PROPERTY,
+                    principal, receiver, read.object(), read.path())) {
+                throw new IllegalArgumentException("Description property execution permission was revoked.");
+            }
+        }
     }
+
+    UUID executionTarget() { return executionTarget; }
+
+    void executionTarget(UUID target) { executionTarget = target; }
 
     private UUID target(String selector) throws SQLException {
         String name = selector.strip();
-        if (name.equalsIgnoreCase("this")) return receiver;
+        if (name.equalsIgnoreCase("this")) return executionTarget;
         if (name.isEmpty()) throw new IllegalArgumentException("MPI property target is required.");
         ObjectExamination.Target found = ObjectExamination.resolve(
                 connection, requester, principal, name, MATCH_TYPES, false);
@@ -255,6 +292,10 @@ final class DescriptionProperties {
             throw new IllegalArgumentException("MPI property access denied.");
         }
         reads.add(new Read(object, path, inherited));
+        return fetch(object, path);
+    }
+
+    private Optional<Value> fetch(UUID object, String path) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT prop_type::text,
                     CASE prop_type
@@ -278,6 +319,7 @@ final class DescriptionProperties {
                         if (rows.getInt(3) > MAX_LINES) {
                             throw new IllegalArgumentException("MPI property list limit exceeded.");
                         }
+
                         elements = array(object, path);
                         yield String.join("\r", elements);
                     }
@@ -287,6 +329,67 @@ final class DescriptionProperties {
                 };
                 if (text == null) throw new IllegalArgumentException("MPI property value limit exceeded.");
                 return Optional.of(new Value(type, bounded(text), elements));
+            }
+        }
+    }
+
+    private boolean mayExecute(UUID object, String path) throws SQLException {
+        return ExecutionPropertyGate.allows(connection, ExecutionPropertyGate.Policy.PROPERTY,
+                principal, receiver, object, path);
+    }
+
+    private void requireExecution(UUID object, String path) throws SQLException {
+        probe();
+        if (!mayExecute(object, path)) throw new IllegalArgumentException("MPI property execution denied.");
+        executions.add(new Read(object, path, true));
+    }
+
+    private Optional<Value> visibleForExecution(UUID object, String path) throws SQLException {
+        probe();
+        boolean readable = EnvironmentPropertyGate.allows(connection, principal, receiver, object, path);
+        boolean executable = mayExecute(object, path);
+        if (!readable && !executable) return Optional.empty();
+        Optional<Value> value = fetch(object, path);
+        if (value.isPresent()) {
+            if (executable) executions.add(new Read(object, path, true));
+            else reads.add(new Read(object, path, true));
+        }
+        return value;
+    }
+
+    private Optional<Value> executable(UUID object, String path, boolean strict) throws SQLException {
+        Set<UUID> visited = new HashSet<>();
+        for (UUID current = object; current != null;) {
+            if (!visited.add(current) || visited.size() > MAX_ANCESTORS) {
+                throw new IllegalArgumentException("MPI property inheritance limit or cycle.");
+            }
+            probe();
+            boolean allowed = mayExecute(current, path);
+            boolean readable = !strict && EnvironmentPropertyGate.allows(
+                    connection, principal, receiver, current, path);
+            if (strict && !allowed) throw new IllegalArgumentException("MPI property execution denied.");
+            if (allowed || readable) {
+                Optional<Value> value = fetch(current, path);
+                if (value.isPresent()
+                        && (value.get().type() == PropertyCommand.Type.ARRAY || !value.get().text().isEmpty())) {
+                    if (!allowed) throw new IllegalArgumentException("MPI property execution denied.");
+                    executions.add(new Read(current, path, true));
+                    return value;
+                }
+            }
+            if (strict) break;
+            current = location(current);
+        }
+        return Optional.empty();
+    }
+
+    private UUID location(UUID object) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT location_id FROM objects WHERE id=? AND object_type <> 'USER'")) {
+            query.setObject(1, object);
+            try (ResultSet rows = query.executeQuery()) {
+                if (!rows.next()) throw new SQLException("MPI property holder is unavailable");
+                return rows.getObject(1, UUID.class);
             }
         }
     }
@@ -368,44 +471,75 @@ final class DescriptionProperties {
     }
 
     ListSource resolveList(String path, String selector) throws SQLException {
-        return resolveList(target(selector), PropertyCommand.path(path));
+        return resolveList(target(selector), PropertyCommand.path(path), false);
+    }
+
+    ListSource resolveExecutionList(String path, String selector) throws SQLException {
+        return resolveList(target(selector), PropertyCommand.path(path), true);
+    }
+
+    Executable resolveExecutable(String operation, String path, String selector) throws SQLException {
+        UUID object = target(selector);
+        String base = PropertyCommand.path(path);
+        if (!operation.equals("LEXEC")) {
+            return new Executable(object, executable(object, base, operation.equals("EXEC!"))
+                    .map(Value::text).orElse(""));
+        }
+        ListSource source = resolveList(object, base, true);
+        int count = listCount(source);
+        if (count == 0) throw new IllegalArgumentException("MPI property list is empty.");
+        StringBuilder text = new StringBuilder();
+        for (int position = 1; position <= count; position++) {
+            String item = executeListItem(source, position);
+            int start = 0;
+            while (start < item.length() && Character.isWhitespace(item.charAt(start))) start++;
+            text.append(item, start, item.length());
+            while (!text.isEmpty() && text.charAt(text.length() - 1) == ' ') text.setLength(text.length() - 1);
+            bounded(text.toString());
+        }
+        return new Executable(object, text.toString());
     }
 
     private ListSource resolveList(UUID object, String base) throws SQLException {
+        return resolveList(object, base, false);
+    }
+
+    private ListSource resolveList(UUID object, String base, boolean execution) throws SQLException {
         Set<UUID> visited = new HashSet<>();
         for (UUID current = object; current != null;) {
             if (!visited.add(current) || visited.size() > MAX_ANCESTORS) {
                 throw new IllegalArgumentException("MPI property inheritance limit or cycle.");
             }
-            Optional<Value> root = property(current, base, true);
+            Optional<Value> root = execution ? visibleForExecution(current, base) : property(current, base, true);
             if (root.isPresent() && root.get().type() == PropertyCommand.Type.ARRAY) {
-                return new ListSource(current, base, root.get().elements(), null, -1);
+                return new ListSource(current, base, root.get().elements(), null, -1, execution);
+            }
+            ListFormat detected = listFormat(current, base, execution);
+            int format = detected.format();
+            boolean internalCount = execution && detected.executableMarker() != null;
+            if (internalCount) {
+                executions.add(new Read(current, detected.executableMarker(), true));
             }
             String count = null;
             for (String path : List.of(base + "#", base + "/#")) {
-                Optional<Value> value = property(current, path, true);
+                if (internalCount) probe();
+                Optional<Value> value = internalCount ? fetch(current, path) : property(current, path, true);
                 if (value.isPresent() && !value.get().text().isEmpty()) {
                     count = value.get().text();
                     break;
                 }
             }
-            int format = listFormat(current, base);
-            if (count != null || format >= 0) return new ListSource(current, base, null, count, format);
-            try (PreparedStatement query = connection.prepareStatement(
-                    "SELECT location_id FROM objects WHERE id=? AND object_type <> 'USER'")) {
-                query.setObject(1, current);
-                try (ResultSet rows = query.executeQuery()) {
-                    if (!rows.next()) throw new SQLException("MPI property holder is unavailable");
-                    current = rows.getObject(1, UUID.class);
-                }
-            }
+            if (count != null || format >= 0) return new ListSource(current, base, null, count, format, execution);
+            current = location(current);
         }
-        return new ListSource(null, base, null, null, -1);
+        return new ListSource(null, base, null, null, -1, execution);
     }
 
-    private int listFormat(UUID object, String base) throws SQLException {
+    private ListFormat listFormat(UUID object, String base, boolean execution) throws SQLException {
         int format = -1;
         String marker = null;
+        String executableMarker = null;
+        boolean markerRead = false;
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT prop_path, prop_type <> 'STRING' OR prop_text <> ''
                 FROM object_properties WHERE object_id=? AND starts_with(lower(prop_path), lower(?))
@@ -416,18 +550,27 @@ final class DescriptionProperties {
                 while (rows.next()) {
                     String path = rows.getString(1);
                     int candidate = PropertyListFormat.format(base, path);
-                    if (candidate < 0 || !EnvironmentPropertyGate.allows(
-                            connection, principal, receiver, object, path)) continue;
+                    if (candidate < 0) continue;
+                    boolean readable = EnvironmentPropertyGate.allows(connection, principal, receiver, object, path);
+                    boolean executable = execution && mayExecute(object, path);
+                    if (!readable && !executable) continue;
                     probe();
-                    if (rows.getBoolean(2) && (format < 0 || candidate < format)) {
-                        format = candidate;
-                        marker = path;
+                    if (rows.getBoolean(2)) {
+                        if (executable && executableMarker == null) executableMarker = path;
+                        if (format < 0 || candidate < format) {
+                            format = candidate;
+                            marker = path;
+                            markerRead = !executable;
+                        }
                     }
                 }
             }
         }
-        if (marker != null) reads.add(new Read(object, marker, true));
-        return format;
+        if (marker != null) {
+            if (markerRead) reads.add(new Read(object, marker, true));
+            else executions.add(new Read(object, marker, true));
+        }
+        return new ListFormat(format, executableMarker);
     }
 
     private int parseListCount(String text) {

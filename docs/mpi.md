@@ -122,8 +122,8 @@ data into executable code at the wrong time.
 
 In the compatibility-oriented mode, `{eval:...}` deliberately remains an
 explicit decision by the author to execute its input. That input can be built
-from properties, lists, variables, and other expressions, so future checks on
-direct property execution will not by themselves prevent
+from properties, lists, variables, and other expressions, so checks on
+direct property execution do not prevent
 `{eval:{prop:...}}` or `{eval:{list:...}}` from executing readable content.
 The author must trust everyone who can supply or change that content with the
 consumer's execution authority. Document this prominently in user guidance;
@@ -198,8 +198,8 @@ remain across that object's ownership transfer, including source-side denies
 that name it. Owner-scoped consumer denies match current ownership dynamically.
 Applicable macro denies also survive a group ownership transfer.
 Independent `mpi.macro` and `mpi.property` gate rules and decision evaluators
-are available for management, but neither macro lookup nor the existing MPI
-functions enforce them yet. Owner-issued execution grants require a
+are available for management. Description property execution enforces
+`mpi.property`; property macro lookup is not implemented. Owner-issued execution grants require a
 site-opened path; same-owner defaults include `@` paths. See
 [execution gates](policy-gates.md#mpi-macro-and-property-execution).
 Detailed eligibility and active-expansion tracking still need design. Loss of
@@ -243,12 +243,11 @@ result of `{nl}`. Several operations accept another separator. Property lists
 can also be represented as numbered properties: legacy lookup tries `name#/N`,
 `name/N`, and `nameN` separately for each position and may mix ancestors;
 counts may come from `name#` or `name/#`, or be inferred from consecutive
-nonempty entries. TinyMIRE's `list`, `concat`, `select`, `rand`, and `timesub`
+nonempty entries. TinyMIRE's `list`, `concat`, `select`, `rand`, `timesub`, and `lexec`
 instead pin the nearest eligible source and one line format, with count and
 line formats selected independently. See the
 [description contract](objectmethods.md#implemented-first-slice-local-describe)
-for the rules. The standalone interpreter's `lexec` still uses the old
-lookup pending executable-property design. Standalone stores must support
+for the rules. Standalone stores must support
 property-path discovery for the new list operations.
 `list`, `concat`, `lexec`, `rand`,
 `select`, and `timesub` do not all join, select, or evaluate their entries in
@@ -260,16 +259,15 @@ entry and `rand`/`timesub` have registry-level result postparsing.
 integer and object-reference properties are converted to strings. `index`
 performs a second property lookup using the first value and postparses the
 result. Read, execute, write, and property privacy checks are not equivalent.
-This needs an explicit mapping to TinyMIRE's typed properties and future
-authorization, not a raw database shortcut.
+Live descriptions use TinyMIRE's typed conversions and distinct authorization.
 
-For future integration, `{index}`'s first lookup is an environmental read
-of the pointer; its second lookup executes the named property's value and
-must use the direct-property execution gate. `{index!}` uses strict,
-non-inherited lookups instead. The two inherited lookups can select different
+In descriptions, `{index}`'s first lookup is an environmental read
+of the pointer; its second lookup uses the direct-property execution gate.
+`{index!}` uses a strict direct read for the pointer and strict execution for
+the destination. The two inherited `{index}` lookups can select different
 holders. Both forms evaluate the result in the current MPI context rather
-than adopting `{exec}`'s execution target. The execution gate is not wired
-to either form yet.
+than adopting `{exec}`'s execution target. The standalone interpreter uses
+its reference permission policy and `runAs` behavior, not the live gate.
 
 ## Registered function inventory
 
@@ -411,8 +409,8 @@ request-scoped. For a local description, `{print:...}` accumulates
 values in execution order without automatic separators, returning an empty
 string at its expression position. On success the printed prefix precedes
 the final result; `A{print:B}C{print:D}E` produces `BDACE`. Failure discards
-the buffered output. Future same-frame macros and `{exec}` should share the
-buffer; a separate method call should buffer and return its own output.
+the buffered output. Nested `{exec}` shares the buffer; future same-frame
+macros should share it too. A separate method call should buffer and return its own output.
 Future authorized effects would not be rolled back on later failure. A
 foreground calling mode may deliver prints directly and needs its own
 contract. `ResponseBuffer` buffers command responses, not MPI output.
@@ -522,9 +520,9 @@ underlying services or policies differ. The
 [function status inventory](mpi-function-status.md) distinguishes standalone
 reference code from functions available in live descriptions.
 
-1. **Property macros and reusable code:** `_msgmacs/`, `exec`, `exec!`, and
-   `lexec`. Characterize legacy lookup and evaluation, then define eligible
-   code sources and their authority. Some standalone reference code exists.
+1. **Property macros and reusable code:** `exec`, `exec!`, and `lexec` are
+   available in descriptions with property-execution gates. `_msgmacs/`
+   lookup and its separate macro authorization remain to be implemented.
 2. **List, text, and pattern operations:** `commas`, `fold`, `lcommon`,
    `lremove`, `lsort`, `lunion`, `lunique`, and `smatch` are implemented in
    both the standalone interpreter and descriptions. See the function

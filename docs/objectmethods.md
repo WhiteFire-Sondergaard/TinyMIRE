@@ -345,10 +345,13 @@ null elements, dictionaries, and unavailable references fail. A list or
 ordinary property read returns data without parsing it. `{eval:{list:...}}`
 explicitly parses the selected content under the same authority and limits;
 `{index:path}` and `{index!:path}` read a property naming another property
-and, matching legacy semantics, automatically parse the second value.
+and, matching legacy semantics, automatically parse the second value. The
+pointer uses environmental read authorization for `index` and direct read
+authorization for `index!`; the destination uses `mpi.property` execution
+authorization. Both parse the result in the current `this` context.
 Only evaluate content whose writers are trusted with that authority.
 In particular, `{eval:...}` can execute text obtained through ordinary reads;
-planned authorization checks for direct property execution will not
+authorization checks for direct property execution do not
 automatically apply to text assembled and passed to `eval`. See the
 [MPI evaluation notes](mpi.md#text-calls-and-evaluation) for the
 compatibility decision and possible future strict-mode exploration.
@@ -361,7 +364,30 @@ positions; nonpositive starting indices check only that exact position.
 `{timesub:period,offset,path[,object]}` selects an entry using epoch seconds,
 a period in seconds, and a seconds offset. Both evaluate the selected text
 as MPI under the same authority and limits. They fail on an empty or missing
-list, and `timesub` requires a positive period.
+list, and `timesub` requires a positive period. Only the selected entry is
+executed, subject to `mpi.property` authorization.
+
+`{exec:path[,object]}` executes the first eligible inherited value;
+`{exec!:path[,object]}` uses only the target object. `{lexec:path[,object]}`
+joins a pinned property list without separators and executes it as one
+expression; it fails on a missing or empty list. These functions set `this`
+to the requested target while parsing, even if the value is inherited, then
+restore the previous target. They retain the original description consumer's
+authority; the property holder does not confer its owner's authority.
+`mpi.property` checks the actual code-bearing property holder and path.
+In inherited lookup, a candidate invisible to both environmental read and
+execution access is skipped; a visible nonempty candidate without execution
+permission fails rather than falling through.
+
+Executable list discovery uses environmental-read or execution eligibility.
+When an executable numbered entry establishes access to a list, its associated
+count is used internally without an additional read grant. `lexec` checks each
+numbered position it consumes; a missing or empty position without execution
+permission is accepted only if environmental read access establishes that it
+is empty. An ARRAY uses execution permission on the ARRAY property. Execution
+permissions and any environmental reads used are rechecked before mutations
+and successful completion. Execution access does not grant ordinary property
+reads or directory enumeration.
 
 For these selectors, an ARRAY on the selected source takes precedence over
 numbered properties on that source. Its entries are one-based elements, even if an element
@@ -535,8 +561,9 @@ approve broader use, including a global macro directory. Macro read access
 and authorization to execute a macro are distinct. Cross-owner use requires
 source-side execution permission as well as consumer-side trust;
 consumer trust alone cannot authorize use of another owner's private macro.
-The separate `mpi.macro` and `mpi.property` gate policies can be managed,
-but are not yet enforced by MPI operations; see
+The separate `mpi.macro` and `mpi.property` gate policies can be managed;
+direct property execution enforces `mpi.property`, while macro lookup remains
+unimplemented. See
 [execution gates](policy-gates.md#mpi-macro-and-property-execution).
 A consumer-side deny may exclude a macro source or path for an individual
 object or for objects owned by a named persona or group, despite broader

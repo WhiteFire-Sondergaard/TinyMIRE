@@ -246,7 +246,12 @@ public class FunctionsTest {
 
         town.properties.set(BOX, "code#/1", "near");
         town.properties.set(TestWorld.ROOM, "code#/2", "ancestor");
-        assertEquals("nearancestor", town.output("{lexec:code}"));
+        assertEquals("near", town.output("{lexec:code}"));
+
+        town.properties.set(TestWorld.ROOM, "inherited", "{add:2,3}");
+        assertEquals("5|", town.output("{exec:inherited}|{exec!:inherited}"));
+        town.properties.set(BOX, "inherited", "{add:3,4}");
+        assertEquals("7", town.output("{exec!:inherited}"));
     }
 
     @Test

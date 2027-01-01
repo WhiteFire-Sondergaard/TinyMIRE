@@ -150,6 +150,14 @@ public class DescriptionMpiTest {
                 assertEquals("me", target);
                 return position == 1 ? "{add:2,3}" : "";
             }
+
+            public DescriptionMpi.ListSource openExecutionList(String path, String target) {
+                return new DescriptionMpi.ListSource() {
+                    public int count() { return listCount(path, target); }
+                    public String item(int position) { return listItem(path, target, position); }
+                    public String executableItem(int position) { return listItem(path, target, position); }
+                };
+            }
         };
         assertEquals("{add:2,3}|5|5", DescriptionMpi.evaluate(
                 "{select:2,items,me}|{rand:items,me}|{timesub:1,0,items,me}",
@@ -158,6 +166,24 @@ public class DescriptionMpiTest {
                 "{rand:items}", DescriptionMpiTest::identity));
         assertThrows(IllegalArgumentException.class, () -> DescriptionMpi.evaluate(
                 "{timesub:0,0,items,me}", DescriptionMpiTest::identity, properties));
+    }
+
+    @Test
+    public void executableScopeClosesWhenNestedParsingFails() {
+        int[] closed = {0};
+        DescriptionMpi.Property properties = new DescriptionMpi.Property() {
+            public String read(String operation, String path, String target) { return ""; }
+
+            public DescriptionMpi.Executable openExecutable(String operation, String path, String target) {
+                return new DescriptionMpi.Executable() {
+                    public String text() { return "{tell:unavailable}"; }
+                    public void close() { closed[0]++; }
+                };
+            }
+        };
+        assertThrows(IllegalArgumentException.class, () -> DescriptionMpi.evaluate(
+                "{exec:code}", DescriptionMpiTest::identity, properties));
+        assertEquals(1, closed[0]);
     }
 
     @Test

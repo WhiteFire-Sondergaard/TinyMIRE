@@ -9,6 +9,15 @@ public final class DescriptionMpi {
     public interface ListSource {
         int count();
         String item(int position);
+
+        default String executableItem(int position) {
+            throw new IllegalArgumentException("MPI property execution is unavailable.");
+        }
+    }
+
+    public interface Executable extends AutoCloseable {
+        String text();
+        @Override void close();
     }
 
     @FunctionalInterface
@@ -33,6 +42,14 @@ public final class DescriptionMpi {
                 public int count() { return listCount(path, target); }
                 public String item(int position) { return listItem(path, target, position); }
             };
+        }
+
+        default ListSource openExecutionList(String path, String target) {
+            throw new IllegalArgumentException("MPI property execution is unavailable.");
+        }
+
+        default Executable openExecutable(String operation, String path, String target) {
+            throw new IllegalArgumentException("MPI property execution is unavailable.");
         }
 
         default String listSelect(String path, String target, int position) {

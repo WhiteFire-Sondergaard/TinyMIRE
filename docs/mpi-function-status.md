@@ -63,8 +63,8 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `div` | Yes | Yes | Integer division; division by zero returns `0`. |
 | `eq` | Yes | Yes | Numeric or case-insensitive text comparison. |
 | `eval` | Yes | Yes | Parses the evaluated argument again in the same invocation. |
-| `exec` | No | Yes | Interpreter property execution only; no live description support. |
-| `exec!` | No | No | Strict property execution. |
+| `exec` | Partial | Yes | Inherited property execution; descriptions enforce `mpi.property`. |
+| `exec!` | Partial | Yes | Strict property execution; descriptions enforce `mpi.property`. |
 | `exits` | No | Yes | Interpreter object-store operation only. |
 | `filter` | Yes | Yes | Evaluates a predicate over a text list; bounded iterations. |
 | `flags` | No | No | Object flags. |
@@ -82,8 +82,8 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `idle` | No | No | Presence metadata. |
 | `if` | Yes | Yes | Only the selected branch is evaluated. |
 | `inc` | Yes | Yes | Changes an invocation-local variable. |
-| `index` | Partial | Yes | Authorized inherited double property read; result is parsed again. |
-| `index!` | Partial | No | Strict double property read and result parsing exist only in the description path. |
+| `index` | Partial | Yes | In descriptions, environmental pointer read followed by gated execution. |
+| `index!` | Partial | No | Strict direct pointer read and gated execution in descriptions. |
 | `instr` | Yes | Yes | Case-insensitive text search. |
 | `isdbref` | No | Yes | Interpreter object-store check only. |
 | `isnum` | Yes | Yes | Uses the interpreter's legacy-style number predicate. |
@@ -93,7 +93,7 @@ and [MPI research](mpi.md) for authority, details and open questions.
 | `lcommon` | Yes | Yes | Case-insensitive intersection, in second-list order. |
 | `le` | Yes | Yes | Numeric or case-insensitive text comparison. |
 | `left` | Yes | Yes | Width and fill are bounded. |
-| `lexec` | No | Yes | Interpreter property-list execution only. |
+| `lexec` | Partial | Yes | Executes a pinned property list; descriptions enforce `mpi.property`. |
 | `links` | No | No | Object relationships. |
 | `list` | Partial | Yes | Description reads authorized legacy lists or ARRAYs, joined with carriage returns; no implicit evaluation. |
 | `listprops` | Partial | Yes | Direct, authorized immediate children; legacy wildcard matching and output limit. Standalone stores must support enumeration. |
@@ -177,8 +177,9 @@ does not require a count and searches at most 1000 positions, subject to the
 property-read budget. Native ARRAYs use one-based element positions, including
 elements containing carriage returns; an ARRAY takes precedence over numbered
 properties on the selected source even for nonpositive `select` indices.
-Numbered list operations pin the nearest eligible source and a single line
-format; standalone `lexec` retains its existing lookup for now.
+Numbered list operations, including standalone `lexec`, pin the nearest
+eligible source and a single line format. Standalone execution uses its
+reference permission policy rather than the live database gates.
 `timesub` uses Java long arithmetic for epoch calculations; this need not
 reproduce overflow in a legacy server's native `long`.
 

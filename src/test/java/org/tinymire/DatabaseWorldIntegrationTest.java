@@ -1517,6 +1517,148 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
+    public void descriptionExecutesPropertiesWithNestedTargetsAndPinnedLists() throws Exception {
+        loadFixture();
+        UUID room = objectId("Start/Limbo");
+        long roomRef = dbref(room);
+        execute(admin, """
+                UPDATE objects SET owner_id=(SELECT owner_id FROM objects WHERE id='%s') WHERE dbref=0;
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ('%s', '/outer', 'STRING', '{ref:this}/{exec!:inner,#0}/{ref:this}'),
+                    ((SELECT id FROM objects WHERE dbref=0), '/inner', 'STRING', '{print:P}{ref:this}'),
+                    ((SELECT id FROM objects WHERE dbref=0), '/inherited', 'STRING', '{ref:this}'),
+                    ('%s', '/block#', 'STRING', '3'),
+                    ('%s', '/block#/1', 'STRING', '{toupper:'),
+                    ('%s', '/block#/3', 'STRING', 'hello}');
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_json)
+                    VALUES ('%s', '/array', 'ARRAY', '["{add:", "2,3}"]');
+                UPDATE object_properties SET prop_text=
+                    '{ref:this}|{exec!:outer}|{ref:this}|{exec:inherited}|{exec!:inherited}|'
+                    || '{lexec:block}|{lexec:array}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(room, room, room, room, room, room, room));
+        String ref = "#" + roomRef;
+        assertEquals("P" + ref + "|" + ref + "/#0/" + ref + "|" + ref + "|" + ref + "||HELLO|5",
+                world.look(actor()).description());
+    }
+
+    @Test
+    public void descriptionPropertyExecutionRequiresBothGatesWithoutGrantingReads() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        String source = "#" + dbref(explorer);
+        String consumer = "#" + dbref(room);
+        execute(admin, """
+                INSERT INTO object_properties (object_id, prop_path, prop_type, prop_text) VALUES
+                    ('%s', '/code', 'STRING', '{add:2,3}'),
+                    ('%s', '/pointer', 'STRING', 'code'),
+                    ('%s', '/single#', 'STRING', '1'),
+                    ('%s', '/single#/1', 'STRING', '{add:3,4}'),
+                    ('%s', '/block#', 'STRING', '2'),
+                    ('%s', '/block#/1', 'STRING', '{toupper:'),
+                    ('%s', '/block#/2', 'STRING', 'hello}'),
+                    ('%s', '/selected#', 'STRING', '2'),
+                    ('%s', '/selected#/1', 'STRING', '{add:4,5}'),
+                    ('%s', '/selected#/2', 'STRING', '{tell:unselected}'),
+                    ('%s', '/write', 'STRING', '{store:x,private}'),
+                    ('%s', '/context', 'STRING', '{ref:this}');
+                UPDATE object_properties SET prop_text='{exec!:code,%s}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(explorer, explorer, explorer, explorer, explorer, explorer, explorer,
+                        explorer, explorer, explorer, explorer, explorer, source, room));
+        assertThrows(IllegalArgumentException.class, () -> world.look(explorer));
+        world.capabilityCommand(wizard, "gatecreate", "mpi.property", "publish site * * tree / allow");
+        String sourceGrant = world.capabilityCommand(explorer, "gatecreate", "mpi.property",
+                "source source * object:me tree / allow").getFirst().split(" ")[3];
+        assertThrows(IllegalArgumentException.class, () -> world.look(explorer));
+        world.capabilityCommand(wizard, "gatecreate", "mpi.property",
+                "accept consumer object:" + consumer + " object:" + source + " tree / allow");
+        assertEquals("5", world.look(explorer).description());
+
+        execute(admin, """
+                UPDATE object_properties SET prop_text=
+                    '{prop:code,%s}|{exec:code,%s}|{rand:single,%s}|'
+                    || '{timesub:1,0,single,%s}|{lexec:block,%s}|{timesub:1,0,selected,%s}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(source, source, source, source, source, source, room));
+        assertEquals("|5|7|7|HELLO|9", world.look(explorer).description());
+
+        String deniedLine = world.capabilityCommand(wizard, "gatecreate", "mpi.property",
+                "accept consumer object:" + consumer + " object:" + source + " exact /block#/2 deny")
+                .getFirst().split(" ")[3];
+        assertThrows(IllegalArgumentException.class, () -> world.look(explorer));
+        world.capabilityCommand(wizard, "gaterevoke", deniedLine, "");
+
+        String readMarker = world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "source site * object:" + source + " exact /block#/1 allow").getFirst().split(" ")[3];
+        DescriptionProperties listProperties = new DescriptionProperties(admin, new DatabaseAuthorization(),
+                wizard, explorer, room);
+        DescriptionProperties.ListSource list = listProperties.resolveExecutionList("block", source);
+        assertEquals(2, listProperties.listCount(list));
+        assertEquals("{toupper:", listProperties.executeListItem(list, 1));
+        world.capabilityCommand(wizard, "gaterevoke", readMarker, "");
+        listProperties.recheck();
+
+        execute(admin, """
+                UPDATE object_properties SET prop_text='3' WHERE object_id='%s' AND prop_path='/block#';
+                UPDATE object_properties SET prop_path='/block#/3' WHERE object_id='%s' AND prop_path='/block#/2';
+                UPDATE object_properties SET prop_text='{lexec:block,%s}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(explorer, explorer, source, room));
+        String deniedGap = world.capabilityCommand(wizard, "gatecreate", "mpi.property",
+                "accept consumer object:" + consumer + " object:" + source + " exact /block#/2 deny")
+                .getFirst().split(" ")[3];
+        String readGap = world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "source site * object:" + source + " exact /block#/2 allow").getFirst().split(" ")[3];
+        assertEquals("HELLO", world.look(explorer).description());
+        world.capabilityCommand(wizard, "gaterevoke", readGap, "");
+        assertThrows(IllegalArgumentException.class, () -> world.look(explorer));
+        world.capabilityCommand(wizard, "gaterevoke", deniedGap, "");
+
+        execute(admin, """
+                UPDATE object_properties SET prop_text='{exec!:write,%s}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(source, room));
+        assertThrows(IllegalArgumentException.class, () -> world.look(explorer));
+        try (PreparedStatement query = admin.prepareStatement(
+                "SELECT count(*) FROM object_properties WHERE object_id=? AND prop_path='/private'")) {
+            query.setObject(1, explorer);
+            try (ResultSet rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                assertEquals(0, rows.getInt(1));
+            }
+        }
+
+        world.capabilityCommand(wizard, "gatecreate", "envprop",
+                "source site * object:" + source + " exact /pointer allow");
+        execute(admin, """
+                UPDATE object_properties SET prop_text='{index:pointer,%s}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(source, room));
+        assertEquals("5", world.look(explorer).description());
+        execute(admin, """
+                UPDATE object_properties SET prop_text='context'
+                    WHERE object_id='%s' AND prop_path='/pointer';
+                UPDATE object_properties SET prop_text='{index:pointer,%s}|{ref:this}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(explorer, source, room));
+        assertEquals(consumer + "|" + consumer, world.look(explorer).description());
+
+        DescriptionProperties properties = new DescriptionProperties(admin, new DatabaseAuthorization(),
+                wizard, explorer, room);
+        assertEquals("{add:2,3}", properties.resolveExecutable("EXEC!", "code", source).text());
+        world.capabilityCommand(explorer, "gaterevoke", sourceGrant, "");
+        assertThrows(IllegalArgumentException.class, properties::recheck);
+        execute(admin, """
+                UPDATE object_properties SET prop_text='{exec!:code,%s}'
+                    WHERE object_id='%s' AND lower(prop_path)='/_/de'
+                """.formatted(source, room));
+        assertThrows(IllegalArgumentException.class, () -> world.look(explorer));
+    }
+
+    @Test
     public void descriptionReadsAndEvaluatesLegacyAndNativePropertyLists() throws Exception {
         loadFixture();
         UUID room = objectId("Start/Limbo");

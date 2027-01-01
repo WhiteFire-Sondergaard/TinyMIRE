@@ -23,7 +23,6 @@ final class PropertyAccess {
     }
 
     private static final int MAX_LIST_NAME_LENGTH = 512;
-    private static final List<String> LIST_ITEM_FORMATS = List.of("%s#/%d", "%s/%d", "%s%d");
 
     private PropertyAccess() {
     }
@@ -77,41 +76,6 @@ final class PropertyAccess {
     private static String mutationPath(String name) {
         String path = PropertyNames.normalized(name);
         return path.contains("\r") || path.contains(":") ? "" : path;
-    }
-
-    /** Item {@code position} of a list, trying name#/N, name/N, then nameN. */
-    static Optional<String> listItem(Invocation mpi, Context ctx, int dbref, String listName, int position) {
-        String base = listBase(listName);
-        for (String format : LIST_ITEM_FORMATS) {
-            Optional<String> value = readInherited(mpi, ctx, dbref, format.formatted(base, position));
-            if (value.isEmpty() || !value.get().isEmpty()) {
-                return value;
-            }
-        }
-        return Optional.of("");
-    }
-
-    /** The count in name# or name/#, else the number of items before the first empty one. */
-    static int listCount(Invocation mpi, Context ctx, int dbref, String listName) {
-        String base = listBase(listName);
-        for (String countProp : List.of(base + "#", base + "/#")) {
-            Optional<String> value = readInherited(mpi, ctx, dbref, countProp);
-            if (value.isPresent() && !value.get().isEmpty()) {
-                return LegacyText.atoi(value.get());
-            }
-        }
-        int position = 1;
-        while (position < MAX_LIST_LENGTH) {
-            Optional<String> item = listItem(mpi, ctx, dbref, listName, position);
-            if (item.isEmpty()) {
-                return 0;
-            }
-            if (item.get().isEmpty()) {
-                break;
-            }
-            position++;
-        }
-        return position - 1;
     }
 
     static DescriptionMpi.ListSource resolveList(Invocation mpi, Context ctx, int dbref, String listName,
@@ -175,14 +139,13 @@ final class PropertyAccess {
     }
 
     static Optional<String> joinResolvedList(Invocation mpi, Context ctx, int dbref, String listName, Join join) {
-        DescriptionMpi.ListSource list = resolveList(mpi, ctx, dbref, listName, join == Join.LINES ? "LIST" : "CONCAT");
+        String function = switch (join) {
+            case LINES -> "LIST";
+            case SPACES -> "CONCAT";
+            case NOTHING -> "LEXEC";
+        };
+        DescriptionMpi.ListSource list = resolveList(mpi, ctx, dbref, listName, function);
         return joinList(list.count(), position -> Optional.of(list.item(position)), join);
-    }
-
-    /** get_concat_list: the whole list as one string; empty if the list has no items. */
-    static Optional<String> joinList(Invocation mpi, Context ctx, int dbref, String listName, Join join) {
-        int count = listCount(mpi, ctx, dbref, listName);
-        return joinList(count, position -> listItem(mpi, ctx, dbref, listName, position), join);
     }
 
     private static Optional<String> joinList(int count, IntFunction<Optional<String>> itemReader, Join join) {

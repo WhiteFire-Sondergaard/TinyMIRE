@@ -22,6 +22,7 @@ final class PropertyFunctions {
         into.put("DELPROP", PropertyFunctions::delprop);
         into.put("INDEX", PropertyFunctions::index);
         into.put("EXEC", PropertyFunctions::exec);
+        into.put("EXEC!", PropertyFunctions::execStrict);
         into.put("LEXEC", PropertyFunctions::lexec);
         into.put("LIST", (mpi, ctx, args) -> joinedList(mpi, ctx, args, "LIST", PropertyAccess.Join.LINES));
         into.put("CONCAT", (mpi, ctx, args) -> joinedList(mpi, ctx, args, "CONCAT", PropertyAccess.Join.SPACES));
@@ -162,6 +163,7 @@ final class PropertyFunctions {
     }
 
     private static String exec(Invocation mpi, Context ctx, List<String> args) {
+        if (mpi.isDescription()) return descriptionExec(mpi, ctx, args, "EXEC");
         int holder = optionalObjectArg(mpi, ctx, args, 1, "EXEC", ObjectAccess::matchWritable);
         String name = PropertyNames.withoutLeadingSlashes(args.get(0));
         String code = PropertyAccess.readInherited(mpi, ctx, holder, name)
@@ -169,12 +171,28 @@ final class PropertyFunctions {
         return runAs(mpi, ctx, holder, name, code, "EXEC", "propval");
     }
 
+    private static String execStrict(Invocation mpi, Context ctx, List<String> args) {
+        if (mpi.isDescription()) return descriptionExec(mpi, ctx, args, "EXEC!");
+        int holder = optionalObjectArg(mpi, ctx, args, 1, "EXEC!", ObjectAccess::matchWritable);
+        String name = PropertyNames.withoutLeadingSlashes(args.get(0));
+        String code = PropertyAccess.readStrict(mpi, ctx, holder, name)
+                .orElseThrow(() -> mpi.abort(ctx, "EXEC!", "Failed read."));
+        return runAs(mpi, ctx, holder, name, code, "EXEC!", "propval");
+    }
+
     private static String lexec(Invocation mpi, Context ctx, List<String> args) {
+        if (mpi.isDescription()) return descriptionExec(mpi, ctx, args, "LEXEC");
         int holder = optionalObjectArg(mpi, ctx, args, 1, "LEXEC", ObjectAccess::matchWritable);
         String name = PropertyNames.withoutLeadingSlashes(args.get(0));
-        String code = PropertyAccess.joinList(mpi, ctx, holder, name, PropertyAccess.Join.NOTHING)
+        String code = PropertyAccess.joinResolvedList(mpi, ctx, holder, name, PropertyAccess.Join.NOTHING)
                 .orElseThrow(() -> mpi.abort(ctx, "LEXEC", "Failed list read."));
         return runAs(mpi, ctx, holder, name, code, "LEXEC", "listval");
+    }
+
+    private static String descriptionExec(Invocation mpi, Context ctx, List<String> args, String operation) {
+        try (DescriptionMpi.Executable code = mpi.descriptionExecutable(operation, args.getFirst(), target(args))) {
+            return mpi.parseArg(ctx, code.text(), operation, "property");
+        }
     }
 
     /** Runs code read from a property, with that object as {@code this}. */
@@ -200,7 +218,7 @@ final class PropertyFunctions {
             throw mpi.abort(ctx, "RAND", "Failed list read.");
         }
         int position = (mpi.randomNumber() / 256) % count + 1;
-        return list.item(position);
+        return mpi.isDescription() ? list.executableItem(position) : list.item(position);
     }
 
     private static String select(Invocation mpi, Context ctx, List<String> args) {
@@ -225,7 +243,8 @@ final class PropertyFunctions {
         if (count == 0) throw mpi.abort(ctx, "TIMESUB", "Failed list read.");
         if (period < 1) throw mpi.abort(ctx, "TIMESUB", "Time period too short.");
         long slot = ((mpi.now().toEpochSecond() + offset) % period) * count / period;
-        return list.item((int) Math.abs(slot) + 1);
+        int position = (int) Math.abs(slot) + 1;
+        return mpi.isDescription() ? list.executableItem(position) : list.item(position);
     }
 
     private static DescriptionMpi.ListSource listSource(Invocation mpi, Context ctx, List<String> args, int pathArg,
@@ -233,7 +252,7 @@ final class PropertyFunctions {
         String path = args.get(pathArg);
         if (mpi.isDescription()) {
             String target = args.size() > pathArg + 1 ? args.get(pathArg + 1) : "this";
-            return mpi.descriptionListSource(path, target);
+            return mpi.descriptionExecutionList(path, target);
         }
         int holder = optionalObjectArg(mpi, ctx, args, pathArg + 1, function, ObjectAccess::matchReadable);
         return PropertyAccess.resolveList(mpi, ctx, holder, path, function);

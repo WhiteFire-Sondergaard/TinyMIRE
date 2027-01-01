@@ -40,7 +40,7 @@ final class Invocation {
             "SECS", "TIME", "DATE", "TZOFFSET", "FTIME", "CONVTIME", "CONVSECS",
             "TIMESTR", "LTIMESTR", "STIMESTR",
             "PROP", "PROP!", "PROPDIR", "LISTPROPS", "STORE", "DELPROP", "INDEX", "INDEX!", "LIST", "CONCAT",
-            "SELECT", "RAND", "TIMESUB",
+            "SELECT", "RAND", "TIMESUB", "EXEC", "EXEC!", "LEXEC",
             "NAME", "REF", "PRINT", "EXENV");
 
     static final class Variable {
@@ -165,8 +165,12 @@ final class Invocation {
         descriptionProperty.delete(path, target);
     }
 
-    DescriptionMpi.ListSource descriptionListSource(String path, String target) {
-        return descriptionProperty.openList(path, target);
+    DescriptionMpi.ListSource descriptionExecutionList(String path, String target) {
+        return descriptionProperty.openExecutionList(path, target);
+    }
+
+    DescriptionMpi.Executable descriptionExecutable(String operation, String path, String target) {
+        return descriptionProperty.openExecutable(operation, path, target);
     }
 
     String descriptionListSelect(String path, String target, int position) {
