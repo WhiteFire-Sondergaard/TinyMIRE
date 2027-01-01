@@ -152,9 +152,11 @@ final class PermissionInspection {
             result.addAll(policyDefaults(connection, actor, target, authorization, false));
             result.add("Envprop defaults: same-owner sources are eligible; other sources need approval. "
                     + "Source denials and consumer rules can override defaults; @ paths need site approval.");
+            result.add("MPI execution defaults: same-owner sources are eligible, including @ paths; "
+                    + "other sources need independent source permission and consumer trust.");
             List<String> gates = PolicyGates.relevant(connection, actor, target, false, offset, limit, true,
                     authorization);
-            if (gates.isEmpty()) result.add("No matching envprop rules.");
+            if (gates.isEmpty()) result.add("No matching gate rules.");
             else result.addAll(gates);
         }
         result.add("Potentially applicable rules, not an access decision; other context and hidden details may apply.");

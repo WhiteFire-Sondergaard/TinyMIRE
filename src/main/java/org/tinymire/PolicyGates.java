@@ -11,7 +11,7 @@ import java.util.UUID;
 
 final class PolicyGates {
     private record Selector(String kind, UUID id) { }
-    private record Rule(UUID id, String kind, String authority, Selector consumer, Selector source,
+    private record Rule(UUID id, String policy, String kind, String authority, Selector consumer, Selector source,
             String path, boolean subtree, String effect) { }
 
     private PolicyGates() { }
@@ -29,8 +29,9 @@ final class PolicyGates {
     private static List<String> create(Connection connection, UUID actor, String policy, String argument,
             WorldAuthorization authorization) throws SQLException {
         String[] parts = argument.trim().split("\\s+");
-        if (!policy.equalsIgnoreCase("envprop") || parts.length != 7) {
-            throw new IllegalArgumentException("Use @capability #gatecreate envprop="
+        policy = policy.toLowerCase(Locale.ROOT);
+        if (!List.of("envprop", "mpi.macro", "mpi.property").contains(policy) || parts.length != 7) {
+            throw new IllegalArgumentException("Use @capability #gatecreate <envprop|mpi.macro|mpi.property>="
                     + "<publish|source|accept> <site|source|consumer> <consumer> <source> "
                     + "<exact|tree> <path> <allow|deny|mandatory_allow>.");
         }
@@ -48,14 +49,14 @@ final class PolicyGates {
         if (!List.of("allow", "deny", "mandatory_allow").contains(effect)) {
             throw new IllegalArgumentException("Effect must be allow, deny, or mandatory_allow.");
         }
-        Rule rule = new Rule(null, kind, authority, consumer, source, path, subtree, effect);
+        Rule rule = new Rule(null, policy, kind, authority, consumer, source, path, subtree, effect);
         validate(rule);
         requireAuthority(connection, actor, rule, authorization);
         if (authority.equals("SOURCE") && effect.equals("allow")) {
-            if (EnvironmentPropertyGate.wizardReadPath(path)) {
+            if (policy.equals("envprop") && EnvironmentPropertyGate.wizardReadPath(path)) {
                 throw new IllegalArgumentException("Only a site manager may approve wizard-read paths.");
             }
-            if (!siteOpen(connection, path, subtree)) {
+            if (!siteOpen(connection, policy, path, subtree)) {
                 throw new IllegalArgumentException("That path and scope are not open to owner publication.");
             }
         }
@@ -63,30 +64,34 @@ final class PolicyGates {
                 INSERT INTO policy_gate_rules
                     (policy_name, rule_kind, authority, consumer_kind, consumer_id, source_kind, source_id,
                      prop_path, subtree, effect)
-                VALUES ('envprop', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (policy_name, rule_kind, authority, consumer_kind, consumer_id,
                              source_kind, source_id, prop_path, subtree)
                 DO UPDATE SET effect=EXCLUDED.effect
                 RETURNING id
                 """)) {
-            insert.setString(1, kind);
-            insert.setString(2, authority);
-            insert.setString(3, consumer.kind());
-            insert.setObject(4, consumer.id());
-            insert.setString(5, source.kind());
-            insert.setObject(6, source.id());
-            insert.setString(7, path);
-            insert.setBoolean(8, subtree);
-            insert.setString(9, effect);
+            insert.setString(1, policy);
+            insert.setString(2, kind);
+            insert.setString(3, authority);
+            insert.setString(4, consumer.kind());
+            insert.setObject(5, consumer.id());
+            insert.setString(6, source.kind());
+            insert.setObject(7, source.id());
+            insert.setString(8, path);
+            insert.setBoolean(9, subtree);
+            insert.setString(10, effect);
             try (ResultSet rows = insert.executeQuery()) {
                 rows.next();
-                return List.of("Envprop gate rule " + rows.getObject(1, UUID.class)
+                return List.of(policyLabel(policy) + " gate rule " + rows.getObject(1, UUID.class)
                         + " saved.");
             }
         }
     }
 
     private static void validate(Rule rule) {
+        if (!rule.policy().equals("envprop") && rule.effect().equals("mandatory_allow")) {
+            throw new IllegalArgumentException("MPI execution gates do not support mandatory acceptance.");
+        }
         boolean valid = switch (rule.kind()) {
             case "PUBLISH" -> rule.authority().equals("SITE") && rule.consumer().kind().equals("ANY")
                     && rule.source().kind().equals("ANY") && !rule.effect().equals("mandatory_allow");
@@ -124,18 +129,18 @@ final class PolicyGates {
         return new Selector(kind, id);
     }
 
-    private static boolean siteOpen(Connection connection, String path, boolean subtree) throws SQLException {
+    private static boolean siteOpen(Connection connection, String policy, String path, boolean subtree) throws SQLException {
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT EXISTS (
                     SELECT 1 FROM policy_gate_rules
-                    WHERE policy_name='envprop' AND rule_kind='PUBLISH' AND effect='allow'
+                    WHERE policy_name=? AND rule_kind='PUBLISH' AND effect='allow'
                       AND ((prop_path=?::citext AND (subtree OR NOT ?))
                            OR (subtree AND (prop_path='/' OR
                                left(lower(?), char_length(prop_path::text)+1)
                                    =lower(prop_path::text)||'/'))))
                   AND NOT EXISTS (
                     SELECT 1 FROM policy_gate_rules
-                    WHERE policy_name='envprop' AND rule_kind='PUBLISH' AND effect='deny'
+                    WHERE policy_name=? AND rule_kind='PUBLISH' AND effect='deny'
                       AND (prop_path=?::citext
                            OR (subtree AND (prop_path='/' OR
                                left(lower(?), char_length(prop_path::text)+1)
@@ -143,15 +148,17 @@ final class PolicyGates {
                            OR (? AND (?='/' OR
                                left(lower(prop_path::text), char_length(?)+1)=lower(?)||'/'))))
                 """)) {
-            query.setString(1, path);
-            query.setBoolean(2, subtree);
-            query.setString(3, path);
+            query.setString(1, policy);
+            query.setString(2, path);
+            query.setBoolean(3, subtree);
             query.setString(4, path);
-            query.setString(5, path);
-            query.setBoolean(6, subtree);
+            query.setString(5, policy);
+            query.setString(6, path);
             query.setString(7, path);
-            query.setString(8, path);
+            query.setBoolean(8, subtree);
             query.setString(9, path);
+            query.setString(10, path);
+            query.setString(11, path);
             try (ResultSet rows = query.executeQuery()) {
                 rows.next();
                 return rows.getBoolean(1);
@@ -185,7 +192,7 @@ final class PolicyGates {
         Rule rule;
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT id, rule_kind, authority, consumer_kind, consumer_id, source_kind, source_id,
-                       prop_path::text, subtree, effect FROM policy_gate_rules WHERE id=? FOR UPDATE
+                       prop_path::text, subtree, effect, policy_name FROM policy_gate_rules WHERE id=? FOR UPDATE
                 """)) {
             query.setObject(1, id);
             try (ResultSet rows = query.executeQuery()) {
@@ -198,7 +205,7 @@ final class PolicyGates {
             delete.setObject(1, id);
             delete.executeUpdate();
         }
-        return List.of("Envprop gate rule revoked.");
+        return List.of(policyLabel(rule.policy()) + " gate rule revoked.");
     }
 
     private static List<String> list(Connection connection, UUID actor, String target, String argument,
@@ -211,8 +218,8 @@ final class PolicyGates {
         }
         int offset = CapabilityGrants.offset(argument);
         List<String> result = relevant(connection, actor, object, false, offset, 50, false, authorization);
-        if (result.isEmpty()) result.add("No matching envprop gate rules.");
-        else if (!result.getLast().startsWith("More gate rules:")) result.add("End of envprop gate rules.");
+        if (result.isEmpty()) result.add("No matching gate rules.");
+        else if (!result.getLast().startsWith("More gate rules:")) result.add("End of gate rules.");
         result.add("Live defaults and candidate eligibility are not evaluated by this listing.");
         return result;
     }
@@ -229,7 +236,7 @@ final class PolicyGates {
         List<String> result = new ArrayList<>();
         try (PreparedStatement query = connection.prepareStatement("""
                 SELECT r.id, r.rule_kind, r.authority, r.consumer_kind, r.consumer_id, r.source_kind, r.source_id,
-                       r.prop_path::text, r.subtree, r.effect,
+                       r.prop_path::text, r.subtree, r.effect, r.policy_name,
                        (r.consumer_id=target.id OR r.source_id=target.id) AS directly_related
                 FROM policy_gate_rules r JOIN objects target ON target.id=?
                 LEFT JOIN objects target_owner ON target_owner.id=target.owner_id
@@ -260,8 +267,8 @@ final class PolicyGates {
                     boolean sourceVisible = visible(information, rule.source(), site);
                     boolean pathVisible = consumerVisible && sourceVisible
                             && pathVisible(connection, actor, rule, site, authorization);
-                    result.add((labelRelation ? (rows.getBoolean(11) ? "direct " : "indirect ") : "")
-                            + rule.id() + " " + rule.kind().toLowerCase(Locale.ROOT) + " "
+                    result.add((labelRelation ? (rows.getBoolean(12) ? "direct " : "indirect ") : "")
+                            + rule.id() + " " + rule.policy() + " " + rule.kind().toLowerCase(Locale.ROOT) + " "
                             + rule.authority().toLowerCase(Locale.ROOT) + " "
                             + describe(connection, rule.consumer(), consumerVisible) + " "
                             + describe(connection, rule.source(), sourceVisible) + " "
@@ -301,9 +308,13 @@ final class PolicyGates {
     }
 
     private static Rule rule(ResultSet rows) throws SQLException {
-        return new Rule(rows.getObject(1, UUID.class), rows.getString(2), rows.getString(3),
+        return new Rule(rows.getObject(1, UUID.class), rows.getString(11), rows.getString(2), rows.getString(3),
                 new Selector(rows.getString(4), rows.getObject(5, UUID.class)),
                 new Selector(rows.getString(6), rows.getObject(7, UUID.class)),
                 rows.getString(8), rows.getBoolean(9), rows.getString(10));
+    }
+
+    private static String policyLabel(String policy) {
+        return policy.equals("envprop") ? "Envprop" : policy;
     }
 }

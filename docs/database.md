@@ -53,7 +53,7 @@ import verification and rollback remain open.
 
 ### Schema versioning
 
-The current schema is version 7. `tinymire_schema_version` stores a single
+The current schema is version 8. `tinymire_schema_version` stores a single
 version row, and startup rejects a missing or unsupported version.
 [`migrate-1-to-2.sql`](../src/main/resources/db/migrate-1-to-2.sql) upgrades
 a version 1 schema transactionally, including baseline audit records for
@@ -73,16 +73,19 @@ old command did not support; review and resolve those before retrying.
 envprop gate rule storage, audit, selector checks, and transfer revocation;
 it preserves existing remote-look policies and history. Lua and inherited MPI
 description reads use these rules.
+[`migrate-7-to-8.sql`](../src/main/resources/db/migrate-7-to-8.sql) adds
+independent MPI macro and property execution gate policies without changing
+existing envprop rules. MPI operations do not yet enforce these new gates.
 Earlier retired migrations are test fixtures only;
 recreate older disposable databases.
 
 Future schema migrations must each advance exactly one version and execute
-entirely in one transaction. For example, a migration from 7 to 8 starts:
+entirely in one transaction. For example, a migration from 8 to 9 starts:
 
 ```sql
 BEGIN;
-SELECT advance_schema_version(7);
--- Apply the version 8 schema changes here.
+SELECT advance_schema_version(8);
+-- Apply the version 9 schema changes here.
 COMMIT;
 ```
 

@@ -34,7 +34,7 @@ CREATE TABLE tinymire_schema_version (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
     version INTEGER NOT NULL CHECK (version >= 1)
 );
-INSERT INTO tinymire_schema_version (version) VALUES (7);
+INSERT INTO tinymire_schema_version (version) VALUES (8);
 
 CREATE FUNCTION advance_schema_version(expected_version INTEGER) RETURNS VOID AS $$
 DECLARE
@@ -984,7 +984,9 @@ CREATE TABLE policy_object_types (
 );
 INSERT INTO policy_definitions VALUES
     ('look.remote', 'Remote inspection of an object or its contents', TRUE, FALSE),
-    ('envprop', 'Environment-property publication and acceptance', TRUE, FALSE);
+    ('envprop', 'Environment-property publication and acceptance', TRUE, FALSE),
+    ('mpi.macro', 'MPI property macro execution', TRUE, FALSE),
+    ('mpi.property', 'MPI direct property execution', TRUE, FALSE);
 INSERT INTO policy_object_types (policy_name, object_type)
 SELECT 'look.remote', unnest(ARRAY['ROOM', 'THING', 'PERSONA', 'SCRIPT', 'EXIT']::object_type_enum[]);
 
@@ -1073,7 +1075,10 @@ CREATE TABLE policy_gate_rules (
            AND position(':' IN prop_path::text)=0
            AND (prop_path::text='/' OR right(prop_path::text, 1)<>'/')),
     CHECK (prop_path::text<>'/' OR subtree),
-    CHECK (policy_name='envprop'),
+    CONSTRAINT policy_gate_rules_policy_name_check
+        CHECK (policy_name IN ('envprop', 'mpi.macro', 'mpi.property')),
+    CONSTRAINT policy_gate_rules_execution_effect_check
+        CHECK (policy_name='envprop' OR effect<>'mandatory_allow'),
     CHECK ((rule_kind='PUBLISH' AND authority='SITE'
             AND consumer_kind='ANY' AND source_kind='ANY' AND effect IN ('allow', 'deny'))
         OR (rule_kind='SOURCE' AND authority IN ('SITE', 'SOURCE')

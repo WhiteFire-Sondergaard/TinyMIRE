@@ -313,6 +313,160 @@ public class DatabaseWorldIntegrationTest {
     }
 
     @Test
+    public void mpiExecutionGatesSeparatePoliciesAndRequireBothSides() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        UUID room = objectId("Start/Limbo");
+        long roomRef = dbref(room);
+        assertTrue(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.PROPERTY,
+                explorer, explorer, explorer, "/@private"));
+        assertFalse(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.PROPERTY,
+                explorer, explorer, room, "/code/@private"));
+        assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(wizard, "gatecreate",
+                "mpi.property", "source source * object:#" + roomRef + " tree /code allow"));
+        world.capabilityCommand(wizard, "gatecreate", "mpi.property", "publish site * * tree /code allow");
+        assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(explorer, "gatecreate",
+                "mpi.property", "source source * object:#" + roomRef + " exact /code/delegated allow"));
+        world.capabilityCommand(wizard, "grant", "#" + explorer, "policy.manage object:#" + roomRef);
+        String delegated = world.capabilityCommand(explorer, "gatecreate", "mpi.property",
+                "source source * object:#" + roomRef + " exact /code/delegated allow").getFirst().split(" ")[3];
+        world.capabilityCommand(wizard, "revoke", "#" + explorer, "policy.manage object:#" + roomRef);
+        assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(explorer, "gaterevoke",
+                delegated, ""));
+        world.capabilityCommand(wizard, "gaterevoke", delegated, "");
+        world.capabilityCommand(wizard, "gatecreate", "mpi.property",
+                "source source * object:#" + roomRef + " tree /code allow");
+        assertFalse(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.PROPERTY,
+                explorer, explorer, room, "/code/@private"));
+        world.capabilityCommand(explorer, "gatecreate", "mpi.property",
+                "accept consumer object:me object:#" + roomRef + " tree /code allow");
+        assertTrue(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.PROPERTY,
+                explorer, explorer, room, "/CODE/@private"));
+        List<String> examined = world.examine(explorer, "me", "");
+        assertTrue(examined.contains("Direct policy gate rules:"));
+        assertTrue(examined.stream().anyMatch(line -> line.contains("mpi.property")));
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id)
+                VALUES (52, 'THING', 'Scoped consumer', '%s');
+                INSERT INTO things (object_id, home_id)
+                SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects WHERE dbref=52;
+                """.formatted(explorer));
+        UUID scopedConsumer = objectId("Scoped consumer");
+        assertFalse(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.PROPERTY,
+                explorer, scopedConsumer, room, "/code/@private"));
+        world.capabilityCommand(explorer, "gatecreate", "mpi.property",
+                "accept consumer owner:me object:#" + roomRef + " tree /code allow");
+        assertTrue(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.PROPERTY,
+                explorer, scopedConsumer, room, "/code/@private"));
+        assertFalse(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.PROPERTY,
+                explorer, explorer, room, "/codeball"));
+        assertFalse(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.MACRO,
+                explorer, explorer, room, "/code/@private"));
+        assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(wizard, "gatecreate",
+                "mpi.property", "accept site * * tree /code mandatory_allow"));
+        String denied = world.capabilityCommand(explorer, "gatecreate", "mpi.property",
+                "accept consumer object:me object:#" + roomRef + " exact /code/@private deny")
+                .getFirst().split(" ")[3];
+        world.capabilityCommand(wizard, "gatecreate", "mpi.property", "accept site * * tree /code allow");
+        assertFalse(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.PROPERTY,
+                explorer, explorer, room, "/code/@private"));
+        assertTrue(world.capabilityCommand(explorer, "gatelist", "me", "").stream()
+                .anyMatch(line -> line.contains(denied) && line.contains("mpi.property")));
+        world.capabilityCommand(explorer, "gaterevoke", denied, "");
+        assertTrue(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.PROPERTY,
+                explorer, explorer, room, "/code/@private"));
+        world.capabilityCommand(wizard, "gatecreate", "mpi.property",
+                "publish site * * exact /code/@private deny");
+        assertFalse(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.PROPERTY,
+                explorer, explorer, room, "/code/@private"));
+        assertTrue(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.PROPERTY,
+                explorer, explorer, room, "/code/other"));
+        world.capabilityCommand(wizard, "gatecreate", "mpi.macro",
+                "source site * object:#" + roomRef + " tree /code allow");
+        world.capabilityCommand(wizard, "gatecreate", "mpi.macro",
+                "accept site object:#" + dbref(explorer) + " object:#" + roomRef + " tree /code allow");
+        assertTrue(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.MACRO,
+                explorer, explorer, room, "/code/@private"));
+        String sourceDeny = world.capabilityCommand(wizard, "gatecreate", "mpi.macro",
+                "source source object:#" + dbref(explorer) + " object:#" + roomRef + " tree /code deny")
+                .getFirst().split(" ")[3];
+        assertFalse(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.MACRO,
+                explorer, explorer, room, "/code/@private"));
+        world.capabilityCommand(wizard, "gaterevoke", sourceDeny, "");
+        assertTrue(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.MACRO,
+                explorer, explorer, room, "/code/@private"));
+        assertTrue(world.capabilityCommand(wizard, "auditcap", "policy:mpi.macro", "").stream()
+                .anyMatch(line -> line.contains(sourceDeny)));
+    }
+
+    @Test
+    public void mpiExecutionGatesKeepDenialsAcrossGroupOwnershipTransfers() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        execute(admin, """
+                INSERT INTO objects (dbref, object_type, name, owner_id)
+                VALUES (50, 'GROUP', 'Execution team', '%s');
+                INSERT INTO groups (object_id) SELECT id FROM objects WHERE dbref=50;
+                INSERT INTO group_members (group_id, persona_id, role)
+                SELECT id, '%s', 'member' FROM objects WHERE dbref=50;
+                INSERT INTO objects (dbref, object_type, name, owner_id)
+                SELECT 51, 'THING', 'Execution source', id FROM objects WHERE dbref=50;
+                INSERT INTO things (object_id, home_id)
+                SELECT id, (SELECT id FROM objects WHERE dbref=1) FROM objects WHERE dbref=51;
+                """.formatted(explorer, wizard));
+        UUID group = objectId("Execution team");
+        UUID source = objectId("Execution source");
+        assertTrue(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.MACRO,
+                explorer, explorer, source, "/@private"));
+        assertTrue(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.MACRO,
+                group, source, source, "/@private"));
+        assertFalse(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.MACRO,
+                wizard, wizard, source, "/@private"));
+        world.capabilityCommand(explorer, "gatecreate", "mpi.macro",
+                "source source * object:#51 exact /@private deny");
+        String positive = world.capabilityCommand(explorer, "gatecreate", "mpi.macro",
+                "accept consumer object:#51 * exact /@private allow").getFirst().split(" ")[3];
+        assertFalse(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.MACRO,
+                explorer, explorer, source, "/@private"));
+        execute(admin, "UPDATE objects SET owner_id='" + wizard + "' WHERE dbref=50");
+        assertFalse(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.MACRO,
+                group, source, source, "/@private"));
+        assertFalse(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.MACRO,
+                wizard, wizard, source, "/@private"));
+        try (PreparedStatement query = admin.prepareStatement("""
+                SELECT count(*) FROM policy_gate_rules
+                WHERE policy_name='mpi.macro' AND id=?::uuid
+                """)) {
+            query.setString(1, positive);
+            try (ResultSet rows = query.executeQuery()) {
+                rows.next();
+                assertEquals(0, rows.getInt(1));
+            }
+        }
+        assertTrue(world.capabilityCommand(wizard, "auditcap", "policy:mpi.macro", "").stream()
+                .anyMatch(line -> line.contains(positive) && line.contains("REVOKE")));
+    }
+
+    @Test
+    public void executionGateAllowsOpenedWizardReadPathsWithoutGrantingReads() throws Exception {
+        loadFixture();
+        UUID wizard = objectId("Wizard");
+        UUID explorer = actor();
+        assertThrows(IllegalArgumentException.class, () -> world.capabilityCommand(explorer, "gatecreate",
+                "mpi.property", "source source * object:me exact /@private allow"));
+        world.capabilityCommand(wizard, "gatecreate", "mpi.property", "publish site * * exact /@private allow");
+        world.capabilityCommand(explorer, "gatecreate", "mpi.property",
+                "source source * object:me exact /@private allow");
+        world.capabilityCommand(wizard, "gatecreate", "mpi.property",
+                "accept consumer object:me object:#" + dbref(explorer) + " exact /@private allow");
+        assertTrue(ExecutionPropertyGate.allows(admin, ExecutionPropertyGate.Policy.PROPERTY,
+                wizard, wizard, explorer, "/@private"));
+        assertFalse(EnvironmentPropertyGate.allows(admin, wizard, wizard, explorer, "/@private"));
+    }
+
+    @Test
     public void envpropGateGroupTransferRevokesPositiveRulesButKeepsDenials() throws Exception {
         loadFixture();
         UUID wizard = objectId("Wizard");
@@ -2216,15 +2370,15 @@ public class DatabaseWorldIntegrationTest {
 
     @Test
     public void startupRejectsMissingAndUnsupportedSchemaVersions() throws Exception {
-        execute(admin, "UPDATE tinymire_schema_version SET version=8");
+        execute(admin, "UPDATE tinymire_schema_version SET version=9");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("Unsupported schema version 8"));
+                .contains("Unsupported schema version 9"));
         execute(admin, "DELETE FROM tinymire_schema_version");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
                 .contains("Missing schema version row"));
         execute(admin, "DROP TABLE tinymire_schema_version");
         assertTrue(assertThrows(SQLException.class, () -> world.verify()).getMessage()
-                .contains("Missing schema version; expected version 7"));
+                .contains("Missing schema version; expected version 8"));
     }
 
     @Test

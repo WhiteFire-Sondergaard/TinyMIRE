@@ -3,7 +3,8 @@
 **Status:** Design under exploration. Remote-look object settings and
 object-type defaults use shared decision logic. Lua envprop and inherited MPI
 description reads share path-scoped publication, source, and acceptance
-gates. MPI macro gates and general MPI execution remain design cases.
+gates. Separate MPI macro and direct-property execution gate policies can be
+managed and evaluated, but MPI functions do not use them yet.
 Ordinary capability and direct property-grant behavior is unchanged.
 
 ## Purpose and boundaries
@@ -57,9 +58,10 @@ assume identical defaults, scope, precedence, or resolution behavior:
 - **Envprops:** Source permission to supply a value and consumer acceptance
   are separate decisions; returning the value does not require
   ordinary direct property-read permission.
-- **MPI macros:** The proposed model separates source execution permission
-  from consumer trust and has explicit denial and transfer rules. Macro
-  execution does not require ordinary property-read permission.
+- **MPI execution:** Separate macro and direct-property policies distinguish
+  source execution permission from consumer trust and have explicit denial
+  and transfer rules. An execution grant does not confer ordinary
+  property-read permission. MPI operations are not wired to these policies yet.
 
 These uses do not all share an engine or commands. In particular, a source
 approval for one use does not approve it for another. See the worked cases below and
@@ -271,23 +273,31 @@ MPI strict property reads remain ordinary direct reads. Description reads
 recheck the gate before returning buffered output. See
 [local describe](objectmethods.md#implemented-first-slice-local-describe).
 
-### MPI macro execution
+### MPI macro and property execution
 
-The direction in [MPI macros](mpi.md#variables-macros-and-lists) needs
-separate consumer trust and source-side execution permission, with
-case-insensitive component-bounded path scopes, same-owner defaults,
-owner-scoped rules, and site policy. Any applicable deny on either side
-overrides allows on that side, including broader site trust, and source
-execution permission need not confer property-read access. These are
-different semantics from an object rule overriding a type default.
+`mpi.macro` and `mpi.property` share the gate-rule store and management
+interface but are independent policies: a grant for one does not authorize
+the other, or an envprop read. Their evaluator uses case-insensitive,
+component-bounded path scopes and the source and consumer selectors described
+above. Same-owner eligibility and acceptance apply by default, including
+paths with `@` components. Group ownership follows the same group-owner
+relationship described for envprop; membership alone is not ownership.
+Cross-owner execution needs both source-side permission and consumer trust;
+unlike envprop, a source allow does not itself supply consumer trust.
+Any applicable source or consumer deny wins over allows on that side.
+`mandatory_allow` is not supported by these policies.
 
-The envprop rule store is restricted to that policy and does not implement
-MPI macro decisions or their deny composition. It is not a macro gate.
-Model cross-owner transfers, active-expansion rechecks, and candidate skipping
-before choosing how to extend it. Preserve receiver execution authority and
-existing notification and output boundaries.
+Site managers may open or close paths separately for owner-issued execution
+grants under each policy. An owner-issued allow must be wholly within an
+opening and not overlap a closure; its effect is checked against the live
+opening at evaluation time. Closing publication does not cancel the
+same-owner default or a separate site source grant. Owners may grant execution
+on opened `@` paths: opening such a path can enable disclosure of protected
+content through execution and should be considered accordingly. Execution
+permission does not confer general read or enumeration permission, but its
+results, errors, and timing can disclose the content or source.
 
-Example decisions for a proposed macro source (not implemented):
+Example decisions for a macro or direct-property source:
 
 | Consumer/source relationship and rules | Result |
 |---|---|
@@ -298,16 +308,15 @@ Example decisions for a proposed macro source (not implemented):
 | Consumer trust and broad source permission, but an applicable source deny | Deny |
 | A site denial of one source's macro | Deny that source, not a same-named local function |
 
-For these decisions the model needs independent consumer-side and
-source-side rules, source object or current-owner selectors, and
+The two sides support source object or current-owner selectors and
 case-insensitive component-bounded path/subtree selectors. Thus a rule for
 `_msgmacs/weather` does not match `_msgmacs/weatherball`. Ownership
-transfers must use the revocation and surviving-deny rules in
-[MPI macros](mpi.md#variables-macros-and-lists); a decision must also be
-rechecked as specified there during expansion. Those requirements cannot be
-implemented safely by treating `look.remote`'s object-overrides-default
-precedence as universal. How to represent these rules and which management
-capabilities may edit each side remain open.
+transfers use the existing gate revocation and surviving-deny rules. See
+[MPI macros](mpi.md#variables-macros-and-lists) for the intended
+active-expansion rechecks, lookup behavior, and consuming authority. Those
+runtime checks, including propagation through nested methods, are not yet
+connected to the evaluator; the new policy infrastructure alone does not
+enforce them.
 
 ## Consistency and open questions
 

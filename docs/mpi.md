@@ -120,6 +120,22 @@ evaluates its arguments but returns no text. `eval`, `index`, `index!`,
 functions as eager Java methods: doing so changes side effects and can turn
 data into executable code at the wrong time.
 
+In the compatibility-oriented mode, `{eval:...}` deliberately remains an
+explicit decision by the author to execute its input. That input can be built
+from properties, lists, variables, and other expressions, so future checks on
+direct property execution will not by themselves prevent
+`{eval:{prop:...}}` or `{eval:{list:...}}` from executing readable content.
+The author must trust everyone who can supply or change that content with the
+consumer's execution authority. Document this prominently in user guidance;
+ordinary read permission does not imply that content is safe to execute.
+
+Keep a future strict MPI mode on the roadmap as a way to explore safer,
+cleaner, or extended behavior without breaking compatibility-oriented content.
+The difficulty of tracking the provenance of text passed to `{eval:...}` is
+one concrete reason to investigate that mode. Provenance tracking or other
+restrictions are possibilities to evaluate, not a settled design or an
+implemented protection; they could break existing code.
+
 The legacy truth test ignores leading whitespace and treats an empty value or
 a numeric value whose integer conversion is zero as false; other values are
 true. Comparisons use integer comparison when both values satisfy the legacy
@@ -181,6 +197,11 @@ denies remain until the new owner changes them. Consumer-object denies also
 remain across that object's ownership transfer, including source-side denies
 that name it. Owner-scoped consumer denies match current ownership dynamically.
 Applicable macro denies also survive a group ownership transfer.
+Independent `mpi.macro` and `mpi.property` gate rules and decision evaluators
+are available for management, but neither macro lookup nor the existing MPI
+functions enforce them yet. Owner-issued execution grants require a
+site-opened path; same-owner defaults include `@` paths. See
+[execution gates](policy-gates.md#mpi-macro-and-property-execution).
 Detailed eligibility and active-expansion tracking still need design. Loss of
 effective eligibility of a selected macro invalidates the consuming description.
 Recheck selected macros before authorized side effects and successful
@@ -241,6 +262,14 @@ performs a second property lookup using the first value and postparses the
 result. Read, execute, write, and property privacy checks are not equivalent.
 This needs an explicit mapping to TinyMIRE's typed properties and future
 authorization, not a raw database shortcut.
+
+For future integration, `{index}`'s first lookup is an environmental read
+of the pointer; its second lookup executes the named property's value and
+must use the direct-property execution gate. `{index!}` uses strict,
+non-inherited lookups instead. The two inherited lookups can select different
+holders. Both forms evaluate the result in the current MPI context rather
+than adopting `{exec}`'s execution target. The execution gate is not wired
+to either form yet.
 
 ## Registered function inventory
 
@@ -573,8 +602,9 @@ direction and remaining language-specific questions are documented in
 - Which legacy quirks must be preserved, and which should be migration
   warnings or explicit errors? How will versions or compatibility modes be
   selected without changing existing content unexpectedly?
-- Should a future strict MPI mode provide cleaner or extended behavior while
-  leaving the legacy-compatible mode unchanged?
+- How should a future strict MPI mode provide cleaner or extended behavior,
+  including potentially safer indirect evaluation, while leaving the
+  compatibility-oriented mode unchanged?
 - What should `{print}` return, how do returned text and writes interleave,
   and what happens to partial output and side effects on failure?
 - Which description or event contexts may mutate state or notify anyone, and

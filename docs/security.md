@@ -534,7 +534,8 @@ prototype alone does not provide a complete invocation or consistency boundary.
 Lua envprop and inherited MPI description reads use a separate shared
 source-eligibility and consumer-acceptance gate, not ordinary direct
 property-read authority. See [policy gates](policy-gates.md) for their
-management, audit, precedence, and the separate MPI macro design.
+management, audit, and precedence. Separate MPI macro and property execution
+gate policies can be managed, but are not yet enforced by MPI operations.
 
 Store principal and object-scope references using stable object UUIDs, not
 reusable dbrefs. Recycling a referenced object must never transfer a grant to

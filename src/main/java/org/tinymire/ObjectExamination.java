@@ -510,7 +510,7 @@ final class ObjectExamination {
         }
         List<String> gates = PolicyGates.direct(connection, actor, object, authorization);
         if (!gates.isEmpty()) {
-            output.add("Direct envprop gate rules:");
+            output.add("Direct policy gate rules:");
             output.addAll(gates);
         }
         return output;

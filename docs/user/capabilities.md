@@ -193,7 +193,7 @@ These rules do not give a description WIZARD-derived authority.
 or a grant manager. It lists potentially relevant direct, owner-scoped,
 wildcard, and site-wide rules, including a group owner's consumer rules,
 not an evaluated result or all live defaults.
-`examine` shows up to five directly related envprop rules to a controller. Both
+`examine` shows up to five directly related gate rules to a controller. Both
 views hide inaccessible identities and paths; site managers can see all
 details. The returned rule ID is used to revoke a rule; revocation requires
 authority over that rule. Grant managers can inspect changes through the
@@ -215,6 +215,45 @@ both its receiver and the receiver-owner execution principal. If a principal
 is a group, its owning persona's consumer rules also match, without granting
 that persona's authority. These are server-selected identities; an MPI
 property target does not select a different consumer.
+
+## MPI execution gate rules
+
+`mpi.macro` governs property macros and `mpi.property` governs direct
+property execution. These are separate from each other and from `envprop`.
+Their rules can be created, inspected, revoked, and audited now, but **MPI
+functions do not enforce them yet**. They do not change current execution
+or property-read behavior.
+
+The commands, selectors, management authorities, case-insensitive paths,
+and component-bounded scopes are the same as for envprop:
+
+```text
+@capability #gatecreate mpi.property=publish site * * tree /_shared allow
+@capability #gatecreate mpi.property=source source * owner:me tree /_shared allow
+@capability #gatecreate mpi.property=accept consumer object:me object:#42 tree /_shared allow
+@capability #gatelist me
+@capability #gaterevoke <rule-id>
+```
+
+For these execution policies, a consumer `object:` selector matches that
+consuming object, not every object owned by it; use `owner:` for an owner's
+objects. A group principal also matches its owning persona's `owner:` rules.
+Site managers must open paths for owner-issued source allows; each policy
+has its own openings. A live site closure disables owner publication on the
+closed path. It does not remove a same-owner default or a separate site source
+allow. For a cross-owner source, a source allow and a consumer allow are both
+required; neither alone supplies the other. Any matching deny on either side
+defeats allows on that side, including site allows. `mandatory_allow` is not
+available for these execution policies.
+
+The same-owner default includes `@` paths. Owners may also grant execution
+on `@` paths when the site opens them, unlike envprop. Opening such paths
+may allow protected information to be disclosed through execution, even
+without general read access. Execution permission does not grant arbitrary
+property reads or enumeration, but output and errors can reveal content or
+its source. Applicable group ownership, transfers, audit, and redaction use
+the gate rules described above. Audit filters are `policy:mpi.macro` and
+`policy:mpi.property`.
 
 ### References and command notation
 
@@ -244,12 +283,13 @@ For example, `@capability #inspect #42` shows an overview;
 `@capability #inspect #42=property 50` continues the property section.
 The overview shows the first five stored entries in each section. A selected
 section shows up to 50, starting at its zero-based offset. Follow each
-section's continuation message; gate offsets count envprop rules, not the
+section's continuation message; gate offsets count gate rules, not the
 separately displayed policy and default descriptions.
 
 The view covers principal and object capability grants, mapped flags,
 capability type defaults, property grants and delegations, property type
-defaults, remote-look settings, and envprop rules and defaults. `direct`
+defaults, remote-look settings, and envprop and MPI execution gate rules and
+defaults. `direct`
 means a rule names the object, or a displayed flag is set on it. `indirect`
 means a scope, type, wildcard, or current ownership relationship may include
 it. For example, a group-scoped grant is indirect for an object currently

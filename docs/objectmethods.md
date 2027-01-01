@@ -347,6 +347,11 @@ explicitly parses the selected content under the same authority and limits;
 `{index:path}` and `{index!:path}` read a property naming another property
 and, matching legacy semantics, automatically parse the second value.
 Only evaluate content whose writers are trusted with that authority.
+In particular, `{eval:...}` can execute text obtained through ordinary reads;
+planned authorization checks for direct property execution will not
+automatically apply to text assembled and passed to `eval`. See the
+[MPI evaluation notes](mpi.md#text-calls-and-evaluation) for the
+compatibility decision and possible future strict-mode exploration.
 
 `{select:index,path[,object]}` searches downward from the requested index for
 the first nonempty entry, checking at most 1000 positions, and returns it as
@@ -530,6 +535,9 @@ approve broader use, including a global macro directory. Macro read access
 and authorization to execute a macro are distinct. Cross-owner use requires
 source-side execution permission as well as consumer-side trust;
 consumer trust alone cannot authorize use of another owner's private macro.
+The separate `mpi.macro` and `mpi.property` gate policies can be managed,
+but are not yet enforced by MPI operations; see
+[execution gates](policy-gates.md#mpi-macro-and-property-execution).
 A consumer-side deny may exclude a macro source or path for an individual
 object or for objects owned by a named persona or group, despite broader
 consumer trust or default same-owner eligibility. Denied candidates are

@@ -995,7 +995,7 @@ administer grants, see the
 @capability #remotelook <object>[=inherit|allow|deny]
 @capability #policy <object>=<policy> [inherit|allow|deny]
 @capability #policydefault <object-type>=<policy> [inherit|allow|deny]
-@capability #gatecreate envprop=<kind> <authority> <consumer> <source> <exact|tree> <path> <effect>
+@capability #gatecreate <envprop|mpi.macro|mpi.property>=<kind> <authority> <consumer> <source> <exact|tree> <path> <effect>
 @capability #gatelist <object>[=<offset>]
 @capability #gaterevoke <rule-id>
 @capability #audit <issuer-uuid|persona>[=<offset>]
